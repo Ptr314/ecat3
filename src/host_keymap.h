@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Mikhail Revzin
-// Physical host keys. Frontend-only, C++11, with no platform library dependencies.
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Physical host key mapping for the frontends
+
 #pragma once
-#include "emulator/devices/common/keyboard.h"
+#include "emulator/emu_key.h"
 
 namespace HostKeymap {
 enum Platform { Windows, Mac, Xkb, Unknown };

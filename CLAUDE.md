@@ -58,6 +58,7 @@ from a regression.
 
 ## Language constraints
 
+- Every new source file (including tests and scripts) gets the standard project header by default: `SPDX-License-Identifier: GPL-3.0-or-later`, the copyright with author and email, `Part of the eCat3 project: https://github.com/Ptr314/ecat3`, and `Description: ...`. Use the comment syntax of the file and preserve a script's shebang as its first line.
 - **C++11** in the core (MinGW 4.9.2 for XP). No C++14/17 there unless behind a guard.
 - **No Qt headers under `src/emulator/`**, except `thread_compat.h`. Qt helpers go in `src/qt_utils.*`.
 - Use `compat_mutex` from `thread_compat.h`, not raw `std::mutex`. Start threads as `emulator.cpp` does

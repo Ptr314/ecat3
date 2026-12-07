@@ -9,8 +9,6 @@
 #include <QGuiApplication>
 #include "host_keymap.h"
 
-#include "emulator/devices/common/keyboard.h"
-
 #define MD4C_USE_UTF8
 #include "libs/md4c/md4c-html.h"
 
@@ -122,7 +120,10 @@ std::string md2html(const std::string &md)
     return result;
 }
 
-// Native key codes describe positions, even when Qt reports Cyrillic text.
+// These helpers take native host events: codes describe physical positions,
+// even when Qt reports Cyrillic text. On macOS code zero is the A key, so it
+// cannot identify a synthetic event. Programmatic input uses Emulator::host_key
+// with an EmuKey code and identity zero directly.
 
 static HostKeymap::Platform host_key_platform()
 {
@@ -142,7 +143,7 @@ int host_layout_key(const QKeyEvent *event)
 {
     int key = HostKeymap::translate(host_key_platform(), event->nativeScanCode(),
                                    event->nativeVirtualKey(), event->key(), event->modifiers());
-    // Fallback for synthetic events / backends without physical codes.
+    // Preserve the keypad distinction when translation kept the Qt key.
     if (event->modifiers() & Qt::KeypadModifier) {
         if ((key >= Qt::Key_0 && key <= Qt::Key_9) || key == Qt::Key_Period
             || key == Qt::Key_Plus || key == Qt::Key_Minus || key == Qt::Key_Asterisk || key == Qt::Key_Slash)

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "emulator/core.h"
+#include "emulator/emu_key.h"
 #include "emulator/thread_compat.h"
 #include "emulator/utils.h"     // _FFFF in a field initializer below
 #include <map>
@@ -13,131 +14,6 @@
 #define SHIFT_STATE_KEEP    0
 #define SHIFT_STATE_ON      1
 #define SHIFT_STATE_OFF     2
-
-// Key codes compatible with Qt::Key values, so that the Qt frontend
-// can pass event->key() directly while Wasm/SDL frontends use the same constants.
-namespace EmuKey {
-    enum Key {
-        Space        = 0x20,
-        Exclam       = 0x21,
-        QuoteDbl     = 0x22,
-        NumberSign   = 0x23,
-        Dollar       = 0x24,
-        Percent      = 0x25,
-        Ampersand    = 0x26,
-        Apostrophe   = 0x27,
-        ParenLeft    = 0x28,
-        ParenRight   = 0x29,
-        Asterisk     = 0x2a,
-        Plus         = 0x2b,
-        Comma        = 0x2c,
-        Minus        = 0x2d,
-        Period       = 0x2e,
-        Slash        = 0x2f,
-        Key_0        = 0x30,
-        Key_1        = 0x31,
-        Key_2        = 0x32,
-        Key_3        = 0x33,
-        Key_4        = 0x34,
-        Key_5        = 0x35,
-        Key_6        = 0x36,
-        Key_7        = 0x37,
-        Key_8        = 0x38,
-        Key_9        = 0x39,
-        Colon        = 0x3a,
-        Semicolon    = 0x3b,
-        Less         = 0x3c,
-        Equal        = 0x3d,
-        Greater      = 0x3e,
-        Question     = 0x3f,
-        At           = 0x40,
-        Key_A        = 0x41,
-        Key_B        = 0x42,
-        Key_C        = 0x43,
-        Key_D        = 0x44,
-        Key_E        = 0x45,
-        Key_F        = 0x46,
-        Key_G        = 0x47,
-        Key_H        = 0x48,
-        Key_I        = 0x49,
-        Key_J        = 0x4a,
-        Key_K        = 0x4b,
-        Key_L        = 0x4c,
-        Key_M        = 0x4d,
-        Key_N        = 0x4e,
-        Key_O        = 0x4f,
-        Key_P        = 0x50,
-        Key_Q        = 0x51,
-        Key_R        = 0x52,
-        Key_S        = 0x53,
-        Key_T        = 0x54,
-        Key_U        = 0x55,
-        Key_V        = 0x56,
-        Key_W        = 0x57,
-        Key_X        = 0x58,
-        Key_Y        = 0x59,
-        Key_Z        = 0x5a,
-        BracketLeft  = 0x5b,
-        Backslash    = 0x5c,
-        BracketRight = 0x5d,
-        AsciiCircum  = 0x5e,
-        Underscore   = 0x5f,
-        QuoteLeft    = 0x60,
-        BraceLeft    = 0x7b,
-        Bar          = 0x7c,
-        BraceRight   = 0x7d,
-        AsciiTilde   = 0x7e,
-        // Non-ASCII keys (matching Qt::Key values)
-        Escape       = 0x01000000,
-        Tab          = 0x01000001,
-        Backspace    = 0x01000003,
-        Return       = 0x01000004,
-        Enter        = 0x01000005,
-        Insert       = 0x01000006,
-        Delete       = 0x01000007,
-        Home         = 0x01000010,
-        End          = 0x01000011,
-        Left         = 0x01000012,
-        Up           = 0x01000013,
-        Right        = 0x01000014,
-        Down         = 0x01000015,
-        PageUp       = 0x01000016,
-        PageDown     = 0x01000017,
-        Shift        = 0x01000020,
-        Control      = 0x01000021,
-        Alt          = 0x01000023,
-        CapsLock     = 0x01000024,
-        NumLock      = 0x01000025,
-        ScrollLock   = 0x01000026,
-        Pause        = 0x01000008,
-        Print        = 0x01000009,
-        F1           = 0x01000030,
-        F2           = 0x01000031,
-        F3           = 0x01000032,
-        F4           = 0x01000033,
-        F5           = 0x01000034,
-        F6           = 0x01000035,
-        F7           = 0x01000036,
-        F8           = 0x01000037,
-        F9           = 0x01000038,
-        F10          = 0x01000039,
-        F11          = 0x0100003a,
-        F12          = 0x0100003b,
-        Cancel       = 0x01020001,
-    };
-
-    enum Modifier {
-        NoModifier      = 0x00000000,
-        ShiftModifier   = 0x02000000,
-        ControlModifier = 0x04000000,
-        AltModifier     = 0x08000000,
-    };
-
-    // A key of the host's numeric keypad: its digit or sign with this bit
-    // (Qt::KeypadModifier). Only a keyboard that keypad_keys() gets it as is;
-    // every other machine gets the plain key, as before the bit existed
-    enum { Keypad = 0x20000000 };
-}
 
 struct KeyDescription {
     unsigned int code;

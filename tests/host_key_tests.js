@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Browser host keyboard regression checks
+
 // Run: node tests/host_key_tests.js (no browser or npm dependencies).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

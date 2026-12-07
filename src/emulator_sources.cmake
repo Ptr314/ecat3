@@ -23,6 +23,7 @@ set(ECAT_CORE_SOURCES
     emulator/debug.h
     emulator/result.h
     emulator/emulator.cpp emulator/emulator.h
+    emulator/emu_key.h
     emulator/thread_compat.h
     emulator/utils.cpp emulator/utils.h
     emulator/files.h emulator/files.cpp

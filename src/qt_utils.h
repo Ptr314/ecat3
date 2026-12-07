@@ -24,6 +24,7 @@ QString ui_language();
 QString localized_description(const QString &md_path);
 
 class QKeyEvent;
+// Native host events only; programmatic input goes directly to Emulator::host_key.
 // Physical US key, with Shift applied to digits and punctuation.
 int host_layout_key(const QKeyEvent *event);
 // Stable identity for matching releases, including the Mac A key (native code 0).
