@@ -6,6 +6,8 @@
 #include "qt_utils.h"
 #include <QFileInfo>
 #include <QKeyEvent>
+#include <QGuiApplication>
+#include "host_keymap.h"
 
 #include "emulator/devices/common/keyboard.h"
 
@@ -120,45 +122,37 @@ std::string md2html(const std::string &md)
     return result;
 }
 
-//Under a non-Latin host layout (Russian) Qt reports a letter key as the
-//character it types, Й = 0x419, which no machine's map knows: nothing was typed
-//at all. Such a key is taken from the Windows virtual key code instead, which
-//does not depend on the layout - letters and digits are their ASCII codes, the
-//OEM keys are the punctuation of the US layout. Latin characters stay as Qt
-//gives them, so an English layout works exactly as before.
-//
-//A digit or a sign of the numeric keypad carries EmuKey::Keypad (Qt's own
-//KeypadModifier bit), which the core drops for every machine but one with a
-//keypad of its own. The decimal key gives a comma under a Russian layout; it is
-//the same key. Not the arrows: macOS marks them as keypad keys too
+// Native key codes describe positions, even when Qt reports Cyrillic text.
+
+static HostKeymap::Platform host_key_platform()
+{
+#if defined(Q_OS_WIN)
+    return HostKeymap::Windows;
+#elif defined(Q_OS_MACOS) || defined(Q_OS_MAC)
+    return QGuiApplication::platformName() == "cocoa" ? HostKeymap::Mac : HostKeymap::Unknown;
+#elif defined(Q_OS_LINUX)
+    const QString name = QGuiApplication::platformName();
+    return (name == "xcb" || name.startsWith("wayland")) ? HostKeymap::Xkb : HostKeymap::Unknown;
+#else
+    return HostKeymap::Unknown;
+#endif
+}
+
 int host_layout_key(const QKeyEvent *event)
 {
-    const int key = event->key();
+    int key = HostKeymap::translate(host_key_platform(), event->nativeScanCode(),
+                                   event->nativeVirtualKey(), event->key(), event->modifiers());
+    // Fallback for synthetic events / backends without physical codes.
     if (event->modifiers() & Qt::KeypadModifier) {
         if ((key >= Qt::Key_0 && key <= Qt::Key_9) || key == Qt::Key_Period
             || key == Qt::Key_Plus || key == Qt::Key_Minus || key == Qt::Key_Asterisk || key == Qt::Key_Slash)
             return key | EmuKey::Keypad;
         if (key == Qt::Key_Comma) return Qt::Key_Period | EmuKey::Keypad;
     }
-#ifdef Q_OS_WIN
-    if (key > 0xFF && key < Qt::Key_Escape) {
-        const quint32 vk = event->nativeVirtualKey();
-        if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5A)) return (int)vk;
-        switch (vk) {
-        case 0xBA: return Qt::Key_Semicolon;        // VK_OEM_1: Ж
-        case 0xBB: return Qt::Key_Equal;            // VK_OEM_PLUS
-        case 0xBC: return Qt::Key_Comma;            // VK_OEM_COMMA: Б
-        case 0xBD: return Qt::Key_Minus;            // VK_OEM_MINUS
-        case 0xBE: return Qt::Key_Period;           // VK_OEM_PERIOD: Ю
-        case 0xBF: return Qt::Key_Slash;            // VK_OEM_2
-        case 0xC0: return Qt::Key_QuoteLeft;        // VK_OEM_3: Ё
-        case 0xDB: return Qt::Key_BracketLeft;      // VK_OEM_4: Х
-        case 0xDC: return Qt::Key_Backslash;        // VK_OEM_5
-        case 0xDD: return Qt::Key_BracketRight;     // VK_OEM_6: Ъ
-        case 0xDE: return Qt::Key_Apostrophe;       // VK_OEM_7: Э
-        default: break;
-        }
-    }
-#endif
     return key;
+}
+
+unsigned int host_key_identity(const QKeyEvent *event)
+{
+    return HostKeymap::identity(host_key_platform(), event->nativeScanCode(), event->nativeVirtualKey());
 }

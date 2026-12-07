@@ -24,6 +24,7 @@ QString ui_language();
 QString localized_description(const QString &md_path);
 
 class QKeyEvent;
-// The key a host key event stands for, the same under any host layout: a
-// non-Latin character (Russian layout) is replaced by the key of the US layout
+// Physical US key, with Shift applied to digits and punctuation.
 int host_layout_key(const QKeyEvent *event);
+// Stable identity for matching releases, including the Mac A key (native code 0).
+unsigned int host_key_identity(const QKeyEvent *event);

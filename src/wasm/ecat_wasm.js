@@ -134,6 +134,8 @@ const CODE_TO_EMUKEY = {
     "NumpadSubtract":  EmuKey.Minus | KEYPAD,
     "NumpadDecimal":   EmuKey.Period | KEYPAD,
     "NumpadDivide":    EmuKey.Slash | KEYPAD,
+    "NumpadEqual":     EmuKey.Equal | KEYPAD,
+    "NumpadComma":     EmuKey.Period | KEYPAD,
     "Pause":           EmuKey.Pause,
 };
 
@@ -153,20 +155,16 @@ const INTERCEPT_KEYS = new Set([
 // INTERCEPT_KEYS, which used to swallow Ctrl+- and Ctrl+= as well
 const ZOOM_KEYS = new Set(["Minus", "Equal", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
 
-// Keys whose character depends on the layout and on Shift. The desktop hands
-// the core the character Qt reports for them - Shift+' is Key_QuoteDbl, Shift+1
-// is Key_Exclam - and the keyboard maps of the machines are written that way:
-// bk.map has "/S for the double quote and ' only unshifted, rk.kbd puts 2 and "
-// on one contact. So these come from event.key. A character outside ASCII (a
-// Cyrillic layout has э on the Quote key) falls back to the physical key, which
-// is what the ЙЦУКЕН -> ЯВЕРТЬ remap of the core expects; letters stay physical
-// for the same reason.
-const CHARACTER_CODES = new Set([
-    "Digit0", "Digit1", "Digit2", "Digit3", "Digit4",
-    "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
-    "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "IntlBackslash",
-    "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash",
-]);
+// US symbols for physical positions. Host text, Caps Lock and AltGr do not
+// select the key sent to the machine.
+const SHIFTED_CODES = {
+    Digit1: "!", Digit2: "@", Digit3: "#", Digit4: "$", Digit5: "%",
+    Digit6: "^", Digit7: "&", Digit8: "*", Digit9: "(", Digit0: ")",
+    Minus: "_", Equal: "+", BracketLeft: "{", BracketRight: "}",
+    Backslash: "|", IntlBackslash: "|", Semicolon: ":", Quote: '"',
+    Backquote: "~", Comma: "<", Period: ">", Slash: "?",
+};
+CODE_TO_EMUKEY.IntlBackslash = EmuKey.Backslash;
 
 // ============================================================================
 // Settings
@@ -967,17 +965,13 @@ function getModifiers(event) {
 }
 
 function translateKeyEvent(event) {
-    // A digit or a punctuation key: the character it types, as on the desktop
-    if (CHARACTER_CODES.has(event.code) && event.key.length === 1) {
-        const code = event.key.toUpperCase().charCodeAt(0);
-        if (code > 0x20 && code <= 0x7e) return code;
-    }
-
     // Ctrl+Break resets the machine, as on the desktop: Cancel is what Windows
     // gives for it there. Without Ctrl it is a key of the machine (Ф17 of the МС 7004)
     if (event.key === "Cancel" || (event.code === "Pause" && event.ctrlKey)) return EmuKey.Cancel;
 
     // Try code-based mapping first (layout-independent)
+    if (event.shiftKey && SHIFTED_CODES[event.code] !== undefined)
+        return SHIFTED_CODES[event.code].charCodeAt(0);
     let emuKey = CODE_TO_EMUKEY[event.code];
     if (emuKey !== undefined) return emuKey;
 
@@ -993,7 +987,7 @@ function translateKeyEvent(event) {
 
 function setupKeyboard(module) {
     // What went down on each physical key. The release lifts that same key: the
-    // character is taken from the layout, and with Shift let go first the key
+    // symbol depends on Shift, and with Shift let go first the key
     // would come up as ' while " is still held in the machine
     const held = new Map();
 

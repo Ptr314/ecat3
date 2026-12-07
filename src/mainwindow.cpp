@@ -1627,7 +1627,7 @@ void MainWindow::keyPressEvent( QKeyEvent *event )
 
         // qDebug() << "Key pressed: scan " << event->nativeScanCode() << "virtual" << event->nativeVirtualKey() << "key" << Qt::hex << event->key();
         const int key = host_layout_key(event);
-        e->host_key(key, event->nativeScanCode(), event->modifiers(), true);
+        e->host_key(key, host_key_identity(event), event->modifiers(), true);
 
         if (key == EmuKey::Cancel) {
             //Ctrl+Break resets the machine, see Emulator::key_event(); the
@@ -1636,7 +1636,7 @@ void MainWindow::keyPressEvent( QKeyEvent *event )
             args.push_back((event->modifiers() & Qt::AltModifier)?"cold":"soft");
             e->record_verb(SCRIPT_CMD_RESET, args);
         } else {
-            e->record_key(static_cast<unsigned int>(key), event->nativeScanCode(), true);
+            e->record_key(static_cast<unsigned int>(key), host_key_identity(event), true);
         }
     }
 }
@@ -1649,8 +1649,8 @@ void MainWindow::keyReleaseEvent( QKeyEvent *event )
     } else {
         //qDebug() << "Key released:" << event->nativeScanCode() << event->nativeVirtualKey() << event->key();
         //The physical key comes up as what it went down as, whatever Qt calls it now
-        const int key = e->host_key(host_layout_key(event), event->nativeScanCode(), event->modifiers(), false);
-        e->record_key(static_cast<unsigned int>(key), event->nativeScanCode(), false);
+        const int key = e->host_key(host_layout_key(event), host_key_identity(event), event->modifiers(), false);
+        e->record_key(static_cast<unsigned int>(key), host_key_identity(event), false);
     }
 }
 
