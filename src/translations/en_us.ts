@@ -629,7 +629,7 @@
 <context>
     <name>CPU</name>
     <message>
-        <location filename="../emulator/core.cpp" line="+835"/>
+        <location filename="../emulator/core.cpp" line="+836"/>
         <source>No CPU clock value found</source>
         <translation type="unfinished"></translation>
     </message>
@@ -639,7 +639,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+402"/>
+        <location line="+415"/>
         <source>Command &apos;catch&apos; expects a vector or halt</source>
         <translation type="unfinished"></translation>
     </message>
@@ -654,7 +654,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-430"/>
+        <location line="-443"/>
         <source>Invalid breakpoint address</source>
         <translation type="unfinished"></translation>
     </message>
@@ -677,7 +677,7 @@
 <context>
     <name>ComputerDevice</name>
     <message>
-        <location filename="../emulator/core.cpp" line="-1451"/>
+        <location filename="../emulator/core.cpp" line="-1452"/>
         <source>Incorrect interface definition for</source>
         <translation type="unfinished"></translation>
     </message>
@@ -982,7 +982,7 @@
 <context>
     <name>DebugMenu</name>
     <message>
-        <location filename="../mainwindow.cpp" line="+374"/>
+        <location filename="../mainwindow.cpp" line="+376"/>
         <source>SMK-512...</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2580,7 +2580,7 @@
     <message>
         <location line="+36"/>
         <location line="+3"/>
-        <location filename="../mainwindow.cpp" line="+1580"/>
+        <location filename="../mainwindow.cpp" line="+1592"/>
         <location line="+1"/>
         <source>Stop</source>
         <translation type="unfinished"></translation>
@@ -2751,10 +2751,12 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../mainwindow.cpp" line="-922"/>
+        <location filename="../mainwindow.cpp" line="-934"/>
         <location line="+14"/>
         <location line="+94"/>
-        <location line="+1541"/>
+        <location line="+422"/>
+        <location line="+4"/>
+        <location line="+1127"/>
         <location line="+60"/>
         <location line="+79"/>
         <location line="+337"/>
@@ -2771,7 +2773,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-3197"/>
+        <location line="-3209"/>
         <source>Failed to load language file for: </source>
         <translation type="unfinished"></translation>
     </message>
@@ -2798,14 +2800,14 @@
     <message>
         <location line="+17"/>
         <location line="+47"/>
-        <location line="+1948"/>
+        <location line="+1960"/>
         <location line="+30"/>
         <location line="+43"/>
         <source>&lt;Not loaded&gt;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2065"/>
+        <location line="-2077"/>
         <location line="+47"/>
         <source>Open an image...</source>
         <translation type="unfinished"></translation>
@@ -2845,12 +2847,12 @@
     </message>
     <message>
         <location line="+12"/>
-        <location line="+2035"/>
+        <location line="+2047"/>
         <source>&lt;No card&gt;</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2032"/>
+        <location line="-2044"/>
         <source>Choose a folder...</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2871,14 +2873,14 @@
     </message>
     <message>
         <location line="+19"/>
-        <location line="+2011"/>
+        <location line="+2023"/>
         <location line="+21"/>
         <location line="+40"/>
         <source>microSD card</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2041"/>
+        <location line="-2053"/>
         <source>Interface style</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2950,14 +2952,14 @@
     </message>
     <message>
         <location line="+16"/>
-        <location line="+1588"/>
+        <location line="+1600"/>
         <location line="+600"/>
         <location line="+118"/>
         <source>Video recording</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2301"/>
+        <location line="-2313"/>
         <source>Codec</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2984,6 +2986,16 @@
     <message>
         <location line="+3"/>
         <source>Folder for videos</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Open folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Unable to open the folder </source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3071,15 +3083,15 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-957"/>
-        <location line="+811"/>
+        <location line="-969"/>
+        <location line="+823"/>
         <location line="+1"/>
         <location line="+927"/>
         <source>Turbo</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1148"/>
+        <location line="-1160"/>
         <source>Automatic</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3099,7 +3111,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+374"/>
+        <location line="+386"/>
         <source>Picture tube</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3296,7 +3308,8 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-2145"/>
+        <location line="+2154"/>
         <source>Unable to create the folder </source>
         <translation type="unfinished"></translation>
     </message>
@@ -3596,7 +3609,7 @@
 <context>
     <name>MemoryMapper</name>
     <message>
-        <location line="+1210"/>
+        <location line="+1224"/>
         <source>Interface not found</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3932,7 +3945,7 @@
 <context>
     <name>Port</name>
     <message>
-        <location filename="../emulator/core.cpp" line="-971"/>
+        <location filename="../emulator/core.cpp" line="-985"/>
         <source>Incorrect access mode</source>
         <translation type="unfinished"></translation>
     </message>

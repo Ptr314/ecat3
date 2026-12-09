@@ -641,7 +641,7 @@
 <context>
     <name>CPU</name>
     <message>
-        <location filename="../emulator/core.cpp" line="+835"/>
+        <location filename="../emulator/core.cpp" line="+836"/>
         <source>No CPU clock value found</source>
         <translation>Не е зададена тактова честота на процесора</translation>
     </message>
@@ -651,7 +651,7 @@
         <translation>Диспечерът на паметта не е намерен</translation>
     </message>
     <message>
-        <location line="+402"/>
+        <location line="+415"/>
         <source>Command &apos;catch&apos; expects a vector or halt</source>
         <translation>Командата &apos;catch&apos; очаква вектор или halt</translation>
     </message>
@@ -666,7 +666,7 @@
         <translation>Командата &apos;setreg&apos; изисква име и стойност</translation>
     </message>
     <message>
-        <location line="-430"/>
+        <location line="-443"/>
         <source>Invalid breakpoint address</source>
         <translation>Неправилна точка на прекъсване</translation>
     </message>
@@ -689,7 +689,7 @@
 <context>
     <name>ComputerDevice</name>
     <message>
-        <location filename="../emulator/core.cpp" line="-1451"/>
+        <location filename="../emulator/core.cpp" line="-1452"/>
         <source>Incorrect interface definition for</source>
         <translation>Неправилна дефиниция на интерфейс за</translation>
     </message>
@@ -1010,7 +1010,7 @@
 <context>
     <name>DebugMenu</name>
     <message>
-        <location filename="../mainwindow.cpp" line="+374"/>
+        <location filename="../mainwindow.cpp" line="+376"/>
         <source>SMK-512...</source>
         <translation>СМК-512...</translation>
     </message>
@@ -2564,12 +2564,12 @@
     <name>MainWindow</name>
     <message>
         <location filename="../mainwindow.cpp" line="+347"/>
-        <location line="+2035"/>
+        <location line="+2047"/>
         <source>&lt;No card&gt;</source>
         <translation>&lt;Няма карта&gt;</translation>
     </message>
     <message>
-        <location line="-2032"/>
+        <location line="-2044"/>
         <source>Choose a folder...</source>
         <translation>Избор на папка...</translation>
     </message>
@@ -2590,7 +2590,7 @@
     </message>
     <message>
         <location line="+19"/>
-        <location line="+2011"/>
+        <location line="+2023"/>
         <location line="+21"/>
         <location line="+40"/>
         <source>microSD card</source>
@@ -2836,16 +2836,16 @@
         <translation>Топъл рестарт (Ctrl+Break)</translation>
     </message>
     <message>
-        <location filename="../mainwindow.cpp" line="-779"/>
+        <location filename="../mainwindow.cpp" line="-791"/>
         <location line="+47"/>
-        <location line="+1948"/>
+        <location line="+1960"/>
         <location line="+30"/>
         <location line="+43"/>
         <source>&lt;Not loaded&gt;</source>
         <translation>&lt;Не е зареден&gt;</translation>
     </message>
     <message>
-        <location line="-2065"/>
+        <location line="-2077"/>
         <location line="+47"/>
         <source>Open an image...</source>
         <translation>Отвори образ...</translation>
@@ -2871,7 +2871,9 @@
         <location line="-155"/>
         <location line="+14"/>
         <location line="+94"/>
-        <location line="+1541"/>
+        <location line="+422"/>
+        <location line="+4"/>
+        <location line="+1127"/>
         <location line="+60"/>
         <location line="+79"/>
         <location line="+337"/>
@@ -2888,7 +2890,7 @@
         <translation>Грешка</translation>
     </message>
     <message>
-        <location line="-3197"/>
+        <location line="-3209"/>
         <source>Failed to load language file for: </source>
         <translation>Грешка при зареждане на езиковия файл за: </translation>
     </message>
@@ -2973,7 +2975,17 @@
         <translation>Скорост на мишката</translation>
     </message>
     <message>
-        <location line="+168"/>
+        <location line="+97"/>
+        <source>Open folder</source>
+        <translation>Отвори папката</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Unable to open the folder </source>
+        <translation>Неуспешно отваряне на папката </translation>
+    </message>
+    <message>
+        <location line="+74"/>
         <source>Auto scale</source>
         <translation>Автоматично</translation>
     </message>
@@ -3037,7 +3049,7 @@
         <translation>Запазени състояния</translation>
     </message>
     <message>
-        <location line="-1792"/>
+        <location line="-1804"/>
         <location line="+45"/>
         <source>Default image</source>
         <translation>Образ по подразбиране</translation>
@@ -3050,7 +3062,7 @@
     <message>
         <location filename="../mainwindow.ui" line="+83"/>
         <location line="+3"/>
-        <location filename="../mainwindow.cpp" line="+2341"/>
+        <location filename="../mainwindow.cpp" line="+2353"/>
         <source>Record video</source>
         <translation>Запиши видео</translation>
     </message>
@@ -3060,15 +3072,15 @@
         <translation>Спри записа на видео</translation>
     </message>
     <message>
-        <location line="-2319"/>
-        <location line="+1588"/>
+        <location line="-2331"/>
+        <location line="+1600"/>
         <location line="+600"/>
         <location line="+118"/>
         <source>Video recording</source>
         <translation>Запис на видео</translation>
     </message>
     <message>
-        <location line="-2301"/>
+        <location line="-2313"/>
         <source>Codec</source>
         <translation>Кодек</translation>
     </message>
@@ -3098,7 +3110,7 @@
         <translation>Папка за видео</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+15"/>
         <source>Path to ffmpeg...</source>
         <translation>Път до ffmpeg...</translation>
     </message>
@@ -3114,7 +3126,8 @@
         <translation>Видеото се записва от ffmpeg, но той не е намерен нито до емулатора, нито в PATH. Посочете къде се намира.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-2145"/>
+        <location line="+2154"/>
         <source>Unable to create the folder </source>
         <translation>Неуспешно създаване на папката </translation>
     </message>
@@ -3135,20 +3148,20 @@
         <translation>Видеото е запазено: </translation>
     </message>
     <message>
-        <location line="-2319"/>
+        <location line="-2331"/>
         <source>As on screen</source>
         <translation>Като на екрана</translation>
     </message>
     <message>
         <location line="-701"/>
-        <location line="+811"/>
+        <location line="+823"/>
         <location line="+1"/>
         <location line="+927"/>
         <source>Turbo</source>
         <translation>Турбо</translation>
     </message>
     <message>
-        <location line="-1318"/>
+        <location line="-1330"/>
         <source>Floppy drive %1</source>
         <translation>Дисково устройство %1</translation>
     </message>
@@ -3183,7 +3196,7 @@
         <translation>Оригинал</translation>
     </message>
     <message>
-        <location line="+92"/>
+        <location line="+104"/>
         <source>No remapping</source>
         <translation>Без пренасочване</translation>
     </message>
@@ -3648,7 +3661,7 @@
 <context>
     <name>MemoryMapper</name>
     <message>
-        <location line="+1210"/>
+        <location line="+1224"/>
         <source>Interface not found</source>
         <translation>Интерфейсът не е намерен</translation>
     </message>
@@ -3985,7 +3998,7 @@
 <context>
     <name>Port</name>
     <message>
-        <location filename="../emulator/core.cpp" line="-971"/>
+        <location filename="../emulator/core.cpp" line="-985"/>
         <source>Incorrect access mode</source>
         <translation>Невалиден режим на достъп</translation>
     </message>

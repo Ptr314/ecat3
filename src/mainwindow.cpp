@@ -5,6 +5,8 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QStandardPaths>
 #include <QFontDatabase>
 #include <QEvent>
@@ -1012,6 +1014,18 @@ void MainWindow::CreateScreenMenu()
             if (dir.isEmpty()) dir = QString::fromStdString(e->work_path) + "/video";
             dir = QFileDialog::getExistingDirectory(this, tr("Folder for videos"), dir);
             if (!dir.isEmpty()) e->write_setup("Video", "video_folder", QDir::toNativeSeparators(dir).toStdString());
+        });
+        video_menu->addAction(tr("Open folder"), [this]{
+            if (e == nullptr) return;
+            QString dir = QString::fromStdString(e->read_setup("Video", "video_folder", ""));
+            if (dir.isEmpty()) dir = QString::fromStdString(e->work_path) + "/video";
+            if (!QDir().mkpath(dir)) {
+                QMessageBox::warning(this, tr("Error"), tr("Unable to create the folder ") + dir);
+                return;
+            }
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(dir).absolutePath()))) {
+                QMessageBox::warning(this, tr("Error"), tr("Unable to open the folder ") + dir);
+            }
         });
         video_menu->addAction(tr("Path to ffmpeg..."), [this]{
             const QString file = QFileDialog::getOpenFileName(this, tr("Path to ffmpeg"), find_ffmpeg());
