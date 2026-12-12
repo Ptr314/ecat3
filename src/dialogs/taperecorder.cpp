@@ -104,10 +104,6 @@ TapeRecorderWindow::TapeRecorderWindow(QWidget *parent, Emulator * e, ComputerDe
     connect(&back_left, &QTimer::timeout, this, [this]() { step_back(ui->left_roller); });
     connect(&back_right, &QTimer::timeout, this, [this]() { step_back(ui->right_roller); });
 
-    //The deck belongs to the emulation thread, which runs the tape and reads
-    //it on every instruction: whatever the window does to it is done there
-    this->e->invoke([&]() { this->d->volume(10); });
-
     update_timer.setInterval(1000);
     connect(&update_timer, &QTimer::timeout, this, &TapeRecorderWindow::update_counter);
     const std::function<void(unsigned int)> mode_handler = [this](unsigned int new_mode) {

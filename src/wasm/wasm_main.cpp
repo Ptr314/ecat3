@@ -314,7 +314,7 @@ int wasm_load_machine(const char* cfg_path)
 
         // A tape follows the motor line of the machine the way it does while
         // the desktop recorder window is open - on the page the recorder is
-        // always in view. Its own sound gets the level that window gives it.
+        // always in view. Its own sound follows the page's volume slider.
         // The callback runs on the emulation thread, the one that clocks the tape.
         for (ComputerDevice * dev : g_emulator->dm->find_devices_by_class("tape")) {
             TapeRecorder * tape = dynamic_cast<TapeRecorder*>(dev);
@@ -325,7 +325,6 @@ int wasm_load_machine(const char* cfg_path)
                 if (tape->is_machine_driven()) return;
                 if (mode == TAPE_READ) tape->play(); else tape->stop();
             };
-            tape->volume(10);
         }
 
         // Initialize video (nullptr for widget pointer - not used in WASM renderer)

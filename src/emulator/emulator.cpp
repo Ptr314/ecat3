@@ -2538,14 +2538,12 @@ bool Emulator::has_mouse() const
 
 void Emulator::set_volume(int value)
 {
-    //Every audio output of the machine, by class: the name "sound" used to be
-    //reserved for it without being written down anywhere, and a device named
-    //otherwise ignored the volume control
-    if (loaded)
-        for (ComputerDevice * d : dm->find_devices_by_class("sound")) {
-            GenericSound * sound = dynamic_cast<GenericSound*>(d);
-            if (sound != nullptr) sound->set_volume(value);
-        }
+    if (!loaded || dm == nullptr) return;
+    //The tape has its own audio output outside the device list. Include it
+    //so the volume slider also sets the level sent to a real tape input.
+    invoke([this, value]() {
+        for (GenericSound * sound : audio_devices()) sound->set_volume(value);
+    });
 }
 
 void Emulator::set_speed(int quarters)
