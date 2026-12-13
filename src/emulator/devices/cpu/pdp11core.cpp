@@ -377,6 +377,7 @@ pdp11operand pdp11core::decode_operand(unsigned int spec, bool is_byte, unsigned
     }
     default: {                                  // @X(Rn)
         uint16_t x = fetch();
+        if (m_abort && has_console) break;       // ВМ2: нет смещения для чтения указателя
         op.addr = read_word_checked((uint16_t)(context.R[reg] + x));
         break;
     }
@@ -389,6 +390,8 @@ uint16_t pdp11core::read_operand(pdp11operand & op, bool is_byte)
     if (op.is_reg)
         return is_byte? (uint16_t)(context.R[op.reg] & 0xFF) : context.R[op.reg];
 
+    // ВМ2: при тайм-ауте адресного слова сам операнд уже не читается.
+    if (m_abort && has_console) return 0;
     op.bus_read = true;
     if (op.stream) return is_byte ? (uint16_t)(read_stream(op.addr) & 0xFF) : read_stream(op.addr);
     if (is_byte) return vm3 ? vm3_read(op.addr, true) : read_byte(op.addr);
@@ -828,9 +831,9 @@ bool pdp11core::execute_double(uint16_t command, unsigned int & cycles)
 
     pdp11operand src_op = decode_operand((command >> 6) & 077, is_byte, cycles);
     uint16_t src = read_operand(src_op, is_byte);
-    // ВМ3 бросает команду на сорванном источнике: приёмник не разбирается, и
-    // его автодекремент не случается
-    if (vm3 && m_abort) return true;
+    // ВМ2 и ВМ3: при ошибке источника не разбирать приёмник. Даже одно
+    // чтение может подтвердить Poll, а адресная фаза — запросить HALT.
+    if (m_abort && (has_console || vm3)) return true;
     m_dest = true;
     pdp11operand dst_op = decode_operand(command & 077, is_byte, cycles);
     // F-11 берёт регистр-источник после разбора приёмника: MOV R0,(R0)+ пишет

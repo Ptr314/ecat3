@@ -197,6 +197,32 @@ inline bool check(std::string &message)
             need(r.m("captures") == 0 && r.m("pb") == 013 && !r.m("halt_req"), "timeout acquired artificial HR or raw HALT stuck");
             need(r.c("timeouts") == 1 && !r.c("halt_mode") && r.cpu->get_pc() == 06000 && r.sp() == 07774, "USER 004 path");
         }
+        stage = "CMP source timeout before HR or Poll";
+        for (bool fault : {true,false}) {
+            Rig r;
+            Rig::put(r.ram,02000,{021011}); // CMP (R0),(R1)
+            r.cpu->set_context_value("R0",fault ? 0160000 : 04000);
+            r.cpu->set_context_value("R1",0177561);
+            r.step();
+            need(r.m("captures") == (fault ? 0u : 1u) && r.m("halt_req") == !fault &&
+                 Rig::values(r.mmu,"hr")[0] == (fault ? 0u : 0177561u), "CMP destination HR after failed source");
+            r.step();
+            need(r.cpu->get_pc() == (fault ? 06000 : 01550) && r.sp() == (fault ? 07774 : 010000),
+                 "CMP did not reach USER 004 or normal HALT");
+
+            Rig h;
+            h.stim->set_value(0,020); h.step(); // IR4 enters HALT without acknowledging it
+            need(h.cpu->get_pc() == 01550 && h.c("halt_mode"), "missing IR4 console entry");
+            Rig::put(h.rom,01550,{021011});
+            h.cpu->set_context_value("R0",fault ? 0160000 : 04000);
+            h.cpu->set_context_value("R1",0161000);
+            h.pic->set_value(0,014);
+            h.step();
+            need(h.cpu->get_pc() == (fault ? 03000 : 01552) && h.sp() == 010000, "CMP console 004");
+            need(Rig::field(h.pic,"poll") == fault && Rig::field(h.pic,"poll_reads") == !fault &&
+                 Rig::field(h.pic,"irr") == (fault ? 020u : 0u) && Rig::field(h.pic,"isr") == (fault ? 0u : 020u),
+                 "CMP destination consumed Poll after failed source");
+        }
         stage = "simultaneous EF/IR4, Poll, PC2 and high impedance";
         {
             Rig r; Rig::put(r.ram,02000,{013700,0177560}); r.step(); r.stim->set_value(0,020); r.step();

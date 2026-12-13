@@ -182,6 +182,19 @@ inline bool check(std::string &message)
             Probe p; p.boot(); p.user(ops[i]); p.vector(false, vec[i], 02200, 0); p.execute();
             need(!p.map && p.c().R[7] == 02200 && p.c().R[6] == 07774, "USER trap vector and frame");
         }
+        stage = "fault during source addressing";
+        // CMP @(R0)+,(R1)+ and CMPB @X(R0),(R1)+. The failed pointer
+        // or displacement read must be the last access before trap 004.
+        for (uint16_t op : {0023021, 0127021}) {
+            Probe p; p.boot(); p.user(op); p.vector(false, 4, 02200, 0);
+            p.c().R[0] = 04000; p.c().R[1] = 06000;
+            const uint16_t missing = op == 0023021 ? 04000 : 01002;
+            p.missing[0][missing / 2] = true;
+            p.execute();
+            need(p.events.size() >= 3 && p.events[1].kind == 'R' && p.events[1].address == missing &&
+                 p.events[2].kind == 'T' && p.events[2].address == 4, "extra access after missing address word");
+            need(p.c().R[1] == 06000 && p.c().R[7] == 02200, "fault decoded destination");
+        }
         stage = "bus errors";
         for (unsigned int halt = 0; halt < 2; halt++) {
             Probe p; p.boot(); if (!halt) p.user();
