@@ -1,0 +1,40 @@
+# PK-11 S01: ROM-free VM2 signature and stop on a guest event.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: ROM-free VM2 arithmetic, RAM and event-stop checks for S01.
+# @timeout 15
+MACHINE "../tests/files/pk11-synthetic.cfg"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+
+# Sum 1..16 = 136 decimal = 000210 octal, independently calculated.
+COMMAND ram.set16(001000, 005000)                 // CLR R0
+COMMAND ram.set16(001002, 012701, 000020)         // MOV #20,R1 (16 decimal)
+COMMAND ram.set16(001006, 060100)                 // ADD R1,R0
+COMMAND ram.set16(001010, 077102)                 // SOB R1,001006
+COMMAND ram.set16(001012, 010037, 002000)         // MOV R0,@#2000
+COMMAND ram.set16(001016, 012737, 052525, 002002) // MOV #0x5555,@#2002
+COMMAND ram.set16(001024, 012737, 125252, 002004) // MOV #0xAAAA,@#2004
+COMMAND ram.set16(001032, 000777)                 // BR . (stop before it)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.until(001032)
+LOG cpu.pc
+LOG ram.value16(002000,002005)
+
+# The stop event is before the next write, not a wall-clock delay.
+COMMAND ram.set16(001032, 005237, 002006)         // INC @#2006
+COMMAND ram.set16(001036, 000001)                 // WAIT (not HALT/SEL=0)
+COMMAND ram.set16(001040, 005237, 002010)         // INC @#2010: must not execute
+COMMAND ram.set16(001044, 000777)
+LOG ram.value16(002006,002011)
+COMMAND cpu.until(001036)
+LOG cpu.pc
+LOG ram.value16(002006,002011)
+COMMAND cpu.go()
+WAITFOR cpu.pc == 001040, _10
+COMMAND cpu.pause()
+LOG cpu.pc
+LOG cpu.timeouts
+LOG ram.value16(002006,002011)
+EXIT

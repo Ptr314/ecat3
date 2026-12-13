@@ -1,0 +1,90 @@
+{
+  "P1": {
+    "sha256": "37d38311e2c8c93f663d31d23d2b602069b846a30c00add34380b80eb2a049d3",
+    "products": 24
+  },
+  "P10": {
+    "sha256": "d3cbbbb4ad9b8ec3f5993402ad634a54c2620cf924f59481e6f7596ee04f1288",
+    "products": 32
+  },
+  "P11": {
+    "sha256": "cf6abdeb9da7b7cb4b4a81d5bdff6b0249fe51a239573f7547928d78766a0bd6",
+    "products": 33
+  },
+  "P12": {
+    "sha256": "96d65c0b1e9f05c282f425a11d068af1cdbb8e5f8ebf3aeda8933d71e1ef6d53",
+    "products": 17
+  },
+  "P13": {
+    "sha256": "0056b4b8acce48d1d4ba26bc99eac126f57bc747271dbf46a2acc53bc87816ba",
+    "products": 21
+  },
+  "P14": {
+    "sha256": "f2aa262abb08a20382029aec79dbb48cfbbadffecc809c496112465421f8465e",
+    "products": 46
+  },
+  "P2": {
+    "sha256": "829ea8eee24436b659e1a01836b26847052233cb02272720b26c339597dbca88",
+    "products": 27
+  },
+  "P3": {
+    "sha256": "83235a7a6aae13aff8306434b0bf1e0e1ea7744840f35952cc408df6822146d9",
+    "products": 57
+  },
+  "P4": {
+    "sha256": "5e0be9913942fc97b0641648c4aa0902794defe02d2dbc800aeaadb50c8b58cb",
+    "products": 14
+  },
+  "P5": {
+    "sha256": "48a8f53eb760d9725c64cbd514c40647b38076197e790b327f6b3611acb66ebb",
+    "products": 8
+  },
+  "V1": {
+    "sha256": "5929e409f02486c1aabdf230b61e253d5b9792c18545f293bf6c747c65e26cae",
+    "products": 31
+  },
+  "V2": {
+    "sha256": "0f80b370b298666849c9173a7f43a11d66cdf21e114f105ce0e5069b94baa5c4",
+    "products": 34
+  },
+  "V3": {
+    "sha256": "cbe2f40103e6d17047b558e32d09ea2056bf3001d909df5b935924f4f5ed63c1",
+    "products": 37
+  },
+  "V4": {
+    "sha256": "22353a54e9a655532f8d1696762841c3a233f0e209e04cda0dff1cd8f0ed91d8",
+    "products": 12
+  },
+  "V5": {
+    "sha256": "19cc68e759cb14126638034cb5d358dba9d7edc891f8526ed59b0c7a40d80a6f",
+    "products": 32
+  },
+  "V6": {
+    "sha256": "1e21f2ec101b9edd8514a50e06c383af9b0593997888aeecb38236991515f95f",
+    "products": 17
+  },
+  "V7": {
+    "sha256": "4f80e83a0d3c58df603d60df1a8b899b9e7ed2531409f087d14036020f255e1a",
+    "products": 80
+  },
+  "V8": {
+    "sha256": "006b4f895471f3c7dec9ca0f1215bccae74afeaaa138322a639510dab8dd9799",
+    "products": 30
+  },
+  "V9": {
+    "sha256": "c85c2453af25e08e9db5bccfbf278a383747c96b857e7d4137a43eccc4919f70",
+    "products": 30
+  },
+  "VA": {
+    "sha256": "8c0acbc15e2461e998e147b4c7719317e4035ea4a92f87e9299606bf83c6a01a",
+    "products": 64
+  },
+  "VB": {
+    "sha256": "c511019ad4d32c99f4273c5f27a91acd2536cbcbe69b41e5ff58b6ce901ffc4e",
+    "products": 17
+  },
+  "VC": {
+    "sha256": "a9638bffc7a32b018f957cd276b28ab916c66dfdf330db7ebd12ad84c326da32",
+    "products": 19
+  }
+}
