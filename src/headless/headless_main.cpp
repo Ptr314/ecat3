@@ -28,6 +28,7 @@
 #include "emulator/devices/cpu/vm1_timing.h"
 #include "headless/check_vm2_console.h"
 #include "headless/check_pk11_io.h"
+#include "headless/check_pk11_mmu.h"
 #include "emulator/disasm.h"
 #include "emulator/disasm_pdp11.h"
 #include "emulator/disasm_buffer.h"
@@ -1799,6 +1800,11 @@ int run_selftest(const std::string &work_path, const std::string &data_path,
     const bool io_ok = pk11_io_checks::check(message);
     if (!io_ok) { std::cout << "FAIL pk11 IO: " << message << std::endl; failed++; }
     std::cout << "PIC Poll, RTC and byte-wide ports: " << (io_ok ? "ok" : "FAILED") << std::endl;
+
+    message.clear();
+    const bool mmu_ok = pk11_mmu_checks::check(message);
+    if (!mmu_ok) { std::cout << "FAIL pk11 MMU: " << message << std::endl; failed++; }
+    std::cout << "PK-11 MMU and selective WE: " << (mmu_ok ? message + " - ok" : "FAILED") << std::endl;
 
     message.clear();
     const bool disasm_ok = check_disassembly(data_path, message);

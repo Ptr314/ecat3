@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: S04 guest MOV/MOVB selective WE, signed byte and strobe checks.
+# @timeout 15
+MACHINE "../tests/files/pk11-mmu.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(000000,001000,000600)
+# HR2 raw mode 1, HR3 mode 2, HR4 mode 3; all map physical block zero.
+COMMAND rom.set16(001000,012737,000001,161204)
+COMMAND rom.set16(001006,012737,000002,161206)
+COMMAND rom.set16(001014,012737,000003,161210)
+# Word DOUT: one write, no RAM DATI. 0xCDAB + 0x0404 => 0xC5A7.
+COMMAND rom.set16(001022,012737,$0404,040000)
+COMMAND rom.set16(001030,000777)
+# Odd/even MOVB and 4-bit grouping; preserve the other byte.
+COMMAND rom.set16(001032,112737,$04,060002)
+COMMAND rom.set16(001040,112737,$04,060003)
+COMMAND rom.set16(001046,112737,$04,100004)
+COMMAND rom.set16(001054,112737,$00,100005)
+COMMAND rom.set16(001062,113700,060003)
+COMMAND rom.set16(001066,113701,100005)
+COMMAND rom.set16(001072,000777)
+COMMAND ram.set16(000000,$CDAB,$CDAB,$CDAB)
+COMMAND control.set(0,1)
+COMMAND control.set(0,0)
+COMMAND cpu.until(001030)
+LOG cpu.pc
+LOG mmu.reads
+LOG mmu.writes
+LOG mmu.last
+LOG ram.value16(000000,000001)
+COMMAND cpu.setreg(PC,001032)
+COMMAND cpu.until(001072)
+LOG cpu.pc
+LOG cpu.registers
+LOG mmu.writes
+LOG ram.value(000000,000005)
+LOG cpu.timeouts
+# Debug peeks must leave strobes and last access unchanged.
+LOG mmu.reads
+LOG mapper.value(060002,060003)
+LOG mmu.physical(000002,000003)
+LOG mmu.reads
+EXIT

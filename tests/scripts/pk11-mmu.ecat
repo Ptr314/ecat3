@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: S04 VM2 map changes, HR permissions, MMPDIS and ROM write timeout.
+# @timeout 15
+MACHINE "../tests/files/pk11-mmu.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(000000,001000,000600,001400,000600)
+COMMAND rom.set16(001000,012706,046000)
+COMMAND rom.set16(001004,012737,000020,161204)
+COMMAND rom.set16(001012,012737,000060,161224)
+COMMAND rom.set16(001020,012737,012345,040000)
+COMMAND rom.set16(001026,012737,000040,161204)
+COMMAND rom.set16(001034,012737,054321,040000)
+COMMAND rom.set16(001042,012737,000020,161204)
+COMMAND rom.set16(001050,013701,040000)
+COMMAND rom.set16(001054,012700,002000,000032,005000,000034,000010)
+COMMAND rom.set16(001400,000777)
+COMMAND rom.set16(001600,012706,046000,012737,077777,000000,000777)
+COMMAND ram.set16(030000,007654)
+COMMAND ram.set16(000004,006000,000000)
+COMMAND ram.set16(006000,000777)
+COMMAND ram.set16(002000,012706,010000)
+COMMAND ram.set16(002004,013702,040000)
+COMMAND ram.set16(002010,012737,000100,161204)
+COMMAND ram.set16(002016,012737,000040,161264)
+COMMAND ram.set16(002024,013703,040000)
+COMMAND ram.set16(002030,012737,000100,161224)
+COMMAND ram.set16(002036,012737,076543,040000)
+COMMAND ram.set16(002044,012737,000010,161224,005737,040000,000777)
+COMMAND control.set(0,1)
+COMMAND control.set(0,0)
+COMMAND cpu.until(002044)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG cpu.registers
+LOG mmu.hr
+LOG mmu.ur
+LOG mmu.denied_hr
+LOG ram.value16(010000,010001)
+LOG ram.value16(020000,020001)
+LOG ram.value16(030000,030001)
+LOG ram.value16(040000,040001)
+LOG cpu.timeouts
+
+# DIS differs from an absent module pair: a real USER trap through 004.
+COMMAND cpu.until(006000)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG cpu.timeouts
+LOG ram.value16(007774,007777)
+LOG ram.value16(040000,040001)
+
+# Boot the ROM write probe. The write must not reach the RAM under ROM.
+COMMAND rom.set16(000000,001600)
+COMMAND control.set(0,1)
+COMMAND control.set(0,0)
+COMMAND cpu.until(001400)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG cpu.timeouts
+LOG rom.value16(000000,000003)
+LOG ram.value16(000000,000003)
+EXIT

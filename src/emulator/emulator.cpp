@@ -134,6 +134,7 @@
 #include "emulator/devices/specific/uknc_sound.h"
 #include "emulator/devices/specific/argo_keyboard.h"
 #include "emulator/devices/specific/argo_memory.h"
+#include "emulator/devices/specific/pk11_mmu.h"
 #include "emulator/devices/specific/zx_keyboard.h"
 #include "emulator/devices/specific/oric_ula.h"
 #include "emulator/devices/common/via6522.h"
@@ -2910,6 +2911,7 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("uknc-sound", create_uknc_sound);
     dm->register_device("argo-keyboard", create_argo_keyboard);
     dm->register_device("argo-memory", create_argo_memory);
+    dm->register_device("pk11-mmu", create_pk11_mmu);
     dm->register_device("zx-keyboard", create_zx_keyboard);
     dm->register_device("via6522", create_via6522);
     dm->register_device("oric-ula", create_oric_ula);

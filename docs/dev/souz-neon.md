@@ -93,10 +93,10 @@ cpu : 1801vm2 {
 mapper : memory-mapper {
     portstomemory = 1
     ~config[0] = cpu.halt_mode
-    @memory[1:1][000000-037777] = rom
+    @memory[1:1][000000-037777] = rom {mode = r, strict = 1}
     @memory[000000-157777] = mmu {routed = 1}
-    @memory[161200-161237] = mmu[161200]
-    @memory[174000-177677] = mmu[174000]
+    @memory[161200-161277] = mmu[161200]
+    @memory[174000-177677] = mmu[174000] {routed = 1}
 }
 ~~~
 

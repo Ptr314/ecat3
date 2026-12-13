@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 OpenAI <support@openai.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: S04 real register file and RAM on the S01 VM2 test scaffold.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version S04
+
+ram:size = _1024k
+cpu:sel = 0
+cpu:~dclo = !control.value[0]
+mapper:~config[0] = cpu.halt_mode
+-mapper:@memory[000000-177777] = ram
+
+rom : rom {
+    size = _16k
+    fill = 0
+}
+control : port {
+    size = _1
+    default = 0
+}
+mmu : pk11-mmu {
+    ram = ram
+    ~mode = cpu.halt_mode
+}
+mapper:@memory[1:1][000000-037777] = rom {mode = r, strict = 1}
+mapper:@memory[000000-157777] = mmu {routed = 1}
+mapper:@memory[161200-161277] = mmu[161200]
+mapper:@memory[174000-177677] = mmu[174000] {routed = 1}

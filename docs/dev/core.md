@@ -105,6 +105,22 @@ CPU holds a direct pointer `mm` to `MemoryMapper` (set in `CPU::load_config()`).
 - **Bus timeout is a feature, not an error**: `k1801vm1` aborts the current instruction and traps through vector 004 when an address matches no range. The БК0011М ROM probes for installed memory blocks exactly this way, and without the trap it never starts БЕЙСИК. `MemoryMapper::responds()` answers whether anything is mapped.
 - **A register whose read does something must override `get_direct()`**: the dump window, `LOG dev.value` and `MemoryMapper::get_direct()` (which the debugger's dump goes through) read with it, and the default forwards to `get_value()`. Without an override, looking at a channel data register takes the byte, a timer read reloads the counter. `value16` still reads the way the processor does (`get_value_word`), side effects included
 
+`pk11-mmu` (`specific/pk11_mmu.*`) reuses a plain `ram`, the ordinary mapper
+and a separate `rom` range. It owns HR/UR and two cached 4 KiB bases per
+8 KiB window; register writes rebuild only that window. Base/WE changes
+keep the stable device behind the mapper cache; active DIS changes and mode
+changes call `routing_changed()`. The last RAM range ends at 177677, leaving
+the mixed 512-byte I/O page uncached. HALT ROM is `mode=r, strict=1` and
+the MMU below refuses the write: there is no fall-through into USER RAM.
+`physical_address()` translates a CPU window; `physical_offset()` is the
+single installed-module conversion used by CPU, `physical_byte()` (future
+beam DMA) and `physical` debugger fields. Selective WE modifies the RAM
+array without another bus read; mode 0 stores the byte directly. Both maps,
+diagnostic counters and last access are saved, RAM stays with its owner.
+`state_restored()` refreshes the buffer, rebuilds pages from the registers
+and re-evaluates the restored mode line through normal routing. This is S04
+functional logic; USER capture/HALT aggregation and bus timing follow later.
+
 ## Devices
 
 **Reserved device names:** Every config MUST have a device named `"cpu"` and one named `"mapper"`. The emulator also looks up `"display"` and `"keyboard"` by name. These four names are hardcoded in `Emulator`; everything else is found by class (`find_devices_by_class()`): the drives (`fdd`), the tape (`tape`), the audio outputs the volume control reaches (`sound`, set by `GenericSound`). `"cpu"` is the *master* processor — its frequency is the machine's time base (`clock_counter`, script delays, `WAIT`) — and `"mapper"` is the default address space a processor gets. A machine may declare more processors; see Clock domains below.
