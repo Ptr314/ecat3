@@ -1,0 +1,137 @@
+[cpu.pc] 1028
+[cpu.halt_mode] 0
+[mmu.hr] 65392 0 0 0 0 0 0 0
+[mmu.ef_pins] 0 1
+[mmu.pb] 10
+[mmu.captures] 1
+[cpu.pc] 872
+[cpu.psw] 384
+[cpu.cpc] 1028
+[cpu.cpsw] 0
+[cpu.iako_count] 0
+[mmu.hr] 0 0 0 0 0 0 0 0
+[mmu.pb] 11
+[mmu.halt_req] 0
+[cpu.pc] 1034
+[cpu.halt_mode] 0
+[mmu.hr] 65399 0 0 0 0 0 0 0
+[mmu.ef_pins] 0 0
+[mmu.pb] 8
+[mmu.captures] 2
+[cpu.pc] 872
+[cpu.psw] 384
+[cpu.cpc] 1034
+[cpu.cpsw] 8
+[cpu.iako_count] 0
+[mmu.hr] 0 0 0 0 0 0 0 0
+[mmu.pb] 11
+[mmu.halt_req] 0
+[cpu.pc] 1038
+[cpu.halt_mode] 0
+[mmu.hr] 65392 0 0 0 0 0 0 0
+[mmu.ef_pins] 0 0
+[mmu.pb] 8
+[mmu.captures] 3
+[cpu.pc] 872
+[cpu.psw] 384
+[cpu.cpc] 1038
+[cpu.cpsw] 0
+[cpu.iako_count] 0
+[mmu.hr] 0 0 0 0 0 0 0 0
+[mmu.pb] 11
+[mmu.halt_req] 0
+[cpu.pc] 1044
+[cpu.halt_mode] 0
+[mmu.hr] 65394 65398 0 0 0 0 0 0
+[mmu.ef_pins] 0 0
+[mmu.pb] 8
+[mmu.captures] 5
+[cpu.pc] 872
+[cpu.psw] 384
+[cpu.cpc] 1044
+[cpu.cpsw] 0
+[cpu.iako_count] 0
+[mmu.hr] 0 65398 0 0 0 0 0 0
+[mmu.pb] 11
+[mmu.halt_req] 0
+[cpu.pc] 1050
+[cpu.halt_mode] 0
+[mmu.hr] 65392 65392 0 0 0 0 0 0
+[mmu.ef_pins] 0 0
+[mmu.pb] 8
+[mmu.captures] 7
+[cpu.pc] 872
+[cpu.psw] 384
+[cpu.cpc] 1050
+[cpu.cpsw] 0
+[cpu.iako_count] 0
+[mmu.hr] 0 65392 0 0 0 0 0 0
+[mmu.pb] 11
+[mmu.halt_req] 0
+[cpu.pc] 1054
+[cpu.halt_mode] 0
+[mmu.hr] 65393 0 0 0 0 0 0 0
+[mmu.ef_pins] 0 1
+[mmu.pb] 10
+[mmu.captures] 8
+[cpu.pc] 872
+[cpu.psw] 384
+[cpu.cpc] 1054
+[cpu.cpsw] 0
+[cpu.iako_count] 0
+[mmu.hr] 0 0 0 0 0 0 0 0
+[mmu.pb] 11
+[mmu.halt_req] 0
+[cpu.pc] 1060
+[cpu.halt_mode] 0
+[mmu.hr] 65392 65394 0 0 0 0 0 0
+[mmu.ef_pins] 0 1
+[mmu.pb] 10
+[mmu.captures] 10
+[cpu.pc] 872
+[cpu.psw] 384
+[cpu.cpc] 1060
+[cpu.cpsw] 9
+[cpu.iako_count] 0
+[mmu.hr] 0 65394 0 0 0 0 0 0
+[mmu.pb] 11
+[mmu.halt_req] 0
+[mmu.hr] 65392 0 0 0 0 0 0 0
+[mmu.ef_pins] 0 0
+[mmu.pb] 12
+[mmu.captures] 11
+[pic.irr] 16
+[pic.isr] 0
+[cpu.iako_count] 0
+[mmu.pb] 15
+[mmu.halt_req] 1
+[pic.poll] 1
+[pic.poll] 0
+[pic.irr] 0
+[pic.isr] 16
+[mmu.pb] 11
+[mmu.halt_req] 0
+[pic.isr] 0
+[cpu.iako_count] 0
+[mmu.virq_req] 1
+[cpu.pc] 806
+[cpu.cpc] 1088
+[cpu.cpsw] 0
+[cpu.iako_count] 1
+[cpu.iako_timeouts] 1
+[cpu.registers] R0=012346 R1=000204 R2=000000 R3=000000 R4=046000 R5=000000 SP=007774 PC=001446 PSW=000200
+[cpu.pc] 2048
+[cpu.psw] 128
+[cpu.pc] 1088
+[cpu.pc] 806
+[cpu.iako_count] 2
+[cpu.iako_timeouts] 2
+[cpu.pc] 2560
+[cpu.pc] 1088
+[cpu.registers] R0=000200 R1=000204 R2=000001 R3=000001 R4=046004 R5=000104 SP=010000 PC=002100 PSW=000000
+[cpu.iako_count] 2
+[mmu.virq_req] 0
+[cpu.timeouts] 0
+[mmu.ef_pins] 1 1
+[mmu.pb] 11
+[mmu.captures] 11

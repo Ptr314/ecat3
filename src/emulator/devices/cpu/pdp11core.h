@@ -182,7 +182,8 @@ protected:
     void set_nz(uint16_t value, bool is_byte);
 
     pdp11operand decode_operand(unsigned int spec, bool is_byte, unsigned int & cycles);
-    uint16_t read_operand(const pdp11operand & op, bool is_byte);
+    bool m_bus_reuse = false;    // transient write half of this operand, never an address heuristic
+    uint16_t read_operand(pdp11operand & op, bool is_byte);
     void write_operand(const pdp11operand & op, bool is_byte, uint16_t value);
 
     // What an instruction does with its operand, which decides the bus cycle

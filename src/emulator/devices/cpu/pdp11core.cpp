@@ -329,6 +329,7 @@ pdp11operand pdp11core::decode_operand(unsigned int spec, bool is_byte, unsigned
     op.is_reg = false;
     op.reg = reg;
     op.addr = 0;
+    op.bus_read = false;
     op.stream = (mode == 2 && reg == PDP11::REG_PC);
 
     cycles += MODE_CYCLES[mode];
@@ -383,11 +384,12 @@ pdp11operand pdp11core::decode_operand(unsigned int spec, bool is_byte, unsigned
     return op;
 }
 
-uint16_t pdp11core::read_operand(const pdp11operand & op, bool is_byte)
+uint16_t pdp11core::read_operand(pdp11operand & op, bool is_byte)
 {
     if (op.is_reg)
         return is_byte? (uint16_t)(context.R[op.reg] & 0xFF) : context.R[op.reg];
 
+    op.bus_read = true;
     if (op.stream) return is_byte ? (uint16_t)(read_stream(op.addr) & 0xFF) : read_stream(op.addr);
     if (is_byte) return vm3 ? vm3_read(op.addr, true) : read_byte(op.addr);
     return read_word_checked(op.addr);
@@ -401,8 +403,10 @@ void pdp11core::write_operand(const pdp11operand & op, bool is_byte, uint16_t va
         else
             context.R[op.reg] = value;
     } else {
+        m_bus_reuse = op.bus_read;
         if (is_byte) { if (vm3) vm3_write(op.addr, value, true); else write_byte(op.addr, (uint8_t)value); }
         else write_word_checked(op.addr, value);
+        m_bus_reuse = false;
     }
 }
 

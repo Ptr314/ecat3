@@ -83,6 +83,26 @@ Two properties of that loop are deliberate and easy to "fix" into a regression:
 - **A bus master stops the CPU with `cpu->hold(cycles)`**: `CPU::hold()` (`core.h`) banks cycles that `execute()` hands straight back to `Emulator::timer_proc()` instead of running an instruction, so emulated time and every clocked device move on while the processor stands still — HOLD/HLDA, and no change to the emulation loop. `i8275` is the only user: it charges four system clocks per ВТ57 cycle, 2340 of them a frame, which is the 26% of a Радио-86РК the screen refresh really costs. `cpu.hold` reports the running total to scripts. Not to be confused with the wd1793 trick below, which does not spend emulated time at all.
 - **Wait states are modelled by running the device forward, not by stalling the CPU**: `wd1793` `sync = <address mask>` marks a data-register copy whose access (Irisha KNGMD port 37) advances the controller state machine until DRQ/INTRQ before returning. Use the same trick for any device whose READY line holds the CPU.
 
+## Functional bus observation
+
+The 1801 wrapper optionally resolves `bus_observer` to a `BusObserver` at
+configuration time. It notifies it before a functional access (original A0,
+width, read/write, reply eligibility) and after its data strobe. The operand
+object records whether it has already been read: its write is an explicit
+DATIO continuation. Two different operands at the same address each start
+their own address phase. Mapper probes and debugger peeks never notify it.
+Without an observer no extra mapping probe or device call takes place.
+These are functional events before timing-table `record/finish`; do not use
+them as CLC timestamps or as a substitute for the timed commit path.
+
+`pk11-mmu` uses this contract for HR0/HR1 and EF. Its one HALT output combines
+EF0/EF1, PIC INT, PC2 and the transient P2 address term. PC3 has a separate
+VIRQ output, with C2/C3 pulled high while the PPI releases C. `i8255.CL_output`
+reports that drive enable; a port's old latch value alone cannot report it.
+Cold hardware reset deasserts CPU INIT before a RESET instruction pulses it:
+otherwise a PIC whose IR0 started at the interface's all-ones value loses
+the first rising edge. No CPU RESET clears the PK-11 register file or RAM.
+
 ## Memory mapper
 
 CPU holds a direct pointer `mm` to `MemoryMapper` (set in `CPU::load_config()`). All memory/port access goes through this pointer, **not** through the interface system:

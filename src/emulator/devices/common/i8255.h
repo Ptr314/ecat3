@@ -16,6 +16,7 @@ private:
     Interface i_port_b;
     Interface i_port_ch;
     Interface i_port_cl;
+    Interface i_cl_output;          // 1 while the lower C pins are driven
 
     uint8_t registers [4];
 

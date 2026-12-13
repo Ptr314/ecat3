@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 OpenAI <support@openai.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Real VM2 bus, USER interception, PIC/console separation and state.
+
+#pragma once
+
+#include <memory>
+#include <stdexcept>
+#include "emulator/emulator.h"
+#include "emulator/state.h"
+#include "emulator/devices/cpu/k1801vm1.h"
+#include "emulator/devices/specific/pk11_mmu.h"
+
+namespace pk11_halt_checks {
+inline void need(bool ok, const char *why) { if (!ok) throw std::runtime_error(why); }
+inline void good(const emulator::Result &r) { if (!r) throw std::runtime_error(r.message); }
+
+struct Rig {
+    EmulatorConfig config;
+    SystemData sd;
+    std::unique_ptr<InterfaceManager> im;
+    std::unique_ptr<DeviceManager> dm;
+    k1801vm1 *cpu;
+    PK11MMU *mmu;
+    MemoryMapper *map;
+    AddressableDevice *ram, *rom, *ppi, *pic, *stim;
+    Rig() {
+        std::string text = "system { radix = 8 }\n"
+            "cpu : 1801vm2 { clock = _8000000\n sel = 0\n virq_no_reply = 1\n"
+            "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n}\n"
+            "ram : ram { size = _1024k\n fill = 0 }\nrom : rom { size = _16k\n fill = 0 }\n"
+            "pic : i8259 { ~ir[0] = cpu.init\n ~ir[4] = stim.value[4] }\n"
+            "ppi : i8255 { ~B[0-3] = mmu.pb[0-3] }\n"
+            "stim : port { size = _8\n default = 0 }\n"
+            "mmu : pk11-mmu { ram = ram\n ~mode = cpu.halt_mode\n ~ioint = pic.int\n"
+            "~pc = ppi.CL\n ~pc_enable = ppi.CL_output }\n"
+            "mapper : memory-mapper { ~config[0] = cpu.halt_mode\n"
+            "@memory[1:1][&000000-&037777] = rom {mode = r, strict = 1}\n"
+            "@memory[&000000-&157777] = mmu {routed = 1}\n"
+            "@memory[&161200-&161277] = mmu[&161200]\n"
+            "@memory[&174000-&177677] = mmu[&174000] {routed = 1}\n";
+        for (unsigned int n = 0; n < 8; ++n) {
+            text += "@memory[&" + std::to_string(161000+n) + "-&" + std::to_string(161000+n) + "] = pic[_" + std::to_string((n/2)&1) + "]\n";
+            text += "@memory[&" + std::to_string(161030+n) + "-&" + std::to_string(161030+n) + "] = ppi[_" + std::to_string(n/2) + "]\n";
+        }
+        good(config.load_from_text(text + "}\n"));
+        dm.reset(new DeviceManager()); im.reset(new InterfaceManager(dm.get()));
+        register_all_devices(dm.get());
+        for (unsigned int n = 0; n < config.get_devices_count(); ++n)
+            if (!config.get_device(n)->type.empty()) good(dm->add_device(im.get(), config.get_device(n)));
+        sd.radix = 8; good(dm->load_devices_config(&sd)); dm->reset_devices(true);
+        cpu = dynamic_cast<k1801vm1*>(dm->get_device_by_name("cpu"));
+        mmu = dynamic_cast<PK11MMU*>(dm->get_device_by_name("mmu"));
+        map = dynamic_cast<MemoryMapper*>(dm->get_device_by_name("mapper"));
+        ram = device("ram"); rom = device("rom"); ppi = device("ppi"); pic = device("pic"); stim = device("stim");
+        ppi->set_value(3, 0202); ppi->set_value(2, 014);
+        pic->set_value(0, 022); pic->set_value(1, 0); pic->set_value(1, 0);
+        put(rom, 0, {01000,0600,03000,0600});
+        put(rom, 0170, {01550,0600}); put(rom, 0274, {01446,0600});
+        put(rom, 01000, {012706,010000,012700,02000,000032,005000,000034,000010});
+        put(rom, 01550, {000777}); put(rom, 03000, {000777});
+        put(ram, 4, {06000,0}); put(ram, 06000, {000777});
+        put(ram, 07560, {012345,076543,0,0});
+        until(02000, false);
+    }
+    AddressableDevice *device(const char *n) { return dynamic_cast<AddressableDevice*>(dm->get_device_by_name(n)); }
+    static void put(AddressableDevice *d, unsigned int a, std::initializer_list<unsigned int> words) {
+        for (unsigned int w : words) { d->set_value_word(a, w, true); a += 2; }
+    }
+    static std::vector<unsigned int> values(ComputerDevice *d, const char *f) {
+        DeviceFieldValue v; need(d->get_field(f, 0, 0, v) && v.numeric, f); return v.values;
+    }
+    static unsigned int field(ComputerDevice *d, const char *f) { return values(d, f).at(0); }
+    unsigned int m(const char *f) { return field(mmu, f); }
+    unsigned int c(const char *f) { return field(cpu, f); }
+    unsigned int sp() { unsigned int value = 0; need(cpu->get_sp(value), "SP unavailable"); return value; }
+    void step() { cpu->m_debug = DEBUG_OFF; need(cpu->execute() > 0, "CPU did not advance"); cpu->m_debug = DEBUG_STOPPED; }
+    void until(unsigned int pc, bool halt) {
+        for (unsigned int i = 0; i < 80; ++i) {
+            if (cpu->get_pc() == pc && c("halt_mode") == halt) return;
+            step();
+        }
+        throw std::runtime_error("PC boundary not reached: actual=" + std::to_string(cpu->get_pc()));
+    }
+    void state(bool load, std::string &text) {
+        if (!load) {
+            StateWriter w(8);
+            for (unsigned int n = 0; n < dm->device_count; ++n) {
+                ComputerDevice *d = dm->get_device(n)->device.get();
+                w.begin_device(d->name, d->type); d->save_state(w); w.end_device();
+            }
+            text = w.text(); return;
+        }
+        EmulatorConfig saved; good(saved.load_from_text(text));
+        for (unsigned int n = 0; n < saved.get_devices_count(); ++n) {
+            EmulatorConfigDevice *cd = saved.get_device(n); StateReader reader(cd, &sd);
+            good(dm->get_device_by_name(cd->name)->load_state(reader));
+        }
+        for (unsigned int n = 0; n < dm->device_count; ++n) dm->get_device(n)->device->state_restored();
+    }
+};
+
+inline bool check(std::string &message)
+{
+    std::string stage = "capture matrix";
+    try {
+        struct Case { std::initializer_list<unsigned int> code; unsigned int hr0, hr1, ef, count, a, data; };
+        const Case cases[] = {
+            {{013700,0177560},0177560,0,2,1,07560,012345},
+            {{0112737,0253,0177567},0177567,0,0,1,07566,0125400},
+            {{005237,0177560},0177560,0,0,1,07560,012346},
+            {{013737,0177562,0177566},0177562,0177566,0,2,07566,076543},
+            {{013737,0177560,0177560},0177560,0177560,0,2,07560,012345},
+            // Odd word addresses still carry A0 at SYNC; RAM ignores A0.
+            {{013700,0177561},0177561,0,2,1,07560,012345},
+            {{023737,0177560,0177562},0177560,0177562,2,2,07560,012345}
+        };
+        unsigned int row = 0;
+        for (const Case &v : cases) {
+            stage = "capture matrix row " + std::to_string(++row);
+            Rig r; Rig::put(r.ram, 02000, v.code);
+            good(r.mmu->send_command("trace", "_128")); r.step();
+            const auto hr = Rig::values(r.mmu, "hr");
+            need(hr[0] == v.hr0 && hr[1] == v.hr1, "HR address order or A0");
+            const auto ef = Rig::values(r.mmu, "ef_pins");
+            need((ef[0] | (ef[1]<<1)) == v.ef && r.m("captures") == v.count, "EF or SYNC count");
+            need(r.ram->get_value_word(v.a) == v.data, "data before HALT");
+            need(!r.c("halt_mode") && r.m("halt_req") && r.sp() == 010000, "interrupted inside instruction");
+            std::string user_before, user_after;
+            r.state(false,user_before);
+            r.cpu->peek_mem(0177560); r.cpu->peek_mem(0177567); r.map->get_direct(0177560);
+            r.mmu->get_direct(0177567);
+            r.state(false,user_after); need(user_before == user_after, "USER peek acquired address or modified state");
+            const unsigned int next = r.cpu->get_pc();
+            const auto trace = Rig::values(r.mmu, "trace");
+            unsigned int syncs = 0, reads = 0, writes = 0;
+            for (unsigned int i = 0; i < trace.size(); i += 12)
+                if (trace[i+1] >= 0174000) {
+                    syncs += trace[i] == 1; reads += trace[i] == 2; writes += trace[i] == 3;
+                }
+            need(syncs == v.count && reads == (v.ef == 2 && v.hr1 != 0 ? 2u : 1u)
+                 && writes == (v.ef == 0 ? 1u : 0u), "phase trace");
+            r.step();
+            need(r.c("halt_mode") && r.cpu->get_pc() == 01550 && r.c("cpc") == next && r.c("cpsw") < 0400,
+                 "HALT boundary or shadows");
+            need(r.sp() == 010000 && r.c("iako_count") == 0, "console entry acknowledged VIRQ or pushed stack");
+            // Reads and all debugger paths are observational, including raw peeks in USER.
+            std::string before, after; r.state(false, before);
+            for (unsigned int a : {0161200u,0161202u,0177560u,0177567u,0177700u}) {
+                r.map->get_direct(a); r.mmu->get_direct(a); r.cpu->peek_mem(a);
+            }
+            for (const char *f : {"hr","ur","ef_pins","trace","pb","halt_req","captures","physical"}) {
+                DeviceFieldValue out; need(r.mmu->get_field(f, 0, 0, out), "peek field");
+            }
+            r.state(false, after); need(before == after, "debugger mutated state");
+            r.map->read_word(0161200); r.map->read_word(0161202);
+            need(Rig::values(r.mmu,"ef_pins") == ef, "HR read cleared EF");
+            // A nonzero write to just HR0 must clear both EF, keeping HR1.
+            r.map->write_word(0161200, 01234);
+            need(Rig::values(r.mmu,"hr")[1] == v.hr1 && r.m("pb") == 013 && !r.m("halt_req"), "HR0 clear");
+            r.state(true, before);
+            need(Rig::values(r.mmu,"hr")[0] == v.hr0 && r.m("halt_req"), "capture restore");
+            r.map->write_word(0161202, 04321);
+            need(Rig::values(r.mmu,"hr")[0] == v.hr0 && r.m("pb") == 013 && !r.m("halt_req"), "HR1 clear");
+        }
+        stage = "two reads, third address and HALT access";
+        {
+            Rig r;
+            for (unsigned int a : {0177560u,0177562u,0177562u}) {
+                r.mmu->bus_address(a, false, 16, false, true);
+                r.mmu->bus_complete(a, false, 16, 0, true);
+            }
+            need(Rig::values(r.mmu,"hr")[0] == 0177560 && Rig::values(r.mmu,"hr")[1] == 0177562 && r.m("pb") == 012 && r.m("captures") == 3, "read-only EF1 or third capture");
+            r.step(); r.map->write_word(0161200,0); r.map->write_word(0161202,0);
+            Rig::put(r.rom,01550,{013700,0177560}); r.step();
+            need(r.m("captures") == 3 && r.m("pb") == 013 && Rig::values(r.mmu,"hr")[0] == 0, "HALT address captured");
+        }
+        stage = "MFUS/MTUS and STEP";
+        {
+            Rig r; Rig::put(r.ram,02000,{013700,0177560,005201,000240}); r.step(); r.step();
+            r.map->write_word(0161200,0); r.map->write_word(0161202,0);
+            Rig::put(r.rom,01550,{000021,000031,000016});
+            r.cpu->set_context_value("R5",0177560); r.step();
+            need(r.c("halt_mode") && r.m("captures") == 2 && r.cpu->get_pc() == 01552, "MFUS map or capture");
+            r.cpu->set_context_value("R5",0177564); r.cpu->set_context_value("R0",0777); r.step();
+            need(r.c("halt_mode") && r.m("captures") == 3 && r.ram->get_value_word(07562) == 0777 && r.m("pb") == 010, "MTUS map/capture/write");
+            r.step(); need(!r.c("halt_mode") && r.cpu->get_pc() == 02004, "STEP return");
+            r.step(); need(!r.c("halt_mode") && r.cpu->get_pc() == 02006, "STEP first poll");
+            r.step(); need(r.c("halt_mode") && r.c("cpc") == 02006, "STEP pending level");
+        }
+        stage = "unanswered region";
+        for (bool dis : {false,true}) {
+            Rig r;
+            if (dis) r.map->write_word(0161236,010);
+            Rig::put(r.ram,02000,{005737,dis ? 0177560u : 0177700u}); r.step();
+            need(r.m("captures") == 0 && r.m("pb") == 013 && !r.m("halt_req"), "timeout acquired artificial HR or raw HALT stuck");
+            need(r.c("timeouts") == 1 && !r.c("halt_mode") && r.cpu->get_pc() == 06000 && r.sp() == 07774, "USER 004 path");
+        }
+        stage = "simultaneous EF/IR4, Poll, PC2 and high impedance";
+        {
+            Rig r; Rig::put(r.ram,02000,{013700,0177560}); r.step(); r.stim->set_value(0,020); r.step();
+            need(r.m("pb") == 016 && Rig::field(r.pic,"irr") == 020 && Rig::field(r.pic,"isr") == 0, "HALT consumed PIC");
+            r.map->write_word(0161200,0); need(r.m("halt_req") && r.m("pb") == 017, "EF clear hid INT");
+            r.pic->set_value(0,014);
+            std::string before, after; r.state(false,before); need(r.pic->get_direct(0) == 0204, "poll peek"); r.state(false,after);
+            need(before == after && r.pic->get_value(0) == 0204 && !r.m("halt_req"), "Poll side effects");
+            r.pic->set_value(0,040); need(Rig::field(r.pic,"isr") == 0 && r.c("iako_count") == 0, "PIC EOI/IAKO separation");
+            r.ppi->set_value(3,0202); r.ppi->set_value(2,010);
+            need(r.m("halt_req") && !r.m("virq_req") && (r.m("pb") & 8) == 0, "PC2 request");
+            r.ppi->set_value(2,004); need(!r.m("halt_req") && r.m("virq_req"), "C3 separation");
+            r.ppi->set_value(3,0233); need(!r.m("halt_req") && !r.m("virq_req") && r.m("pb") == 013, "released C2/C3 stayed low");
+        }
+        stage = "RESET INIT retains RAM and register file";
+        {
+            Rig r; Rig::put(r.ram,02000,{000005}); r.map->write_word(0161224,020); r.step();
+            need(r.m("pb") == 017 && Rig::field(r.pic,"irr") == 1 && r.ram->get_value_word(07560) == 012345 && Rig::values(r.mmu,"ur")[2] == 020, "INIT lost memory or IR0");
+        }
+        stage = "level VIRQ under mask and two vectors without a new edge";
+        {
+            Rig r; Rig::put(r.ram,02000,{000240,000240,000240});
+            Rig::put(r.ram,060,{04000,0200}); Rig::put(r.ram,0100,{05000,0200});
+            Rig::put(r.ram,04000,{005202,000002}); Rig::put(r.ram,05000,{005203,000002});
+            Rig::put(r.rom,01446,{010405,000021,000032,000021,000034,000016});
+            r.cpu->set_context_value("R4",060);
+            r.cpu->set_context_value("PSW",0200); r.ppi->set_value(2,004); r.step(); r.step();
+            need(r.c("iako_count") == 0 && r.m("virq_req"), "masked VIRQ lost");
+            r.cpu->set_context_value("PSW",0); r.step();
+            need(r.cpu->get_pc() == 01446 && r.c("iako_timeouts") == 1 && r.sp() == 07774 && r.c("cpc") == 02004, "first 274/stack");
+            need(r.ram->get_value_word(07774) == 02004 && r.ram->get_value_word(07776) == 0, "USER frame");
+            std::string saved; r.state(false,saved);
+            r.until(04000,false); r.step(); r.step();
+            need(r.sp() == 010000 && r.cpu->get_pc() == 02004, "first RTI");
+            r.cpu->set_context_value("R4",0100);
+            r.step(); need(r.cpu->get_pc() == 01446 && r.c("iako_timeouts") == 2 && r.sp() == 07774, "second level request");
+            std::string second; r.state(false,second);
+            r.ppi->set_value(2,014);
+            r.until(05000,false); r.step(); r.step();
+            need(r.sp() == 010000 && r.cpu->get_pc() == 02004 && r.c("iako_count") == 2, "second RTI");
+            r.step(); need(r.c("iako_count") == 2, "phantom third request");
+            r.state(true,saved); need(r.m("virq_req") && r.c("iako_timeouts") == 1 && r.sp() == 07774, "restore outstanding 274");
+            r.until(04000,false); r.step(); r.step();
+            r.cpu->set_context_value("R4",0100); r.step();
+            need(r.cpu->get_pc() == 01446 && r.c("iako_timeouts") == 2 && r.sp() == 07774,
+                 "restored level continuation");
+            std::string replay; r.state(false,replay); need(replay == second, "restored continuation differs from uninterrupted machine");
+        }
+        message = "7 guest matrix rows, DATIO/A0, HR clear, MFUS/MTUS, STEP, 004, EF+IR4, INIT, C2/C3, 2 level vectors, peeks/state";
+        return true;
+    } catch (const std::exception &e) { message = stage + ": " + e.what(); return false; }
+}
+} // namespace pk11_halt_checks

@@ -34,7 +34,9 @@ K1801VM1Core::K1801VM1Core(k1801vm1 * emulator_device, int family_type):
 // address
 uint16_t K1801VM1Core::read_word(uint32_t address)
 {
+    emulator_device->bus_address(address, false, 16, false);
     uint16_t v = (uint16_t)emulator_device->read_mem_word(address);
+    emulator_device->bus_complete(address, false, 16, v);
     if (emulator_device->bus_timeout()) m_abort = true;
     if (Vm1BusTiming * t = emulator_device->timing()) t->record(address & 0xFFFE, false, m_stream, emulator_device->last_reply(), emulator_device->last_wait());
     else bus_cycle(address & ~1u, false);
@@ -43,7 +45,9 @@ uint16_t K1801VM1Core::read_word(uint32_t address)
 
 void K1801VM1Core::write_word(uint32_t address, uint16_t value)
 {
+    emulator_device->bus_address(address, true, 16, m_bus_reuse);
     emulator_device->write_mem_word(address, value);
+    emulator_device->bus_complete(address, true, 16, value);
     if (emulator_device->bus_timeout()) m_abort = true;
     if (Vm1BusTiming * t = emulator_device->timing()) t->record(address & 0xFFFE, true, false, emulator_device->last_reply(), emulator_device->last_wait());
     else bus_cycle(address & ~1u, true);
@@ -51,7 +55,9 @@ void K1801VM1Core::write_word(uint32_t address, uint16_t value)
 
 uint8_t K1801VM1Core::read_byte(uint32_t address)
 {
+    emulator_device->bus_address(address, false, 8, false);
     uint8_t v = (uint8_t)emulator_device->read_mem(address);
+    emulator_device->bus_complete(address, false, 8, v);
     if (emulator_device->bus_timeout()) m_abort = true;
     if (Vm1BusTiming * t = emulator_device->timing()) t->record(address & 0xFFFE, false, m_stream, emulator_device->last_reply(), emulator_device->last_wait());
     else bus_cycle(address, false);
@@ -60,7 +66,9 @@ uint8_t K1801VM1Core::read_byte(uint32_t address)
 
 void K1801VM1Core::write_byte(uint32_t address, uint8_t value)
 {
+    emulator_device->bus_address(address, true, 8, m_bus_reuse);
     emulator_device->write_mem(address, value);
+    emulator_device->bus_complete(address, true, 8, value);
     if (emulator_device->bus_timeout()) m_abort = true;
     if (Vm1BusTiming * t = emulator_device->timing()) t->record(address & 0xFFFE, true, false, emulator_device->last_reply(), emulator_device->last_wait(), true);
     else bus_cycle(address, true);
@@ -149,6 +157,12 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
 {
     emulator::Result res = CPU::load_config(sd);
     if (!res) return res;
+    const std::string observer = cd->get_parameter("bus_observer", false).value;
+    if (!observer.empty()) {
+        m_bus_observer = dynamic_cast<BusObserver*>(im->dm->get_device_by_name(observer, false));
+        if (m_bus_observer == nullptr)
+            return emulator::Result::error(emulator::ErrorCode::ConfigError, "CPU bus_observer must implement BusObserver");
+    }
 
     // Адрес пуска задаёт плата, не кристалл. ВМ1 читает его сам из регистра
     // 177716 + 020 * номер процессора (cpu_number, входы nPA0/nPA1) - его
@@ -223,6 +237,7 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
 
 void k1801vm1::reset(bool cold)
 {
+    i_init.change(0); // INIT is inactive before the first RESET pulse.
     CPU::reset(cold);
     // Сам режим выставит ядро в core->reset(), на первом же execute(): пуск
     // по вектору - это вход в пультовый режим, и линия поднимется оттуда
@@ -393,6 +408,16 @@ void k1801vm1::write_mem_word(unsigned int address, unsigned int data)
     if (address & 1) mm->write_word_odd(address, data & 0xFFFF);
     else mm->write_word(address, data & 0xFFFF);
     note_timeout(address & ~1u);
+}
+
+void k1801vm1::bus_address(unsigned int address, bool write, unsigned int width, bool continuation)
+{
+    if (m_bus_observer != nullptr)
+        m_bus_observer->bus_address(address, write, width, continuation, mm->responds(address, write ? MODE_W : MODE_R));
+}
+void k1801vm1::bus_complete(unsigned int address, bool write, unsigned int width, unsigned int data)
+{
+    if (m_bus_observer != nullptr) m_bus_observer->bus_complete(address, write, width, data, !mm->no_device);
 }
 
 bool k1801vm1::bus_timeout()

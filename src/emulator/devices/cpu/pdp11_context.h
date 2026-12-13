@@ -39,6 +39,7 @@ struct pdp11operand
     bool is_reg;
     unsigned int reg;
     uint16_t addr;
+    bool bus_read;              // this operand already began its DATIO address phase
     bool stream;                // #immediate: the operand is a word of the instruction stream
 };
 

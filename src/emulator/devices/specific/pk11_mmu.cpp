@@ -5,6 +5,7 @@
 
 #include "pk11_mmu.h"
 #include "emulator/state.h"
+#include "emulator/utils.h"
 
 namespace {
 struct WriteMasks {
@@ -28,6 +29,12 @@ const WriteMasks masks;
 
 PK11MMU::PK11MMU(InterfaceManager *im, EmulatorConfigDevice *cd)
     : AddressableDevice(im, cd), i_mode(this, im, 1, "mode", MODE_R, 1)
+    , i_ioint(this, im, 1, "ioint", MODE_R, 2)
+    , i_pc(this, im, 4, "pc", MODE_R, 3)
+    , i_pc_enable(this, im, 1, "pc_enable", MODE_R, 4)
+    , i_halt(this, im, 1, "halt", MODE_W)
+    , i_pb(this, im, 4, "pb", MODE_W)
+    , i_virq(this, im, 1, "virq", MODE_W)
 {
     can_read = can_write = true;
     addresable_size = 0200000;
@@ -88,11 +95,73 @@ void PK11MMU::reset(bool cold)
     if (cold) for (unsigned int n = 0; n < 8; ++n) m_hr[n] = m_ur[n] = 0;
     m_reads = m_writes = m_register_writes = m_denied_hr = 0;
     for (unsigned int &v : m_last) v = 0;
-    rebuild(); routes_changed();
+    m_ef = 3; m_captures = m_last_capture = 0;
+    m_raw_halt = m_virtual_cycle = false;
+    m_trace.clear(); m_trace_left = 0;
+    rebuild(); routes_changed(); signals();
 }
-void PK11MMU::interface_callback(unsigned int, unsigned int value, unsigned int old)
+void PK11MMU::interface_callback(unsigned int id, unsigned int value, unsigned int old)
 {
-    if ((value ^ old) & 1) routes_changed();
+    if (id == 1) {
+        if ((value ^ old) & 1) routes_changed();
+        trace(6);
+    } else {
+        signals(); trace(5);
+    }
+}
+
+unsigned int PK11MMU::pc_pins() const
+{
+    // Undriven C pins are pulled high, even after an output latch held zero.
+    if (i_pc.linked == 0 || (i_pc_enable.linked != 0 && (i_pc_enable.value & 1) == 0)) return 15;
+    return i_pc.value & 15;
+}
+unsigned int PK11MMU::pb_pins() const
+{
+    const unsigned int io = i_ioint.linked != 0 ? i_ioint.value & 1 : 0;
+    return m_ef | (io << 2) | ((pc_pins() & 4) << 1);
+}
+void PK11MMU::signals()
+{
+    const unsigned int pb = pb_pins();
+    const unsigned int halt = m_ef != 3 || (pb & 4) != 0 || (pc_pins() & 4) == 0 || m_raw_halt;
+    const unsigned int virq = (pc_pins() & 8) == 0;
+    if (i_pb.value != pb) i_pb.change(pb);
+    if (i_halt.value != halt) i_halt.change(halt);
+    if (i_virq.value != virq) i_virq.change(virq);
+}
+void PK11MMU::trace(unsigned int event, unsigned int address, unsigned int data,
+                    unsigned int width, unsigned int flags)
+{
+    if (m_trace_left == 0) return;
+    --m_trace_left;
+    const unsigned int row[] = {event, address, data, width, flags, halted() ? 1u : 0u,
+        m_hr[0], m_hr[1], m_ef, pb_pins(), i_halt.value, pc_pins()};
+    m_trace.insert(m_trace.end(), row, row + 12);
+}
+void PK11MMU::bus_address(unsigned int address, bool write, unsigned int width,
+                          bool continuation, bool reply)
+{
+    m_raw_halt = address >= 0174000 && address <= 0177777;
+    m_virtual_cycle = !halted() && address >= 0174000 && address < 0177700 && reply;
+    if (m_virtual_cycle && !continuation) {
+        const unsigned int slot = (m_ef & 1) ? 0 : 1;
+        m_hr[slot] = static_cast<uint16_t>(address);
+        rebuild(1, slot);
+        m_ef &= ~1u;
+        ++m_captures; m_last_capture = address;
+    }
+    signals();
+    if (!continuation) trace(1, address, 0, width, (write ? 1 : 0) | (reply ? 2 : 0));
+}
+void PK11MMU::bus_complete(unsigned int address, bool write, unsigned int width,
+                           unsigned int data, bool reply)
+{
+    if (m_virtual_cycle && write && reply) { m_ef &= ~2u; signals(); }
+    trace(write ? 3 : 2, address, data, width, reply ? 2 : 0);
+    m_raw_halt = m_virtual_cycle = false;
+    signals();
+    trace(4, address);
 }
 
 unsigned int PK11MMU::route(unsigned int address, unsigned int)
@@ -159,6 +228,7 @@ void PK11MMU::write_register(unsigned int address, unsigned int value, unsigned 
     } else r = static_cast<uint16_t>(value);
     ++m_register_writes;
     rebuild(user ? 0 : 1, n);
+    if (!user && n < 2) { m_ef = 3; signals(); }
     // The device object is stable on a base/mask change. Only DIS changes
     // whether it answers; inactive-map changes need no cache invalidation.
     if (((old ^ r) & 8) && user != halted()) routes_changed();
@@ -212,6 +282,13 @@ std::vector<DeviceFieldInfo> PK11MMU::get_device_fields()
     f.push_back({"register_writes", "Accepted register write strobes", false});
     f.push_back({"denied_hr", "USER writes to HR: reply without modification", false});
     f.push_back({"last", "Last CPU RAM VA, PA, width, data, enabled bits", false});
+    f.push_back({"ef_pins", "EF0 then EF1, active low", false});
+    f.push_back({"pb", "PPI B low nibble: EF0, EF1, INT, PC2", false});
+    f.push_back({"halt_req", "Combined EF/INT/PC2/raw P2 request", false});
+    f.push_back({"virq_req", "Pulled-up C3 inverted, independent of PIC", false});
+    f.push_back({"captures", "New answered USER virtual address phases", false});
+    f.push_back({"last_capture", "Full virtual address including original A0", false});
+    f.push_back({"trace", "Rows: event,VA,data,width,flags,HALT,HR0,HR1,EF,PB,HALTreq,PC; 1 SYNC,2 DIN,3 DOUT,4 idle,5 pins,6 map", false});
     return f;
 }
 bool PK11MMU::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
@@ -236,8 +313,29 @@ bool PK11MMU::get_field(const std::string &field, unsigned int from, unsigned in
     else if (field == "register_writes") out.values.push_back(m_register_writes);
     else if (field == "denied_hr") out.values.push_back(m_denied_hr);
     else if (field == "last") for (unsigned int v : m_last) out.values.push_back(v);
+    else if (field == "ef_pins") { out.width = 1; out.values.push_back(m_ef & 1); out.values.push_back((m_ef >> 1) & 1); }
+    else if (field == "pb") { out.width = 8; out.values.push_back(pb_pins()); }
+    else if (field == "halt_req") out.values.push_back(i_halt.value);
+    else if (field == "virq_req") out.values.push_back(i_virq.value);
+    else if (field == "captures") out.values.push_back(m_captures);
+    else if (field == "last_capture") { out.width = 16; out.values.push_back(m_last_capture); }
+    else if (field == "trace") out.values = m_trace;
     else return AddressableDevice::get_field(field, from, to, out);
     return true;
+}
+std::vector<DeviceCommandInfo> PK11MMU::get_device_commands()
+{
+    std::vector<DeviceCommandInfo> c = AddressableDevice::get_device_commands();
+    c.push_back({"trace", "trace(n): clear and record at most n functional phase events (0..4096)"});
+    return c;
+}
+emulator::Result PK11MMU::send_command(const std::string &command, const std::string &parameters)
+{
+    if (command != "trace") return AddressableDevice::send_command(command, parameters);
+    const unsigned int n = parameters.empty() ? 0 : parse_numeric_value(parameters);
+    if (n > 4096) return emulator::Result::error(emulator::ErrorCode::BadParameters, "pk11 trace limit is 4096 events");
+    m_trace.clear(); m_trace_left = n;
+    return emulator::Result::ok();
 }
 void PK11MMU::save_state(StateWriter &w)
 {
@@ -245,6 +343,8 @@ void PK11MMU::save_state(StateWriter &w)
     w.array("hr", m_hr, 8); w.array("ur", m_ur, 8);
     w.n("reads", m_reads); w.n("writes", m_writes); w.n("register_writes", m_register_writes); w.n("denied_hr", m_denied_hr);
     w.array("last", m_last, 5);
+    w.n("ef", m_ef); w.n("captures", m_captures); w.n("last_capture", m_last_capture);
+    w.b("raw_halt", m_raw_halt); w.b("virtual_cycle", m_virtual_cycle);
 }
 emulator::Result PK11MMU::load_state(const StateReader &r)
 {
@@ -253,12 +353,16 @@ emulator::Result PK11MMU::load_state(const StateReader &r)
     r.array("hr", m_hr, 8); r.array("ur", m_ur, 8);
     r.u("reads", m_reads); r.u("writes", m_writes); r.u("register_writes", m_register_writes); r.u("denied_hr", m_denied_hr);
     r.array("last", m_last, 5);
+    r.u("ef", m_ef); r.u("captures", m_captures); r.u("last_capture", m_last_capture);
+    r.b("raw_halt", m_raw_halt); r.b("virtual_cycle", m_virtual_cycle);
+    if (m_ef > 3 || m_last_capture > 65535)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "pk11-mmu: invalid capture state");
     return emulator::Result::ok();
 }
 void PK11MMU::state_restored()
 {
     if (m_ram != nullptr) m_bytes = m_ram->get_buffer();
-    rebuild(); routes_changed();
+    rebuild(); routes_changed(); signals();
 }
 
 ComputerDevice *create_pk11_mmu(InterfaceManager *im, EmulatorConfigDevice *cd) { return new PK11MMU(im, cd); }

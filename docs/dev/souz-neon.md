@@ -87,8 +87,9 @@ cpu : 1801vm2 {
     sel = 000000
     timing = vm2
     virq_no_reply = 1
-    ~halt = mmu.halt
-    ~virq = !ppi.CL[3]
+    bus_observer = mmu
+    ~halt = !mmu.halt
+    ~virq = !mmu.virq
 }
 mapper : memory-mapper {
     portstomemory = 1
@@ -100,7 +101,7 @@ mapper : memory-mapper {
 }
 ~~~
 
-Включить также `~mode = cpu.halt_mode` у mmu, все диапазоны приложения Б, паспорт машины с `radix = 8`, ROM, тайминги и привязку mapper к CPU. Провести PC3 через инвертор с учётом высокоимпедансного состояния при сбросе. Регистрировать физический уровень VIRQ и исчезновение запроса даже без нового фронта. Сигнал CPU.init подать на IR0. Никакой связи PIC.vector → CPU.vector.
+Включить также `~mode = cpu.halt_mode`, `~ioint = pic.int`, `~pc = ppi.CL`, `~pc_enable = ppi.CL_output` у mmu, `~B[0-3] = mmu.pb[0-3]` у ppi, все диапазоны приложения Б, паспорт машины с `radix = 8`, ROM, тайминги и привязку mapper к CPU. Провести PC3 через инвертор с учётом высокоимпедансного состояния при сбросе. Регистрировать физический уровень VIRQ и исчезновение запроса даже без нового фронта. Сигнал CPU.init подать на IR0. Никакой связи PIC.vector → CPU.vector.
 
 ### 2.2. Ограничения ядра, которые надо снять до загрузки
 

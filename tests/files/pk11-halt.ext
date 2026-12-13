@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 OpenAI <support@openai.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: S05 USER interception and the two independent interrupt paths.
+@extends ../../tests/files/pk11-mmu.ext
+@version S05
+
+cpu:bus_observer = mmu
+cpu:virq_no_reply = 1
+cpu:~halt = !mmu.halt
+cpu:~virq = !mmu.virq
+mmu:~ioint = pic.int
+mmu:~pc = ppi.CL
+mmu:~pc_enable = ppi.CL_output
+
+pic : i8259 {
+    ~ir[0] = cpu.init
+    ~ir[4] = stimulus.value[4]
+}
+ppi : i8255 {
+    ~B[0-3] = mmu.pb[0-3]
+}
+stimulus : port {
+    size = _8
+    default = 0
+}
+
+mapper:@memory[161000-161000] = pic[0]
+mapper:@memory[161001-161001] = pic[0]
+mapper:@memory[161002-161002] = pic[1]
+mapper:@memory[161003-161003] = pic[1]
+mapper:@memory[161030-161030] = ppi[0]
+mapper:@memory[161031-161031] = ppi[0]
+mapper:@memory[161032-161032] = ppi[1]
+mapper:@memory[161033-161033] = ppi[1]
+mapper:@memory[161034-161034] = ppi[2]
+mapper:@memory[161035-161035] = ppi[2]
+mapper:@memory[161036-161036] = ppi[3]
+mapper:@memory[161037-161037] = ppi[3]

@@ -10,9 +10,11 @@
 // P1/P3 address addition and the module wiring cannot be expressed by a
 // page-mapper: the 1 MiB installation occupies two non-contiguous bus banks.
 // RAM owns the bytes; this device owns only the register file and write enables.
-class PK11MMU : public AddressableDevice
+class PK11MMU : public AddressableDevice, public BusObserver
 {
     Interface i_mode;
+    Interface i_ioint, i_pc, i_pc_enable;
+    Interface i_halt, i_pb, i_virq;
     RAM *m_ram = nullptr;
     uint8_t *m_bytes = nullptr;
     MemoryMapper *m_mapper = nullptr;
@@ -22,6 +24,11 @@ class PK11MMU : public AddressableDevice
     unsigned int m_pages[2][16]{}; // physical 4 KiB bases, USER then HALT
     unsigned int m_reads = 0, m_writes = 0, m_register_writes = 0, m_denied_hr = 0;
     unsigned int m_last[5]{};     // VA, PA, width, data, enabled data bits
+    unsigned int m_ef = 3;       // EF1:EF0 pin levels, active low
+    unsigned int m_captures = 0, m_last_capture = 0;
+    bool m_raw_halt = false, m_virtual_cycle = false;
+    unsigned int m_trace_left = 0;
+    std::vector<unsigned int> m_trace;
 
     bool halted() const { return i_mode.linked != 0 && (i_mode.value & 1) != 0; }
     static bool is_register(unsigned int address);
@@ -33,6 +40,11 @@ class PK11MMU : public AddressableDevice
     void write_register(unsigned int address, unsigned int value, unsigned int width);
     void write_memory(unsigned int address, unsigned int value, unsigned int width, bool force);
     void routes_changed();
+    unsigned int pc_pins() const;
+    unsigned int pb_pins() const;
+    void signals();
+    void trace(unsigned int event, unsigned int address = 0, unsigned int data = 0,
+               unsigned int width = 0, unsigned int flags = 0);
 
 public:
     PK11MMU(InterfaceManager *im, EmulatorConfigDevice *cd);
@@ -46,6 +58,10 @@ public:
     void set_value(unsigned int address, unsigned int value, bool force = false) override;
     void set_value_word(unsigned int address, unsigned int value, bool force = false) override;
     bool debug_writable(unsigned int address) const override;
+    void bus_address(unsigned int address, bool write, unsigned int width,
+                     bool continuation, bool reply) override;
+    void bus_complete(unsigned int address, bool write, unsigned int width,
+                      unsigned int data, bool reply) override;
 
     // Shared by CPU windows, future beam DMA and physical debugger reads.
     // ~0u is an absent pair, which answers with model zero, not a bus timeout.
@@ -55,6 +71,8 @@ public:
 
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) override;
+    std::vector<DeviceCommandInfo> get_device_commands() override;
+    emulator::Result send_command(const std::string &command, const std::string &parameters) override;
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
     void state_restored() override;

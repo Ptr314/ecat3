@@ -501,6 +501,20 @@ public:
         { return wait_states(address, (flags & WAIT_WRITE) != 0, offset); }
 };
 
+// Optional functional bus observer. The processor supplies the original A0
+// and explicit DATIO continuation; peeks and mapper route probes never call it.
+// Times of the effects are still those of the functional CPU, not timing-table
+// timestamps (the timed commit path is a separate contract).
+class BusObserver
+{
+public:
+    virtual ~BusObserver() {}
+    virtual void bus_address(unsigned int address, bool write, unsigned int width,
+                             bool continuation, bool reply) = 0;
+    virtual void bus_complete(unsigned int address, bool write, unsigned int width,
+                              unsigned int data, bool reply) = 0;
+};
+
 class AddressableDevice: public ComputerDevice
 {
 protected:

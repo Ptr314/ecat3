@@ -100,6 +100,7 @@ private:
     bool m_aclo_active = false;
 
     K1801VM1Core * core;
+    BusObserver *m_bus_observer = nullptr;
 
     // timing = vm1: bus cycles timed from a simulation of the chip, see
     // vm1_timing.h. Null for the old formulas (timing = legacy), which the
@@ -143,6 +144,8 @@ public:
     // True when nothing answered the last access. On the МПИ bus that is a
     // timeout, and the processor turns it into a trap through vector 4.
     bool bus_timeout();
+    void bus_address(unsigned int address, bool write, unsigned int width, bool continuation);
+    void bus_complete(unsigned int address, bool write, unsigned int width, unsigned int data);
     // What answered the last access, for the timing model
     Vm1BusTiming * timing() { return m_timing; }
     const BusReply * last_reply() { return (mm->last_device != nullptr) ? mm->last_device->bus_reply : nullptr; }

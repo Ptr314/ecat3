@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: USER address phases, HR/EF, PIC Poll, two unanswered virtual vectors.
+# @timeout 20
+MACHINE "../tests/files/pk11-halt.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND rom.set16(000000,001000,000600,003000,000600)
+COMMAND rom.set16(000170,001550,000600)
+COMMAND rom.set16(000274,001446,000600)
+COMMAND rom.set16(001000,012706,010000,012737,000202,161036,012737,000014,161034,012737,000022,161000,012737,000000,161002,012737,000000,161002,012700,002000,000032,005000,000034,000010)
+COMMAND rom.set16(001550,005037,161200,005037,161202,000016)
+COMMAND rom.set16(001446,012405,000021,000032,000021,000034,000016)
+COMMAND rom.set16(003000,000777)
+COMMAND ram.set16(000004,007000,000000)
+COMMAND ram.set16(007000,000777)
+COMMAND ram.set16(007560,012345,076543,000000,000000)
+COMMAND ram.set16(000060,004000,000200)
+COMMAND ram.set16(000100,005000,000200)
+COMMAND ram.set16(006000,000060,000100)
+COMMAND ram.set16(004000,005202,000002)
+COMMAND ram.set16(005000,012737,000007,161036,005203,000002)
+COMMAND ram.set16(002000,013700,177560)
+COMMAND ram.set16(002004,112737,000253,177567)
+COMMAND ram.set16(002012,005237,177560)
+COMMAND ram.set16(002016,013737,177562,177566)
+COMMAND ram.set16(002024,013737,177560,177560)
+COMMAND ram.set16(002032,013700,177561)
+COMMAND ram.set16(002036,023737,177560,177562)
+COMMAND ram.set16(002044,012737,000000,177560)
+COMMAND ram.set16(002052,012704,046000,106427,000200,012737,000006,161036,000240,000240,106427,000000,000240,000001)
+COMMAND control.set(0,1)
+COMMAND control.set(0,0)
+COMMAND cpu.until(002000)
+
+# 013700: one instruction completes before HALT is sampled.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_2)
+
+# 112737: one instruction completes before HALT is sampled.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_2)
+
+# 005237: one instruction completes before HALT is sampled.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_2)
+
+# 013737: one instruction completes before HALT is sampled.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_2)
+
+# 013737: one instruction completes before HALT is sampled.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_2)
+
+# 013700: one instruction completes before HALT is sampled.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_2)
+
+# 023737: one instruction completes before HALT is sampled.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.halt_mode
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_2)
+
+# An external request and EF coexist. Entering HALT acknowledges neither PIC nor VIRQ.
+COMMAND cpu.tstep(_1)
+COMMAND stimulus.set(0,020)
+COMMAND cpu.tstep(_1)
+LOG mmu.hr
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+LOG pic.irr
+LOG pic.isr
+LOG cpu.iako_count
+COMMAND rom.set16(001550,005037,161200,012737,000014,161000,013701,161000,012737,000040,161000,005037,161202,000016)
+COMMAND cpu.tstep(_1)
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_1)
+LOG pic.poll
+COMMAND cpu.tstep(_1)
+LOG pic.poll
+LOG pic.irr
+LOG pic.isr
+LOG mmu.pb
+LOG mmu.halt_req
+COMMAND cpu.tstep(_1)
+LOG pic.isr
+COMMAND cpu.tstep(_2)
+
+# Masked VIRQ survives without an edge. Two queue entries cause two 274 entries and two RTI frames.
+COMMAND cpu.tstep(_5)
+LOG cpu.iako_count
+LOG mmu.virq_req
+COMMAND cpu.tstep(_1)
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+LOG cpu.iako_timeouts
+LOG cpu.registers
+COMMAND cpu.tstep(_6)
+LOG cpu.pc
+LOG cpu.psw
+COMMAND cpu.tstep(_2)
+LOG cpu.pc
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.iako_count
+LOG cpu.iako_timeouts
+COMMAND cpu.tstep(_6)
+LOG cpu.pc
+COMMAND cpu.tstep(_3)
+LOG cpu.pc
+LOG cpu.registers
+COMMAND cpu.tstep(_1)
+LOG cpu.iako_count
+LOG mmu.virq_req
+LOG cpu.timeouts
+LOG mmu.ef_pins
+LOG mmu.pb
+LOG mmu.captures
+EXIT

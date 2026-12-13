@@ -21,6 +21,7 @@ I8255::I8255(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_port_b(this, im, 8, "B", MODE_R, PORT_B)
     , i_port_ch(this, im, 4, "CH", MODE_R, PORT_CH)
     , i_port_cl(this, im, 4, "CL", MODE_R, PORT_CL)
+    , i_cl_output(this, im, 1, "CL_output", MODE_W)
     , m_control_default(0)
     , m_has_control_default(false)
 {}
@@ -49,6 +50,7 @@ void I8255::reset(bool cold)
     i_port_b.set_mode(MODE_R);
     i_port_ch.set_mode(MODE_R);
     i_port_cl.set_mode(MODE_R);
+    i_cl_output.change(0);
 
     //Жёстко разведённый порт: управляющее слово из конфигурации проходит тем
     //же путём, что и записанное программой, - режимы, обнуление выходов и всё
@@ -150,6 +152,7 @@ void I8255::set_value(unsigned int address, unsigned int value, bool force)
             if (i_port_b. get_mode() == MODE_R) interface_callback(PORT_B, i_port_b.value, registers[1]);
             if (i_port_ch.get_mode() == MODE_R) interface_callback(PORT_CH, i_port_ch.value, registers[2] >> 4);
             if (i_port_cl.get_mode() == MODE_R) interface_callback(PORT_CL, i_port_cl.value, registers[2] & 0xF);
+            i_cl_output.change((value & 1) == 0 ? 1 : 0);
         } else {
             //Bitwise operations on C. Номер разряда - это только разряды 1-3
             //слова, остальные по паспорту безразличны: без маски команда
