@@ -7,7 +7,13 @@
 две карты RAM, нулевой SEL, тестовые VIRQ/DCLO. `tests/scripts/pk11-cpu.ecat`
 загружает собственную пультовую программу, читает USER-вектор через MFUS,
 выходит STEP и снимает исходный кадр через RTI. Это проверка общего CPU,
-а не модели MMU, периферии или точности времени всей платы. Контракты CPU и
+а не модели MMU или точности времени всей платы. S03 добавляет `pk11-io.ext` и
+`pk11-io.ecat`: настоящие MOV/MOVB, Poll ВН59, ВВ55 и RTC со шагом 1.
+Диапазоны mapper с `device[index]` задают A1 портов и их нечётные алиасы;
+слово передаёт один младший байт. RTC.sqw идёт только на IR5, без CPU.vector.
+При 052/016 получаются 64 роста/с, независимо от чтения C. В `--selftest`
+проверяются все RS, крупный/дробный шаг и снимки Poll/SQW. Проводка PC0,
+общая логика периферии и момент эффектов внутри команды остаются S06/S08/S12. Контракты CPU и
 границы модели — [cpu-timing.md](cpu-timing.md#вм2-sel0-и-отсутствие-ответа-iako).
 
 <!-- Moved out of CLAUDE.md; CLAUDE.md keeps the short rules and links here. Keep facts in one place: update this file, not a copy in CLAUDE.md. -->

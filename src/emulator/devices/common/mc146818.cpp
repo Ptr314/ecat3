@@ -3,6 +3,7 @@
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
 // Description: MC146818 (КР512ВИ1) real time clock with battery RAM
 
+#include <algorithm>
 #include <cstring>
 
 #include "mc146818.h"
@@ -28,7 +29,7 @@
 #define B_PIE       0100
 #define B_AIE       0040
 #define B_UIE       0020
-#define B_SQWE      0010            // the square wave output, not modelled
+#define B_SQWE      0010            // square wave output enable
 #define B_DM        0004            // 1 - binary, 0 - BCD
 #define B_24H       0002
 #define B_DSE       0001            // daylight saving, not modelled
@@ -43,6 +44,7 @@
 MC146818::MC146818(InterfaceManager *im, EmulatorConfigDevice *cd):
       AddressableDevice(im, cd)
     , i_irq(this, im, 1, "irq", MODE_W)
+    , i_sqw(this, im, 1, "sqw", MODE_W)
 {
     m_clocked = true;
     can_read = true;
@@ -71,9 +73,13 @@ emulator::Result MC146818::load_config(SystemData *sd)
 {
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
+    m_register_step = read_confg_value(cd, "register_step", false, 2u);
+    if (m_register_step != 1 && m_register_step != 2)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            "mc146818: register_step must be 1 or 2");
     m_battery = read_confg_value(cd, "battery", false, false);
     m_valid = m_battery;
-    addresable_size = 128;
+    addresable_size = 64 * m_register_step;
     return emulator::Result::ok();
 }
 
@@ -84,12 +90,14 @@ void MC146818::reset(bool cold)
     // The reset pin: interrupts off, flags down. Time and RAM stay
     m_regs[REG_B] &= (uint8_t)~(B_PIE | B_AIE | B_UIE | B_SQWE);
     m_regs[REG_C] = 0;
+    m_reads = m_writes = m_sqw_edges = m_interrupts = 0;
     update_irq();
+    update_sqw();
 }
 
 unsigned int MC146818::index_of(unsigned int address) const
 {
-    return (address >> 1) & 077;
+    return (address / m_register_step) & 077;
 }
 
 unsigned int MC146818::to_binary(unsigned int v) const
@@ -167,29 +175,56 @@ void MC146818::tick(unsigned int ticks)
     }
 
     const unsigned int rate = m_regs[REG_A] & 017;
-    if (rate != 0) {
-        const uint32_t period = (rate < 3) ? (1u << (rate + 6)) : (1u << (rate - 1));
-        m_periodic_ticks += ticks;
-        if (m_periodic_ticks >= period) {
-            m_periodic_ticks %= period;
-            m_regs[REG_C] |= C_PF;
+    const uint32_t period = rate == 0 ? 0 :
+        ((rate < 3) ? (1u << (rate + 6)) : (1u << (rate - 1)));
+    // A rate change selects a different divider tap without restarting it.
+    // Keep the old periodic phase (including across a temporary stopped base).
+    if (period) m_periodic_ticks %= period;
+    // Stop only at observable events. Every SQW edge must reach its consumer,
+    // even if clock() spans several periods. With SQWE clear skip half-periods.
+    while (ticks) {
+        unsigned int step = std::min(ticks, TICKS_HZ - m_second_ticks);
+        if (period) {
+            const unsigned int unit = (m_regs[REG_B] & B_SQWE) ? period / 2 : period;
+            step = std::min(step, unit - m_periodic_ticks % unit);
+            m_periodic_ticks += step;
+            if (m_periodic_ticks >= period) {
+                m_periodic_ticks -= period;
+                m_regs[REG_C] |= C_PF;
+            }
         }
+        m_second_ticks += step;
+        ticks -= step;
+        if (m_second_ticks == TICKS_HZ) {
+            m_second_ticks = 0;
+            if ((m_regs[REG_B] & B_SET) == 0) {
+                advance_second();
+                m_regs[REG_C] |= C_UF;
+                if (alarm_matches()) m_regs[REG_C] |= C_AF;
+            }
+        }
+        if ((m_regs[REG_B] & B_SET) == 0 && m_second_ticks >= TICKS_HZ - UIP_TICKS)
+            m_regs[REG_A] |= A_UIP;
+        else
+            m_regs[REG_A] &= (uint8_t)~A_UIP;
+        update_irq();
+        update_sqw();
     }
+}
 
-    m_second_ticks += ticks;
-    if (m_second_ticks >= TICKS_HZ) {
-        m_second_ticks -= TICKS_HZ;
-        if ((m_regs[REG_B] & B_SET) == 0) {
-            advance_second();
-            m_regs[REG_C] |= C_UF;
-            if (alarm_matches()) m_regs[REG_C] |= C_AF;
-        }
+void MC146818::update_sqw()
+{
+    const unsigned int rate = m_regs[REG_A] & 017;
+    const unsigned int period = rate == 0 ? 0 :
+        ((rate < 3) ? (1u << (rate + 6)) : (1u << (rate - 1)));
+    // Initial divider phase is zero, low for the first half-period. This is a
+    // deterministic model phase, not a measured power-on phase of a board.
+    const unsigned int line = (m_regs[REG_B] & B_SQWE) &&
+        (m_regs[REG_A] & 0160) == 040 && period && (m_periodic_ticks % period) >= period / 2;
+    if (i_sqw.value != line) {
+        if (line) ++m_sqw_edges;
+        i_sqw.change(line);
     }
-    if ((m_regs[REG_B] & B_SET) == 0 && m_second_ticks >= TICKS_HZ - UIP_TICKS)
-        m_regs[REG_A] |= A_UIP;
-    else
-        m_regs[REG_A] &= (uint8_t)~A_UIP;
-    update_irq();
 }
 
 void MC146818::clock(unsigned int counter)
@@ -241,12 +276,13 @@ void MC146818::write_register(unsigned int index, unsigned int value)
     case REG_A:
         m_stalled_ticks = 0;
         m_regs[REG_A] = (uint8_t)((m_regs[REG_A] & A_UIP) | (value & ~A_UIP));
+        update_sqw();
         break;
     case REG_B:
         if (value & B_DSE) note_unsupported("mc146818: daylight saving");
-        if (value & B_SQWE) note_unsupported("mc146818: square wave output");
         m_regs[REG_B] = (uint8_t)value;
         update_irq();
+        update_sqw();
         break;
     case REG_C:
     case REG_D:
@@ -259,35 +295,41 @@ void MC146818::write_register(unsigned int index, unsigned int value)
 
 unsigned int MC146818::get_value_word(unsigned int address)
 {
+    ++m_reads;
     return read_register(index_of(address), false);
 }
 
 void MC146818::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSED bool force)
 {
+    ++m_writes;
     write_register(index_of(address), value);
 }
 
 unsigned MC146818::get_direct(unsigned address)
 {
-    if (address & 1) return 0;
+    if (m_register_step == 2 && (address & 1)) return 0;
     return read_register(index_of(address), true);
 }
 
 unsigned int MC146818::get_value(unsigned int address)
 {
-    if (address & 1) return 0;
+    if (m_register_step == 2 && (address & 1)) return 0;
     return get_value_word(address);
 }
 
 void MC146818::set_value(unsigned int address, unsigned int value, bool force)
 {
-    if (address & 1) return;
+    if (m_register_step == 2 && (address & 1)) return;
     set_value_word(address, value, force);
 }
 
 std::vector<DeviceFieldInfo> MC146818::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = AddressableDevice::get_device_fields();
+    r.push_back({"sqw", "Square wave output", false});
+    r.push_back({"sqw_edges", "SQW rising edges", false});
+    r.push_back({"reads", "Guest register reads", false});
+    r.push_back({"writes", "Guest register writes", false});
     r.push_back({"time",       "Registers 0-9: seconds, alarm, minutes, alarm, hours, alarm, day of week, day, month, year", false});
     r.push_back({"control",    "Registers A, B, C, D", false});
     r.push_back({"interrupts", "Interrupts requested", false});
@@ -297,6 +339,11 @@ std::vector<DeviceFieldInfo> MC146818::get_device_fields()
 bool MC146818::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
     out.numeric = true;
+    out.width = 32;
+    if (field == "sqw") { out.values.push_back(i_sqw.value); return true; }
+    if (field == "sqw_edges") { out.values.push_back(m_sqw_edges); return true; }
+    if (field == "reads") { out.values.push_back(m_reads); return true; }
+    if (field == "writes") { out.values.push_back(m_writes); return true; }
     out.width = 8;
     if (field == "time") {
         for (unsigned int i = REG_SEC; i <= REG_YEAR; i++) out.values.push_back(m_regs[i]);
@@ -325,6 +372,10 @@ void MC146818::save_state(StateWriter &w)
     w.n("second_ticks", m_second_ticks);
     w.n("periodic_ticks", m_periodic_ticks);
     w.n("stalled_ticks", m_stalled_ticks);
+    w.n("sqw_edges", m_sqw_edges);
+    w.n("reads", m_reads);
+    w.n("writes", m_writes);
+    w.n("interrupts", m_interrupts);
 }
 
 emulator::Result MC146818::load_state(const StateReader &r)
@@ -337,6 +388,10 @@ emulator::Result MC146818::load_state(const StateReader &r)
     r.u("second_ticks", m_second_ticks);
     r.u("periodic_ticks", m_periodic_ticks);
     r.u("stalled_ticks", m_stalled_ticks);
+    r.u("sqw_edges", m_sqw_edges);
+    r.u("reads", m_reads);
+    r.u("writes", m_writes);
+    r.u("interrupts", m_interrupts);
     return emulator::Result::ok();
 }
 

@@ -20,6 +20,8 @@ I8259::I8259(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_vector(this, im, 8, "vector", MODE_W)
     , i_call(this, im, 16, "call", MODE_W)
 {
+    can_read = can_write = true;
+    addresable_size = 2;
     init();
 }
 
@@ -27,6 +29,7 @@ void I8259::reset(const bool cold)
 {
     AddressableDevice::reset(cold);
     init();
+    i_int.change(0);
 }
 
 void I8259::init()
@@ -39,7 +42,8 @@ void I8259::init()
     icw_step = 0;
     initialized = false;
     read_isr = false;
-    i_int.change(0);
+    poll = false;
+    poll_reads = 0;
 }
 
 int I8259::get_highest_priority(uint8_t reg)
@@ -50,29 +54,51 @@ int I8259::get_highest_priority(uint8_t reg)
     return -1;
 }
 
+int I8259::pending_level()
+{
+    const int highest = get_highest_priority(IRR & ~IMR);
+    const int in_service = get_highest_priority(ISR);
+    return highest >= 0 && (in_service < 0 || highest < in_service) ? highest : -1;
+}
+
+// Poll and INTA accept the same request; only INTA drives a CPU vector.
+int I8259::accept_request()
+{
+    const int level = pending_level();
+    if (level >= 0) {
+        IRR &= ~(1 << level);
+        ISR |= 1 << level;
+    }
+    evaluate_interrupt();
+    return level;
+}
+
 void I8259::evaluate_interrupt()
 {
-    uint8_t active = IRR & ~IMR;
-    if (active != 0) {
-        int highest = get_highest_priority(active);
-        int in_service = get_highest_priority(ISR);
-        if (highest >= 0 && (in_service < 0 || highest < in_service)) {
-            i_int.change(1);
-            return;
-        }
-    }
-    i_int.change(0);
+    i_int.change(pending_level() >= 0 ? 1 : 0);
+}
+
+unsigned int I8259::poll_value()
+{
+    const int level = pending_level();
+    return level < 0 ? 0 : (0x80 | level);
+}
+
+unsigned int I8259::get_direct(unsigned int address)
+{
+    if (address & 1) return IMR;
+    return poll ? poll_value() : (read_isr ? ISR : IRR);
 }
 
 unsigned int I8259::get_value(unsigned int address)
 {
-    if ((address & 1) == 0) {
-        // A0=0: read IRR or ISR
-        return read_isr ? ISR : IRR;
-    } else {
-        // A0=1: read IMR
-        return IMR;
+    if (!(address & 1) && poll) {
+        poll = false;
+        ++poll_reads;
+        const int level = accept_request();
+        return level < 0 ? 0 : (0x80 | level);
     }
+    return get_direct(address);
 }
 
 void I8259::set_value(const unsigned address, const unsigned value, bool force)
@@ -88,10 +114,12 @@ void I8259::set_value(const unsigned address, const unsigned value, bool force)
             ISR = 0;
             IRR = 0;
             read_isr = false;
+            poll = false;
             i_int.change(0);
         } else if (value & 0x08) {
             // OCW3
             OCW[2] = value;
+            if (value & 0x04) poll = true;
             if (value & 0x02) {
                 read_isr = (value & 0x01) != 0;
             }
@@ -148,15 +176,10 @@ void I8259::interface_callback(MAYBE_UNUSED unsigned callback_id, const unsigned
     } else if (callback_id == CALLBACK_INTA) {
         // Interrupt acknowledge: rising edge
         if ((new_value & 1) && !(old_value & 1)) {
-            int highest = get_highest_priority(IRR & ~IMR);
-            if (highest >= 0) {
-                ISR |= (1 << highest);
-                IRR &= ~(1 << highest);
-            }
+            const int highest = accept_request();
             //Nobody asking any more (the request went away before the
             //acknowledge): the 8259 answers with its lowest level
             acknowledge(highest >= 0 ? highest : 7);
-            i_int.change(0);
         }
     }
 }
@@ -191,6 +214,8 @@ void I8259::save_state(StateWriter &w)
     w.n("icw_step", icw_step);
     w.b("initialized", initialized);
     w.b("read_isr", read_isr);
+    w.b("poll", poll);
+    w.n("poll_reads", poll_reads);
 }
 
 emulator::Result I8259::load_state(const StateReader &r)
@@ -205,12 +230,17 @@ emulator::Result I8259::load_state(const StateReader &r)
     r.u("icw_step", icw_step);
     r.b("initialized", initialized);
     r.b("read_isr", read_isr);
+    r.b("poll", poll);
+    r.u("poll_reads", poll_reads);
     return emulator::Result::ok();
 }
 
 std::vector<DeviceFieldInfo> I8259::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = AddressableDevice::get_device_fields();
+    r.push_back({"poll", "OCW3 Poll armed", false});
+    r.push_back({"poll_reads", "Poll command reads", false});
+    r.push_back({"int", "Interrupt output", false});
     r.push_back({"imr",         "Interrupt Mask Register",      false});
     r.push_back({"irr",         "Interrupt Request Register",   false});
     r.push_back({"isr",         "In-Service Register",          false});
@@ -221,6 +251,9 @@ std::vector<DeviceFieldInfo> I8259::get_device_fields()
 bool I8259::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
     out.numeric = true;
+    if (field == "poll") { out.values.push_back(poll); return true; }
+    if (field == "poll_reads") { out.values.push_back(poll_reads); return true; }
+    if (field == "int") { out.values.push_back(i_int.value); return true; }
     if (field == "imr")         { out.values.push_back(IMR);                return true; }
     if (field == "irr")         { out.values.push_back(IRR);                return true; }
     if (field == "isr")         { out.values.push_back(ISR);                return true; }

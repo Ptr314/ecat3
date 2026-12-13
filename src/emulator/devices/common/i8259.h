@@ -19,6 +19,9 @@ private:
     Interface i_call;           // The CALL address of the last acknowledge, for an 8080
 
     void acknowledge(int level);
+    int pending_level();
+    int accept_request();
+    unsigned int poll_value();
 
     uint8_t ICW[4];             // Initialization Command Words
     uint8_t OCW[3];             // Operation Command Words
@@ -27,6 +30,8 @@ private:
     uint8_t ISR;                // In-Service Register
     uint8_t icw_step;           // Current ICW initialization step
     bool    initialized;        // Initialization complete flag
+    bool    poll = false;
+    unsigned int poll_reads = 0;
     bool    read_isr;           // Read ISR (true) or IRR (false) on A0=0
 
     void init();
@@ -39,6 +44,10 @@ public:
 
     void reset(bool cold) override;
     unsigned int get_value(unsigned int address) override;
+    unsigned int get_direct(unsigned int address) override;
+    bool byte_wide() const override { return true; }
+    unsigned int get_value_word(unsigned int address) override { return get_value(address); }
+    void set_value_word(unsigned int address, unsigned int value, bool force=false) override { set_value(address, value & 0xFF, force); }
     void set_value(unsigned int address, unsigned int value, bool force=false) override;
 
     std::vector<DeviceFieldInfo> get_device_fields() override;

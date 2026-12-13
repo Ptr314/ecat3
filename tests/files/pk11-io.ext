@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 OpenAI <support@openai.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: S03 low-byte PIC, PPI and RTC on the S01 ROM-free bus.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version S03
+
+pic : i8259 {
+    ~ir[0-4] = stimulus.value[0-4]
+    ~ir[5] = rtc.sqw
+}
+rtc : mc146818 {
+    register_step = 1
+}
+ppi : i8255 {}
+stimulus : port {
+    size = _8
+    default = 0
+}
+
+@before mapper:@memory[000000-177777]
+mapper:@memory[161000-161000] = pic[0]
+mapper:@memory[161001-161001] = pic[0]
+mapper:@memory[161002-161002] = pic[1]
+mapper:@memory[161003-161003] = pic[1]
+mapper:@memory[161004-161004] = pic[2]
+mapper:@memory[161005-161005] = pic[2]
+mapper:@memory[161006-161006] = pic[3]
+mapper:@memory[161007-161007] = pic[3]
+mapper:@memory[161030-161030] = ppi[0]
+mapper:@memory[161031-161031] = ppi[0]
+mapper:@memory[161032-161032] = ppi[1]
+mapper:@memory[161033-161033] = ppi[1]
+mapper:@memory[161034-161034] = ppi[2]
+mapper:@memory[161035-161035] = ppi[2]
+mapper:@memory[161036-161036] = ppi[3]
+mapper:@memory[161037-161037] = ppi[3]
+mapper:@memory[161400-161477] = rtc
+mapper:@memory[161600-161601] = stimulus

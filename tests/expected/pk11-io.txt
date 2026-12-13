@@ -1,0 +1,23 @@
+[cpu.pc] &001136
+[rtc.control] &052 &016 &000 &000
+[rtc.reads] &00000000003
+[rtc.writes] &00000000002
+[ppi.ports] &000340 &000377 &000375
+[ppi.control] &000212
+[pic.poll] &000001
+[pic.irr] &000022
+[pic.isr] &000000
+[pic.poll_reads] &000000
+[mapper.value] &161000: &000201 &000201 &000000 &000000
+[mapper.value] &161000: &000201 &000201 &000000 &000000
+[pic.poll] &000001
+[pic.poll_reads] &000000
+[cpu.pc] &001216
+[ram.value16] &005000: &000201 &000204 &000000
+[pic.poll] &000000
+[pic.irr] &000000
+[pic.isr] &000000
+[pic.poll_reads] &000003
+[rtc.reads] &00000000003
+[rtc.writes] &00000000002
+[cpu.timeouts] &000000

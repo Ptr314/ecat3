@@ -7,7 +7,7 @@
 
 #include "emulator/core.h"
 
-// Fourteen registers and 50 bytes of RAM, one byte on each even address. The
+// Fourteen registers and 50 bytes of RAM, one byte per register (register_step = 2 by default). The
 // chip counts emulated time from 32768 Hz, so that a run
 // repeats exactly. It starts from date; with battery = 1 a cold reset leaves the
 // time and the RAM alone, and with battery = 0 it is the state of a chip that lost
@@ -16,6 +16,10 @@ class MC146818: public AddressableDevice
 {
 private:
     Interface i_irq;
+    Interface i_sqw;
+    unsigned int m_register_step = 2;
+    unsigned int m_sqw_edges = 0;
+    unsigned int m_reads = 0, m_writes = 0;
 
     uint8_t m_regs[64] = {};
     bool m_valid = false;           // VRT, bit 7 of register D
@@ -36,6 +40,7 @@ private:
     bool alarm_matches() const;
     void tick(unsigned int ticks);
     void update_irq();
+    void update_sqw();
     unsigned int read_register(unsigned int index, bool direct);
     void write_register(unsigned int index, unsigned int value);
 
@@ -46,6 +51,7 @@ public:
     void reset(bool cold) override;
     void clock(unsigned int counter) override;
 
+    bool byte_wide() const override { return m_register_step == 1; }
     unsigned int get_value(unsigned int address) override;
     unsigned get_direct(unsigned address) override;
     void set_value(unsigned int address, unsigned int value, bool force=false) override;

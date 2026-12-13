@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: S03 real VM2 MOV/MOVB, Poll peeks and single register strobes.
+# @timeout 15
+MACHINE "../tests/files/pk11-io.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+
+COMMAND ram.set16(001000,012737,000052,161412) // MOV #52,@#161412: RTC A
+COMMAND ram.set16(001006,012737,000016,161413) // MOV #16,@#161413: odd word, RTC B
+COMMAND ram.set16(001014,013700,161412) // MOV @#161412,R0
+COMMAND ram.set16(001020,013701,161413) // MOV @#161413,R1: odd word read
+COMMAND ram.set16(001024,113702,161413) // MOVB @#161413,R2
+COMMAND ram.set16(001030,012737,000212,161036) // PPI mode 0, A/CL output, B/CH input
+COMMAND ram.set16(001036,012737,000340,161030) // PPI A; word must leave B alone
+COMMAND ram.set16(001044,012737,000015,161034) // PPI C
+COMMAND ram.set16(001052,012737,000000,161036) // BSR PC0 clear
+COMMAND ram.set16(001060,012737,000001,161036) // BSR PC0 set
+COMMAND ram.set16(001066,012737,000022,161000) // PIC ICW1, edge, single
+COMMAND ram.set16(001074,012737,000000,161002) // PIC ICW2
+COMMAND ram.set16(001102,012737,000377,161002) // Mask requests before their rising edges
+COMMAND ram.set16(001110,012737,000022,161600) // IR1 and IR4 rise simultaneously
+COMMAND ram.set16(001116,012737,000000,161002) // Unmask latched requests
+COMMAND ram.set16(001124,012737,000014,161000) // Arm Poll
+COMMAND ram.set16(001132,013703,161002) // Read IMR between Poll command and response
+COMMAND ram.set16(001136,013704,161000) // MOV command port,R4 (odd alias on second Poll)
+COMMAND ram.set16(001142,010437,005000) // Save response: 201, 204, 0
+COMMAND ram.set16(001146,012737,000040,161000) // Non-specific EOI
+COMMAND ram.set16(001154,012737,000014,161000) // Arm next Poll
+COMMAND ram.set16(001162,013704,161001) // MOV command port,R4 (odd alias on second Poll)
+COMMAND ram.set16(001166,010437,005002) // Save response: 201, 204, 0
+COMMAND ram.set16(001172,012737,000040,161000) // Non-specific EOI
+COMMAND ram.set16(001200,012737,000014,161000) // Arm next Poll
+COMMAND ram.set16(001206,013704,161000) // MOV command port,R4 (odd alias on second Poll)
+COMMAND ram.set16(001212,010437,005004) // Save response: 201, 204, 0
+COMMAND ram.set16(001216,000777) // BR .
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.until(001136)
+LOG cpu.pc
+LOG rtc.control
+LOG rtc.reads
+LOG rtc.writes
+LOG ppi.ports
+LOG ppi.control
+LOG pic.poll
+LOG pic.irr
+LOG pic.isr
+LOG pic.poll_reads
+# Both inspections use get_direct and must keep Poll armed.
+LOG mapper.value(161000,161003)
+LOG mapper.value(161000,161003)
+LOG pic.poll
+LOG pic.poll_reads
+COMMAND cpu.until(001216)
+LOG cpu.pc
+LOG ram.value16(005000,005005)
+LOG pic.poll
+LOG pic.irr
+LOG pic.isr
+LOG pic.poll_reads
+LOG rtc.reads
+LOG rtc.writes
+LOG cpu.timeouts
+EXIT
