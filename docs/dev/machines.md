@@ -1,5 +1,15 @@
 # Machine-specific notes
 
+## Союз-Неон ПК-11/16: синтетический стенд
+
+Поддержка платы находится в работе, профиль в поставку ещё не добавлен.
+`tests/files/pk11-synthetic.cfg` — стенд S01 без ROM, `pk11-cpu.ext` — S02:
+две карты RAM, нулевой SEL, тестовые VIRQ/DCLO. `tests/scripts/pk11-cpu.ecat`
+загружает собственную пультовую программу, читает USER-вектор через MFUS,
+выходит STEP и снимает исходный кадр через RTI. Это проверка общего CPU,
+а не модели MMU, периферии или точности времени всей платы. Контракты CPU и
+границы модели — [cpu-timing.md](cpu-timing.md#вм2-sel0-и-отсутствие-ответа-iako).
+
 <!-- Moved out of CLAUDE.md; CLAUDE.md keeps the short rules and links here. Keep facts in one place: update this file, not a copy in CLAUDE.md. -->
 
 ## Поиск-1 (IBM PC clone)

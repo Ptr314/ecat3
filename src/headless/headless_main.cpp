@@ -26,6 +26,7 @@
 #include "emulator/state.h"
 #include "emulator/devices/common/tape_zx.h"
 #include "emulator/devices/cpu/vm1_timing.h"
+#include "headless/check_vm2_console.h"
 #include "emulator/disasm.h"
 #include "emulator/disasm_pdp11.h"
 #include "emulator/disasm_buffer.h"
@@ -1162,6 +1163,26 @@ bool check_vm2_timing(std::string &message)
             return (unsigned int)(z + 4 - t);
         }
     };
+    // The VIRQ template starts with a 3-CLC internal R_NONE, then two
+    // stack writes, then the 7-CLC answered IAKO. Replacing only the latter
+    // by the whole 128-CLC window must add 121, never 246 or another 118.
+    for (unsigned int phase = 0; phase < 16; phase++) {
+        int elapsed[2];
+        for (unsigned int timeout = 0; timeout < 2; timeout++) {
+            Vm1BusTiming t(8000000, Vm1BusTiming::CHIP_VM2);
+            t.idle(phase);
+            t.record(07776, true, false, nullptr);
+            t.record(07774, true, false, nullptr);
+            t.record(timeout ? 0274 : 0, false, false, nullptr);
+            t.record(timeout ? 0276 : 2, false, false, nullptr);
+            elapsed[timeout] = t.finish(Vm1BusTiming::F2_INTERRUPT_VIRQ, nullptr, false,
+                                       nullptr, 02000, 0, timeout != 0);
+        }
+        if (elapsed[0] < 0 || elapsed[1] - elapsed[0] != 121) {
+            message = "IAKO window counted twice or added to the answered cycle";
+            return false;
+        }
+    }
     // One loop iteration: the forms and what the core reads and writes in each
     struct Access { unsigned int address; bool write; bool stream; };
     struct Form { uint16_t w; bool taken; std::vector<Access> acc; };
@@ -1767,6 +1788,11 @@ int run_selftest(const std::string &work_path, const std::string &data_path,
     const bool vm2_ok = check_vm2_timing(message);
     if (!vm2_ok) { std::cout << "FAIL vm2 timing: " << message << std::endl; failed++; }
     std::cout << "КМ1801ВМ2 timing table: " << (vm2_ok ? "ok" : "FAILED") << std::endl;
+
+    message.clear();
+    const bool console_ok = vm2_checks::check(message);
+    if (!console_ok) { std::cout << "FAIL vm2 console: " << message << std::endl; failed++; }
+    std::cout << "КМ1801ВМ2 console and IAKO: " << (console_ok ? "ok" : "FAILED") << std::endl;
 
     message.clear();
     const bool disasm_ok = check_disassembly(data_path, message);

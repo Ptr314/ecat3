@@ -166,6 +166,10 @@ protected:
     // ВМ1: RTT и STEP кончаются выборкой следующей команды без опроса блока
     // прерываний, и между ними и этой командой запрос не берётся
     bool m_no_poll = false;
+    // ВМ2: тайм-аут остаётся двойным до удачной выборки первого opcode
+    // обработчика. В том числе между инструкциями (и в снимке).
+    bool m_vm2_timeout = false;
+    void vm2_bus_error();
 
 
     uint16_t fetch();
@@ -205,8 +209,8 @@ protected:
     // отдельный (context.halt_mode), а на кристалле это разряд PSW: в
     // пультовом режиме его пишет загрузка PSW словом (вектор, RTI, RTT,
     // START, STEP), и в стек PSW уходит вместе с ним. RTI и RTT - только при
-    // возврате в 160000-177777 (load_psw_return)
-    bool vm2_sel() const { return has_console && halt_sel != 0; }
+    // возврате в 160000-177777 (load_psw_return), независимо от SEL
+    bool vm2_sel() const { return has_console && (sel_present || halt_sel != 0); }
     uint16_t psw_word() const;
     void load_psw_word(uint16_t value);
     void load_psw_return(uint16_t value);
@@ -231,7 +235,7 @@ public:
     bool start_in_halt = false;
 
     // Vector of HALT and the console request for a ВМ2 without SEL
-    // (halt_sel == 0); the ВМ1 and the ВМ3 do not use it
+    // (no sel parameter and halt_sel == 0); the ВМ1 and ВМ3 do not use it
     uint16_t halt_vector;
 
     pdp11core(int family_type);
@@ -241,9 +245,15 @@ public:
     void set_reply_delay(unsigned int periods);
 
     // База векторов пультового режима (вывод SEL процессора). У УК-НЦ 0160000,
-    // и вектор берётся как halt_sel | vector. Ноль оставляет прежнее
-    // поведение: вход в режим идёт обычной ловушкой через halt_vector
+    // и вектор берётся от его старшего байта. При отсутствии sel_present
+    // нулевой halt_sel оставляет прежнюю ловушку через halt_vector.
     unsigned int halt_sel = 0;
+    // Нулевой SEL - полноценный регистр платы, а не отсутствие пульта.
+    // Ненулевой legacy halt_sel продолжает включать его сам.
+    bool sel_present = false;
+    // На плате никто не отвечает на безадресное подтверждение VIRQ.
+    // У отвеченного вектора значение 0 допустимо и отдельно от этого флага.
+    bool virq_no_reply = false;
 
     // Что отдаёт процессору безадресное чтение - регистр начального пуска
     // платы. Пультовая команда 000020 кладёт его в R0: у ДВК-3 это 140000 и
@@ -304,6 +314,7 @@ public:
         bool     abort;
         bool     no_trace;
         bool     no_poll;
+        bool     vm2_timeout;
     };
     void get_latches(saved_latches &s) const;
     void set_latches(const saved_latches &s);
@@ -372,6 +383,9 @@ public:
     bool m_last_console = false;        // ВМ1 entered or left the console: no template
     bool m_last_taken = false;          // a branch or SOB whose condition held
     bool m_last_iako = false;           // LAST_INTERRUPT: a vectored one, with IAKO
+    bool m_last_iako_timeout = false;
+    unsigned int m_iako_count = 0;
+    unsigned int m_iako_timeouts = 0;
     // ВМ2: ASH/ASHC - сколько шагов сдвига сделал кристалл (влево n - n,
     // вправо n - n-1); DIV - кончился переполнением или делением на ноль
     unsigned int m_last_shift = 0;

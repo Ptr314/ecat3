@@ -36,6 +36,43 @@ The КЦГД processor and both УК-НЦ processors are timed like the БК (`V
 - **RESET holds INIT for 1042 clocks on the ВМ2** (chip model; IRQ.SAV on the УК-НЦ: 153 RESETs in 20 ms, about 1060 clocks, UKNCBTL 1073): `C_RESET_VM2`, the form has no template. It was 30 for every 1801, 25 times too fast
 - MUL and DIV take constant time (DIV with V set is its own form, `m_last_div_v`), ASH/ASHC 4 clocks a shift step on top (`m_last_shift`: left n - n, right n - n-1). `eCat3-headless --selftest` checks five loops against the chip, static and КЦГД memory.
 
+### ВМ2: SEL=0 и отсутствие ответа IAKO
+
+`pdp11core::vm2_sel()` различает наличие `sel` и его значение: явный ноль
+включает пульт и вектор пуска 000000. Без `sel` ненулевой legacy `halt_sel`
+работает как прежде; нулевой оставляет прежний стековый HALT стендов.
+Линия `halt_mode` меняется до чтения пультового вектора. Архитектурное правило
+RTI/RTT (бит режима загружается только при новом PC >= 160000) не зависит
+от SEL; START/STEP восстанавливают его также для низких адресов.
+MFUS/MTUS выбирают USER только на
+цикл данных, а при тайм-ауте MFUS сохраняет R0 и увеличивает R5.
+
+`virq_no_reply = 1` (только ВМ2 с SEL, по умолчанию выключено) означает
+физическое отсутствие ответчика IAKO. Это не значение вектора: отвеченный 0
+допустим. Сначала два слова PSW/PC пишутся в USER, затем безответный IAKO
+уводит в пульт через 274/276 с тенями и без второго кадра. Линия запроса
+остаётся уровнем; `m_irq_seen` сохраняет задержку первого опроса и запрос под
+маской. Выход `iako` подтверждает только отвеченный вектор прежним устройствам.
+Поля CPU `sel`, `sel_present`, `psw`, `cpc`, `cpsw`, `halt_mode`, `iako_count`,
+`iako_timeouts` позволяют проверить это без чтений шины. Счётчик IAKO и
+тайм-аутов сохраняется вместе с запросами и защёлкой двойного зависания.
+`timeouts` по-прежнему считает адресные обращения без ответа отдельно.
+
+Начальная модель окна IAKO — **128 CLC = 64 f1**, от SYNC безадресного цикла.
+`Vm1BusTiming::finish(..., iako_timeout=true)` заменяет длительность R_NONE
+шаблона VIRQ целым окном, а не прибавляет `VM2_BUS_TIMEOUT=118`: это добавка
+другой, обычной ловушки 004. Генерируемая таблица не менялась. Границы DIN,
+перехода в HALT и выборок требуют отдельной сверки S08; реальные get/set ещё
+выполняются до `record()`/`finish()`. Окно 128 — принятая модель, не измерение.
+
+Ошибка шины в USER идёт через 004 со стеком, в HALT — через SEL+004 без него.
+До удачной выборки первого opcode обработчика повторная ошибка идёт через
+SEL+174. Эта защёлка сохраняется, в том числе сразу после тайм-аута IAKO.
+Если не отвечает и сам вектор 174, CPU останавливается до аппаратного сброса
+(ограничение модели для неисправной пультовой памяти). `--selftest` проверяет
+синтетические карты и исключения (`headless/check_vm2_console.h`), сценарий
+`pk11-cpu` — действительный mapper, собственную пультовую программу и RTI.
+
 ## УК-НЦ memory timing (`uknc-ram-timing`)
 
 Both УК-НЦ processors run `timing = vm2`; their RAM answers through a `uknc-ram-timing` device named by `wait` (`ppu-mem` on `plane0`, `cpu-mem` on `cpu-ram`). Machines were built with two versions of a gate array (timer, keyboard and the like; not the video controller), the early К1515ХМ1-031 and the revised К1515ХМ2-001, and the ПП runs its memory differently on them; there is no netlist of the memory side: the model is fitted to the times measured on two real литера 7 machines, one with each («001» and «031» (Alex_K's tests from UTEST.DSK, about 12 000 numbers a machine; before them TSSPD by Titus and Patron's tables on the 031; `tools/uknc-timing/README.md` has the data, the bench and the fit, `slow-uknc-alexk-*`, `slow-uknc-tsspd` and `slow-uknc-patron-*` the check - their references are the emulator's screens, which catch a silent change, not the machine's numbers). `tools/uknc-timing/run_utest.py` runs the whole disk through MCP and reads the screens; `alexk.py` compares.

@@ -93,6 +93,9 @@ public:
     // (Alex_K's BR tests: TR4+RTI against BPT+RTI, 116-125 on both УК-НЦ
     // processors and both machines, in the clocks of each processor)
     static const int VM2_BUS_TIMEOUT = 118;
+    // Initial VM2 model: the entire unanswered IAKO window, in CLC clocks.
+    // 64 f1 periods; independent of the ordinary bus-error template's extra.
+    static const int VM2_IAKO_TIMEOUT = 128;
 
     static const int TICKS_PER_CLOCK = 12;
     static const int TICKS_PER_HALF = 6;
@@ -149,7 +152,7 @@ public:
     // back to its own count)
     int finish(unsigned int form, const BusReply * prefetch_reply, bool skip_opcode,
                WaitSource * prefetch_wait = nullptr, unsigned int prefetch_address = 0,
-               unsigned int extra_tail = 0);
+               unsigned int extra_tail = 0, bool iako_timeout = false);
 
     // Time that passes without the bus: WAIT, a DMA hold, a processor held in
     // reset. Moves the chain along so no step is placed in the past

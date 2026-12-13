@@ -1,0 +1,18 @@
+[cpu.pc] &002000
+[cpu.sel] &000000
+[cpu.sel_present] &000001
+[cpu.halt_mode] &000000
+[cpu.psw] &000000
+[cpu.pc] &002022
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000064 SP=010000 PC=002022 PSW=000000
+[cpu.cpc] &004000
+[cpu.cpsw] &000000
+[cpu.iako_count] &000001
+[cpu.iako_timeouts] &000001
+[cpu.timeouts] &000000
+[ram.value16] &005000: &000001 &000001
+[ram.value16] &007774: &002016 &000000
+[halt-ram.value16] &005000: &000000 &002016 &000000 &007774
+[cpu.pc] &002024
+[cpu.iako_count] &000001
+[cpu.iako_timeouts] &000001

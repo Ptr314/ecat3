@@ -206,7 +206,8 @@ uint32_t Vm1BusTiming::reply_time(uint32_t strobe, uint8_t kind, bool rmw_write,
 }
 
 int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, bool skip_opcode,
-                         WaitSource * prefetch_wait, unsigned int prefetch_address, unsigned int extra_tail)
+                       WaitSource * prefetch_wait, unsigned int prefetch_address, unsigned int extra_tail,
+                       bool iako_timeout)
 {
     const bool vm2 = (m_chip == CHIP_VM2);
     const Step * steps = nullptr;
@@ -326,7 +327,11 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
             }
             last_strobe = (uint32_t)strobe;
             if (s.role == R_NONE) {
-                t = (uint32_t)strobe + (uint32_t)s.r2w * TICKS_PER_CLOCK;
+                // The first R_NONE is the internal cycle before the two
+                // pushes. Only the R_NONE after them acknowledges VIRQ.
+                t = (iako_timeout && form == F2_INTERRUPT_VIRQ && i != 0)
+                    ? (uint32_t)sync + VM2_IAKO_TIMEOUT * TICKS_PER_CLOCK
+                    : (uint32_t)strobe + (uint32_t)s.r2w * TICKS_PER_CLOCK;
             } else if (s.kind == K_RMW) {
                 const uint32_t rel = release_vm2((uint32_t)strobe, K_READ, reply, wait, address);
                 t = release_vm2(rel + (uint32_t)s.r2w * TICKS_PER_CLOCK, K_WRITE, reply, wait, address,

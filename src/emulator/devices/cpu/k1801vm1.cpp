@@ -187,22 +187,27 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
     // регистр-регистр в секунду на 5,5 МГц (MOV R,R на модели ВМ3 - 7 тактов)
     m_reply_clocks = read_confg_value(cd, "reply_clocks", false, (unsigned int)4);
 
-    // База векторов пультового режима - вывод SEL процессора. Ноль оставляет
-    // прежнее поведение ВМ2: вход в режим идёт обычной ловушкой через
-    // halt_vector (ВМ1 этот параметр не читает). У УК-НЦ здесь 160000, и тогда работает настоящий пультовый
-    // режим с теневой парой КРСК/КРСП и командами RUN, STEP, MFPC и прочими
+    // Legacy halt_sel включает пульт ненулевым значением. Отдельный параметр
+    // sel включает его и при нуле (ВМ1 эти параметры не читает).
     core->halt_sel = read_confg_value(cd, "halt_sel", false, (unsigned int)0);
+    core->sel_present = false;
     // Регистр начального пуска для пультовой команды 000020. По умолчанию -
     // адрес пуска без режима
     core->una_value = read_confg_value(cd, "una_value", false, (unsigned int)core->start_address);
     const std::string sel = read_confg_value(cd, "sel", false, std::string(""));
     if (!sel.empty() && m_family == PDP11_FAMILY_1801VM2) {
         const unsigned int v = parse_numeric_value(sel) & 0177777;
+        core->sel_present = true;
         core->halt_sel = v;
         core->una_value = v;
         core->start_address = (uint16_t)(v & 0177400);
         core->start_from_vector = true;
     }
+    core->virq_no_reply = m_family == PDP11_FAMILY_1801VM2 &&
+        read_confg_value(cd, "virq_no_reply", false, false);
+    if (core->virq_no_reply && !core->sel_present && core->halt_sel == 0)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            "{CPU|virq_no_reply requires SEL}: " + name);
     // ВМ3: после пуска сразу в пульт - переключатель платы на «пульт»
     core->start_in_halt = read_confg_value(cd, "start_halt", false, false);
     // F-11: адаптер плавающей запятой
@@ -252,6 +257,9 @@ void k1801vm1::save_state(StateWriter &w)
     w.b("abort", s.abort);
     w.b("no_trace", s.no_trace);
     w.b("no_poll", s.no_poll);
+    w.b("vm2_timeout", s.vm2_timeout);
+    w.u("iako_count", core->m_iako_count);
+    w.u("iako_timeouts", core->m_iako_timeouts);
 
     w.b("held_in_reset", m_held_in_reset);
     w.b("dclo_active", m_dclo_active);
@@ -319,6 +327,9 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
     r.b("abort", s.abort);
     r.b("no_trace", s.no_trace);
     r.b("no_poll", s.no_poll);
+    r.b("vm2_timeout", s.vm2_timeout);
+    r.u("iako_count", core->m_iako_count);
+    r.u("iako_timeouts", core->m_iako_timeouts);
     core->set_latches(s);
 
     r.b("held_in_reset", m_held_in_reset);
@@ -425,6 +436,14 @@ std::vector<DeviceFieldInfo> k1801vm1::get_device_fields()
     r.push_back({"aclo_edges",      "Edges of ~aclo: asserted, released", false});
     r.push_back({"trap_vector",     "Vector of the last trap or interrupt",     false});
     r.push_back({"trap_pc",         "PC saved by the last trap or interrupt",   false});
+    r.push_back({"sel",             "Value of the board SEL register", false});
+    r.push_back({"sel_present",     "VM2 console SEL is present, including zero and legacy halt_sel", false});
+    r.push_back({"psw",             "Full PSW word, including the VM2 HALT bit", false});
+    r.push_back({"cpc",             "VM2 console PC copy", false});
+    r.push_back({"cpsw",            "VM2 console PSW copy", false});
+    r.push_back({"halt_mode",       "Console address space is selected", false});
+    r.push_back({"iako_count",      "Vectored acknowledge cycles, answered or not", false});
+    r.push_back({"iako_timeouts",   "Vectored acknowledge cycles without a reply", false});
     r.push_back({"history",         "Addresses of the last commands executed, oldest first (from,to count back from the newest)", true});
     r.push_back({"halt_history",    "The same ring as it was at the last entry into the console (halt) mode", true});
     if (core->is_vm3()) {
@@ -454,6 +473,14 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
     if (field == "irq2_requests")   { out.values.push_back(m_irq2_edges);        return true; }
     if (field == "trap_vector")     { out.values.push_back(core->m_trap_vector); return true; }
     if (field == "trap_pc")         { out.values.push_back(core->m_trap_pc);     return true; }
+    if (field == "sel")             { out.values.push_back(core->una_value); return true; }
+    if (field == "sel_present")     { out.values.push_back(m_family == PDP11_FAMILY_1801VM2 && (core->sel_present || core->halt_sel != 0)); return true; }
+    if (field == "psw")             { out.values.push_back(core->get_context()->PSW | ((m_family == PDP11_FAMILY_1801VM2 && core->get_context()->halt_mode) ? 0400 : 0)); return true; }
+    if (field == "cpc")             { out.values.push_back(core->get_context()->console_pc); return true; }
+    if (field == "cpsw")            { out.values.push_back(core->get_context()->console_psw); return true; }
+    if (field == "halt_mode")       { out.values.push_back(core->get_context()->halt_mode); return true; }
+    if (field == "iako_count")      { out.values.push_back(core->m_iako_count); return true; }
+    if (field == "iako_timeouts")   { out.values.push_back(core->m_iako_timeouts); return true; }
     if (core->is_vm3() && (field == "mmu" || field == "sps" || field == "par" || field == "pdr")) {
         uint16_t v[pdp11core::VM3_STATE_WORDS];
         core->get_vm3(v);
@@ -751,6 +778,9 @@ unsigned int k1801vm1::execute()
     if (reset_mode)
     {
         core->reset();
+        // A board with no IAKO responder holds VIRQ as a level, including
+        // across DCLO. Reset must not consume it without an acknowledge.
+        if (core->virq_no_reply) core->set_virq((i_virq.value & 1) == 0, (uint16_t)i_vector.value);
         reset_mode = false;
         if (m_timing) {
             m_timing->discard();
@@ -928,7 +958,7 @@ unsigned int k1801vm1::timed_cycles_vm2(unsigned int legacy, uint16_t pc)
     if (form < Vm1BusTiming::F2_COUNT) {
         AddressableDevice * d = mm->peek_read_device(pc);
         const int c = m_timing->finish(form, (d != nullptr) ? d->bus_reply : nullptr, skip_opcode,
-                                       wait_of(d), pc, extra);
+                                       wait_of(d), pc, extra, core->m_last_iako_timeout);
         if (c >= 0) return (unsigned int)c;
     }
     // Вход в пульт командой HALT и командой FIS (FADD..FDIV через вектор

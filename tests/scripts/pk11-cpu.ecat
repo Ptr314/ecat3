@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Zero SEL boot, unanswered IAKO, firmware dispatch and one RTI frame.
+# @timeout 15
+MACHINE "../tests/files/pk11-cpu.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+
+# Different reset vectors: only HALT reaches the synthetic firmware.
+COMMAND ram.set16(000000,006000,000000)
+COMMAND halt-ram.set16(000000,001000,000600)
+COMMAND halt-ram.set16(000274,003000,000600)
+COMMAND ram.set16(000060,004000,000000)
+
+# Cold boot firmware. RSEL must return zero, then WCPC/WCPS/START select USER.
+COMMAND halt-ram.set16(001000,012706,010000)      // MOV #10000,SP
+COMMAND halt-ram.set16(001004,000020)             // RSEL
+COMMAND halt-ram.set16(001006,010037,005000)      // MOV R0,@#5000
+COMMAND halt-ram.set16(001012,012700,002000)      // MOV #2000,R0
+COMMAND halt-ram.set16(001016,000032,005000,000034,000010)
+
+# VIRQ rises on MOV; the following NOP must run before the entry at 2016.
+COMMAND ram.set16(002000,012706,010000,005000)
+COMMAND ram.set16(002006,012737,000001,161000,000240)
+COMMAND ram.set16(002016,005237,005000,000001)
+
+# Own VEC.TO: record shadows and SP, read a real USER vector, then STEP.
+COMMAND halt-ram.set16(003000,000022,010037,005002)
+COMMAND halt-ram.set16(003006,000024,010037,005004)
+COMMAND halt-ram.set16(003014,010637,005006)
+COMMAND halt-ram.set16(003020,012705,000060,000021,000032,000021,000034,000016)
+
+# USER interrupt handler drops the level and returns through the original frame.
+COMMAND ram.set16(004000,005037,161000,005237,005002,000002)
+COMMAND control.set16(0,2)
+COMMAND control.set16(0,0)
+COMMAND cpu.until(002000)
+LOG cpu.pc
+LOG cpu.sel
+LOG cpu.sel_present
+LOG cpu.halt_mode
+LOG cpu.psw
+
+COMMAND cpu.until(002022)
+LOG cpu.pc
+LOG cpu.registers
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_count
+LOG cpu.iako_timeouts
+LOG cpu.timeouts
+LOG ram.value16(005000,005003)
+LOG ram.value16(007774,007777)
+LOG halt-ram.value16(005000,005007)
+
+# A successful RTI must leave no extra frame or fabricated pending interrupt.
+COMMAND cpu.tstep(_1)
+LOG cpu.pc
+LOG cpu.iako_count
+LOG cpu.iako_timeouts
+EXIT

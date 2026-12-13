@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 OpenAI <support@openai.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: S02 VM2 console bus on the ROM-free S01 scaffold.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version S02
+
+cpu:sel = 0
+cpu:virq_no_reply = 1
+cpu:~virq = !control.value[0]
+cpu:~dclo = !control.value[1]
+mapper:~config[0] = cpu.halt_mode
+
+halt-ram : ram {
+    size = _64k
+    fill = 0
+}
+control : port {
+    size = _16
+    default = 0
+}
+@before mapper:@memory[000000-177777]
+mapper:@memory[161000-161001] = control
+mapper:@memory[1:1][000000-177777] = halt-ram

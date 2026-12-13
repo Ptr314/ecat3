@@ -122,6 +122,7 @@ void pdp11core::reset()
     m_abort = false;
     m_no_trace = false;
     m_no_poll = false;
+    m_vm2_timeout = false;
 
     if (vm3) {
         vm3_reset();
@@ -180,6 +181,7 @@ void pdp11core::get_latches(saved_latches &s) const
     s.abort        = m_abort;
     s.no_trace     = m_no_trace;
     s.no_poll      = m_no_poll;
+    s.vm2_timeout  = m_vm2_timeout;
 }
 
 void pdp11core::set_latches(const saved_latches &s)
@@ -196,6 +198,7 @@ void pdp11core::set_latches(const saved_latches &s)
     m_abort        = s.abort;
     m_no_trace     = s.no_trace;
     m_no_poll      = s.no_poll;
+    m_vm2_timeout  = s.vm2_timeout;
 }
 
 // RTI и RTT ВМ2: слово из стека задаёт режим, только когда возврат идёт в
@@ -458,14 +461,9 @@ void pdp11core::do_trap(uint16_t vector)
     // программы, которого в пультовом пространстве может не быть (эмулятор FIS
     // монитора ДВК-3 читает операнды по MFPM, и тест 791403 даёт ему адрес
     // без памяти - запись в стек остановила бы процессор)
-    if (has_console && halt_sel != 0 && context.halt_mode && vector == PDP11::V_BUS_ERROR) {
+    if (vm2_sel() && context.halt_mode && vector == PDP11::V_BUS_ERROR) {
         note_trap(vector, context.R[PDP11::REG_PC]);
-        m_abort = false;
-        const uint16_t base = (uint16_t)(sel_base() | 004);
-        context.R[PDP11::REG_PC] = read_word(base);
-        load_psw_word(read_word(base + 2));
-        context.halted = false;
-        m_abort = false;
+        enter_halt_mode(004, false);
         return;
     }
 
@@ -479,15 +477,32 @@ void pdp11core::do_trap(uint16_t vector)
     push(old_pc);
 
     if (m_abort) {
+        if (vm2_sel()) { vm2_bus_error(); return; }
         // A fault while saving the state has nowhere left to be reported
         context.stop = true;
         return;
     }
 
-    context.R[PDP11::REG_PC] = read_word_checked(vector);
-    load_psw_word(read_word_checked(vector + 2));
+    const uint16_t pc = read_word_checked(vector);
+    const uint16_t psw = read_word_checked(vector + 2);
+    if (m_abort && vm2_sel()) { vm2_bus_error(); return; }
+    context.R[PDP11::REG_PC] = pc;
+    load_psw_word(psw);
     context.halted = false;
     m_abort = false;
+}
+
+void pdp11core::vm2_bus_error()
+{
+    const bool twice = m_vm2_timeout;
+    m_vm2_timeout = true;
+    m_abort = false;
+    if (twice) {
+        note_trap(0174, context.R[PDP11::REG_PC]);
+        enter_halt_mode(0174, false);
+    } else {
+        do_trap(PDP11::V_BUS_ERROR);
+    }
 }
 
 void pdp11core::enter_halt_mode(uint16_t vector, bool report)
@@ -507,16 +522,19 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
     }
 
     const bool was = context.halt_mode;
+    const uint16_t old_psw = psw_word();
     context.halt_mode = true;
     m_step_pending = false;
 
-    if (has_console && halt_sel != 0) {
+    if (vm2_sel()) {
         // Пультовый режим настоящего 1801: состояние прерванной программы
         // уходит не на стек, а в теневую пару КРСК/КРСП - пультовый монитор
         // достаёт его оттуда командами MFPC и MFPS. Вектор берётся от вывода
         // SEL, у УК-НЦ это 0160000
-        context.console_pc = context.R[PDP11::REG_PC];
-        context.console_psw = context.PSW;
+        if (!was || !(context.PSW & 0200)) {
+            context.console_pc = context.R[PDP11::REG_PC];
+            context.console_psw = old_psw;
+        }
 
         // Режим сообщается наружу ДО чтения вектора. У машины, где от режима
         // зависит карта памяти, сам вектор лежит в ОЗУ, которое появляется
@@ -527,19 +545,27 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
         // Вектор - в пультовом пространстве, от старшего байта SEL. Слово
         // состояния из вектора задаёт и режим: разряд 8
         const uint16_t base = (uint16_t)(sel_base() | vector);
-        context.R[PDP11::REG_PC] = read_word(base);
-        load_psw_word(read_word(base + 2));
+        m_abort = false;
+        const uint16_t pc = read_word(base);
+        const uint16_t psw = read_word(base + 2);
 
         // Вход в пульт выводит процессор из WAIT, как и любая ловушка: иначе
         // СТОП во время ожидания оставил бы его стоять, а пультовый монитор
         // прерываний не принимает, и будить процессор стало бы некому
         context.halted = false;
+        if (m_abort) {
+            if (vector == 0174) context.stop = true;
+            else vm2_bus_error();
+        } else {
+            context.R[PDP11::REG_PC] = pc;
+            load_psw_word(psw);
+        }
 
         // Выборка вектора - действие аппаратуры, а не команды: незакрытый
         // признак аварии шины от неё свалил бы в ловушку следующую команду
         m_abort = false;
     } else {
-        // ВМ2 без SEL (halt_sel == 0): вход в пульт - обычная ловушка через
+        // ВМ2 без SEL: вход в пульт - обычная ловушка через
         // halt_vector
         do_trap(halt_vector);
         if (!was) on_halt_mode(true);
@@ -711,7 +737,7 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
     // Вектор 004 пультового режима - «зависание» магистрали: монитор УК-НЦ
     // входит по нему, не сохраняя регистров, и по СТОП печатал «ЗАВИСАНИЕ» с
     // адресом 000000 вместо адреса прерванной программы
-    const bool console = has_console && halt_sel != 0;
+    const bool console = vm2_sel();
     if (vm1_console) {
         // У ВМ1 запрос пульта запрещают разряды 10 и 11 PSW - пока работает
         // пультовый обработчик. Запрос при этом не теряется: линия ждет
@@ -742,9 +768,27 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
         // when the pending source changes, or only the first of a queue is ever
         // delivered - see UKNCChannels::update_irq()
         else if (ready & 4) {
+            if (vm2_sel() && virq_no_reply) {
+                // Две записи ещё в USER, затем один безадресный цикл без
+                // ответчика. 274 - причина входа в пульт, не выданный вектор.
+                push(psw_word());
+                push(context.R[PDP11::REG_PC]);
+                if (m_abort) { vm2_bus_error(); cycles += C_TRAP; return true; }
+                m_last_iako = m_last_iako_timeout = true;
+                m_iako_count++;
+                m_iako_timeouts++;
+                m_vm2_timeout = true;
+                note_trap(0274, context.R[PDP11::REG_PC]);
+                enter_halt_mode(0274, false);
+                // Принятая начальная модель: 64 f1 = 128 CLC. Это полное
+                // окно IAKO; VM2_BUS_TIMEOUT для обычного 004 сюда не входит.
+                cycles += C_TRAP + 128;
+                return true;
+            }
             is_virq = false;
             m_irq_seen &= (uint8_t)~4;
             m_last_iako = true;
+            m_iako_count++;
             const uint16_t vector = virq_vector;
             do_trap(vector);
             on_virq_ack(vector);
@@ -1368,7 +1412,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
     case 0000000:                                       // HALT
         cycles += C_HALT;
         // Вектор «по команде HALT»: у УК-НЦ 160170, то есть смещение 0170
-        enter_halt_mode((uint16_t)(has_console && halt_sel? 0170 : (halt_vector & 0377)));
+        enter_halt_mode((uint16_t)(vm2_sel()? 0170 : (halt_vector & 0377)));
         return true;
     case 0000001:                                       // WAIT
         cycles += C_IDLE;
@@ -1473,7 +1517,8 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
             // там ОЗУ. Наружу режим на время обращения снимается - то же, что
             // делает сам процессор своим выводом
             on_halt_mode(false);
-            context.R[0] = read_word_checked(context.R[5]);
+            const uint16_t value = read_word_checked(context.R[5]);
+            if (!m_abort) context.R[0] = value;
             on_halt_mode(true);
             context.R[5] += 2;
             return true;
@@ -1586,6 +1631,7 @@ unsigned int pdp11core::execute()
     m_last_trapped = false;
     m_last_console = false;
     m_last_iako = false;
+    m_last_iako_timeout = false;
     if (context.stop) return C_IDLE;
 
     // У ВМ2 слово состояния - младший байт: признаки, T, приоритет. Разряд 8 -
@@ -1626,6 +1672,7 @@ unsigned int pdp11core::execute()
     m_history[m_history_pos++ & (HISTORY_SIZE - 1)] = context.R[PDP11::REG_PC];
     cycles += C_DATI;                           // reading the instruction
     uint16_t command = fetch();
+    if (!m_abort) m_vm2_timeout = false;
     // SR2 - адрес последней удачно выбранной команды, пока авария его не
     // заморозила (тест 35 FKTHB0)
     if (vm3 && !m_abort && (m_sr0 & 0160000) == 0) m_sr2 = fetch_pc;
@@ -1636,7 +1683,7 @@ unsigned int pdp11core::execute()
     // (у УК-НЦ её кладёт в ОЗУ ЦП периферийный процессор). Разряд 7 вывода SEL
     // говорит, что такой программы нет - тогда это резервная команда. Без
     // этого дисковый Бейсик УК-НЦ отвечает «Ошибка» на любое действие
-    if (has_console && halt_sel != 0 && (command & 0177740) == 0075000 && !m_abort) {
+    if (vm2_sel() && (command & 0177740) == 0075000 && !m_abort) {
         cycles += C_TRAP;
         if (halt_sel & 0200) {
             // Резервный код, как любой другой: шаблон ловушки (timing = vm2)
@@ -1678,6 +1725,7 @@ unsigned int pdp11core::execute()
             }
         if (vm1_console) { m_abort = false; vm1_timeout(0); }
         else if (vm3 && m_mmu_abort) { m_mmu_abort = false; do_trap(PDP11::V_MMU); }
+        else if (vm2_sel()) vm2_bus_error();
         else do_trap(PDP11::V_BUS_ERROR);
         m_last_trapped = true;
     } else if (!handled) {
@@ -1704,7 +1752,7 @@ unsigned int pdp11core::execute()
     if (m_step_pending) {
         m_step_pending = false;
         cycles += C_HALT;
-        enter_halt_mode((uint16_t)(halt_sel? 0170 : (halt_vector & 0377)));
+        enter_halt_mode((uint16_t)(vm2_sel()? 0170 : (halt_vector & 0377)));
     }
 
     return cycles;
