@@ -808,6 +808,8 @@ public:
     //Clocks the devices of one clock domain. A machine with a single processor
     //has exactly one domain, number 0, and this is the old clock(counter)
     void clock(unsigned int domain, unsigned int counter);
+    // Offset from the start of the current execute(), in domain clocks.
+    void clock_to(const CPU *cpu, unsigned int offset);
     //The nearest ComputerDevice::clocks_to_event() among the devices clocked by
     //this processor, UINT_MAX when none knows one
     unsigned int clocks_to_event(const CPU * cpu) const;
@@ -831,6 +833,8 @@ private:
         bool direct;        //clock() itself: no divider, no system_clock() of its own
     };
     std::vector<std::vector<ClockedDevice>> clocked_devices;
+    std::vector<unsigned int> clocked_prefix;
+    void clock_devices(unsigned int domain, unsigned int counter);
     //Per domain, the direct devices with has_clock_events()
     std::vector<std::vector<ComputerDevice*>> event_devices;
     std::vector<CPU*> cpus;
@@ -1169,6 +1173,14 @@ public:
     // Machines whose bus reports a timeout use it to raise an exception, so a
     // read-only range answering a write does not count as a missing device.
     bool no_device = false;
+    // Latched address for a single-responder bus (no snoop, OR or through).
+    // No mapper state is consulted between selection and data transfer.
+    struct Selection {
+        AddressableDevice *device;
+        unsigned offset;
+        bool timeout;
+    };
+    Selection select_bus(unsigned address, bool write);
     // The device that answered the last access, null when none did. A
     // processor that times its bus cycles asks it how it replies. Meaningful
     // on the emulation thread only: a debugger window reading memory through

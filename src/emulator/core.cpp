@@ -287,6 +287,7 @@ emulator::Result DeviceManager::load_devices_config(SystemData *sd)
     //Every clocked device joins the domain of the processor it takes its clock
     //from (clock_source, "cpu" by default). The processors are not in any of
     //these lists: Emulator drives them itself
+    clocked_prefix.assign(cpus.size(), 0);
     clocked_devices.assign(cpus.size(), std::vector<ClockedDevice>());
     event_devices.assign(cpus.size(), std::vector<ComputerDevice*>());
     for (unsigned int i=0; i < device_count; i++)
@@ -355,6 +356,30 @@ void DeviceManager::clock(unsigned int domain, unsigned int counter)
 {
     if (domain >= clocked_devices.size()) return;
 
+    if (clocked_prefix[domain]) {
+        const unsigned done = clocked_prefix[domain];
+        clocked_prefix[domain] = 0;
+        if (counter <= done) return;
+        counter -= done;
+    }
+    clock_devices(domain, counter);
+}
+
+void DeviceManager::clock_to(const CPU *cpu, unsigned int offset)
+{
+    for (unsigned k = 0; k < cpus.size(); ++k) {
+        if (cpus[k] != cpu) continue;
+        const unsigned done = clocked_prefix[k];
+        if (offset > done) {
+            clocked_prefix[k] = offset;
+            clock_devices(k, offset - done);
+        }
+        return;
+    }
+}
+
+void DeviceManager::clock_devices(unsigned int domain, unsigned int counter)
+{
     //Counted in the cycles of the domain's own processor; on a machine with
     //one processor that is the master, so the number stays what it always was
 
@@ -2952,6 +2977,23 @@ unsigned int MemoryMapper::read(unsigned int address)
         this->no_device = !this->responds(address, MODE_R);
         return _FFFF;
     }
+}
+
+MemoryMapper::Selection MemoryMapper::select_bus(unsigned address, bool write)
+{
+    if (!write && first_range == 0 && (address & cancel_init_mask)) {
+        first_range = 1;
+        invalidate_pages();
+    }
+    if (MapperPage *p = find_page(address, page_tag()))
+        return {write ? p->device_w : p->device_r, address + p->offset,
+                write ? p->timeout_w : p->timeout_r};
+
+    unsigned offset = 0, index = 0;
+    const unsigned mode = write ? MODE_W : MODE_R;
+    AddressableDevice *d = map(&ranges, first_range, ranges_count, i_config.value,
+                               address, mode, &offset, &index);
+    return {d, offset, !d && !responds(address, mode)};
 }
 
 // The device a read of the address would reach, without touching it

@@ -48,6 +48,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/cpu/6502.h emulator/devices/cpu/6502.cpp
     emulator/devices/cpu/pdp11_context.h emulator/devices/cpu/pdp11core.h emulator/devices/cpu/pdp11core.cpp emulator/devices/cpu/pdp11core_vm3.cpp emulator/devices/cpu/pdp11core_fp.cpp
     emulator/devices/cpu/k1801vm1.h emulator/devices/cpu/k1801vm1.cpp
+    emulator/devices/cpu/vm2_bus.cpp
     emulator/devices/cpu/i8051.h emulator/devices/cpu/i8051.cpp
     emulator/devices/cpu/i8086_context.h emulator/devices/cpu/i8086core.h emulator/devices/cpu/i8086core.cpp
     emulator/devices/cpu/i8086.h emulator/devices/cpu/i8086.cpp

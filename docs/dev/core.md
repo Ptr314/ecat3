@@ -92,8 +92,17 @@ object records whether it has already been read: its write is an explicit
 DATIO continuation. Two different operands at the same address each start
 their own address phase. Mapper probes and debugger peeks never notify it.
 Without an observer no extra mapping probe or device call takes place.
-These are functional events before timing-table `record/finish`; do not use
-them as CLC timestamps or as a substitute for the timed commit path.
+With VM2 `bus_sync = 1`, the calls bracket the timed transfer and include
+prefetch. Other profiles retain the functional order before `record/finish`.
+The observer log itself has no timestamps.
+
+On this single-responder bus `MemoryMapper::select_bus` latches the mapping
+before a transfer. Its contract excludes OR, snoop and through ranges.
+`DeviceManager::clock_to(cpu, offset)` advances the domain to an offset
+within execute(), in declaration order. The ordinary `clock(domain, dt)`
+consumes only the remaining clocks and clears the prefix. This includes
+single stepping. Tests calling execute() directly must supply the matching
+clock call. No prefix survives to the snapshot boundary.
 
 `pk11-mmu` uses this contract for HR0/HR1 and EF. Its one HALT output combines
 EF0/EF1, PIC INT, PC2 and the transient P2 address term. PC3 has a separate

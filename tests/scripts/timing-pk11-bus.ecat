@@ -59,4 +59,62 @@ COMMAND cpu.tstep(2)
 LOG cpu.pc
 LOG cpu.timeouts
 LOG cpu.timeout_address
+# New DCLO. MOV R0,R1, then 160 MOV (R1),(R2) / SOB pairs.
+# Each pair has four reads and one write except for the final untaken SOB.
+COMMAND rom.set16(001000,012700,5,010001,012701,040002,012702,040004,012703,_160)
+COMMAND rom.set16(001022,011112,077302,110012,005212,011204,000400,000137,040500)
+# Write INC R4 over the next opcode and verify late refetch.
+COMMAND ram.set16(000500,012700,005204,012701,040512,010011,000240,000001)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001022)
+LOGDEFS _16,_10
+LOG cpu.bus_accesses
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(_320)
+LOG cpu.bus_accesses
+LOG cpu.bus_clocks
+LOGDEFS _16,_8
+LOG cpu.pc
+LOG ram.value16(4,5)
+COMMAND cpu.until(040512)
+LOG cpu.registers
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.timeouts
+# MFUS reads the USER entry from 200, MTUS clears it. RESET raises
+# masked IR0. C3 goes low in the ACLO handler, WAIT wakes on VIRQ.
+COMMAND rom.set16(001000,012706,010000,012737,000212,161036,012737,000014,161034)
+COMMAND rom.set16(001020,012705,000200,000021,000032,005000,000031,000034,000010)
+COMMAND rom.set16(000274,001446,000600)
+COMMAND rom.set16(001446,000777)
+COMMAND ram.set16(000200,002000)
+COMMAND ram.set16(000024,004000,000000)
+COMMAND ram.set16(002000,000005,000240)
+COMMAND ram.set16(004000,012737,000004,161034,000001,000240)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(002000)
+LOG ram.value16(000200,000201)
+LOG cpu.halt_mode
+LOGDEFS _16,_10
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG pic.irr
+COMMAND power.set(0,2)
+COMMAND cpu.until(004000)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG mmu.virq_req
+LOG cpu.iako_count
+COMMAND cpu.until(001446)
+LOG cpu.bus_clocks
+LOG cpu.iako_timeouts
+LOGDEFS _16,_8
+LOG cpu.pc
+LOG cpu.cpc
+LOG ram.value16(007770,007777)
+LOG cpu.timeouts
 EXIT

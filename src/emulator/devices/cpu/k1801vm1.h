@@ -99,7 +99,41 @@ private:
     // its release starts a processor held after ~dclo
     bool m_aclo_active = false;
 
+    friend class K1801VM1Core;
     K1801VM1Core * core;
+    static const unsigned VM2_HALT_ENTRY = 90, VM2_FIS_ENTRY = 110;
+    bool m_bus_sync = false;
+    struct Fetch {
+        unsigned address = 0, word = 0;
+        bool valid = false, halt = false, timeout = false;
+    } m_opcode;
+    // Transient between execute() and finish_live(). No callbacks or pointers
+    // survive an instruction boundary.
+    struct Live {
+        Vm1BusTiming::Vm2Plan plan;
+        Fetch stream[4];
+        unsigned count = 0, next = 0, pc = 0, clocked = 0;
+        unsigned repeat = 0; // stream positions that read the same literal again
+        uint64_t origin = 0;
+        bool decoded = false, fault = false, standalone = false, init = false;
+    } live;
+    unsigned m_bus_reads = 0, m_bus_writes = 0;
+    unsigned live_access(unsigned address, unsigned width, bool write, unsigned value,
+                         bool stream, bool continuation);
+    void live_begin(unsigned form);
+    void live_stream(const Fetch &f);
+    void live_trap(unsigned vector);
+    void live_prefix(bool finish, bool one_word = false);
+    void live_retire(unsigned address);
+    void live_internal();
+    void live_fault();
+    void live_advance(unsigned offset);
+    unsigned live_cycle(unsigned address, unsigned width, bool write, unsigned value,
+                        bool continuation, unsigned role, bool speculative = false);
+    Fetch live_fetch(unsigned address, unsigned role);
+    bool live_tail();
+    unsigned finish_live(unsigned legacy);
+    static uint16_t vm2_console_form(uint16_t w);
     BusObserver *m_bus_observer = nullptr;
 
     // timing = vm1: bus cycles timed from a simulation of the chip, see
@@ -132,6 +166,18 @@ public:
 
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
+
+    // Optional synchronous test/diagnostic sink. Times in absolute ticks.
+    struct BusEvent {
+        uint64_t sync, strobe, data, poll, release;
+        unsigned address, width, value, role;
+        bool write, continuation, halt, timeout;
+    };
+    class BusSink {
+    public:
+        virtual void event(const BusEvent &e) = 0;
+    };
+    BusSink *bus_sink = nullptr;
 
     // Byte access, used by the debugger and the disassembler
     virtual unsigned int read_mem(unsigned int address) override;

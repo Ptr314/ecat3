@@ -25,7 +25,8 @@ struct Rig {
     PK11MMU *mmu;
     MemoryMapper *map;
     AddressableDevice *ram, *rom, *ppi, *pic, *stim;
-    explicit Rig(const std::string &cpu_options = "") {
+    explicit Rig(const std::string &cpu_options = "", CreateDeviceFunc probe = nullptr,
+                 std::initializer_list<unsigned> program = {}, bool console = false) {
         std::string text = "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n sel = 0\n virq_no_reply = 1\n"
             "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n" + cpu_options + "}\n"
@@ -44,9 +45,11 @@ struct Rig {
             text += "@memory[&" + std::to_string(161000+n) + "-&" + std::to_string(161000+n) + "] = pic[_" + std::to_string((n/2)&1) + "]\n";
             text += "@memory[&" + std::to_string(161030+n) + "-&" + std::to_string(161030+n) + "] = ppi[_" + std::to_string(n/2) + "]\n";
         }
+        if (probe) text += "@memory[&161600-&161601] = sampler\n}\nsampler : sampler {\n~init = cpu.init\n";
         good(config.load_from_text(text + "}\n"));
         dm.reset(new DeviceManager()); im.reset(new InterfaceManager(dm.get()));
         register_all_devices(dm.get());
+        if (probe) dm->register_device("sampler", probe);
         for (unsigned int n = 0; n < config.get_devices_count(); ++n)
             if (!config.get_device(n)->type.empty()) good(dm->add_device(im.get(), config.get_device(n)));
         sd.radix = 8; good(dm->load_devices_config(&sd)); dm->reset_devices(true);
@@ -62,7 +65,9 @@ struct Rig {
         put(rom, 01550, {000777}); put(rom, 03000, {000777});
         put(ram, 4, {06000,0}); put(ram, 06000, {000777});
         put(ram, 07560, {012345,076543,0,0});
-        until(02000, false);
+        if (console) put(rom, 01000, {000137,02000});
+        put(console ? rom : ram, 02000, program);
+        until(02000, console);
     }
     AddressableDevice *device(const char *n) { return dynamic_cast<AddressableDevice*>(dm->get_device_by_name(n)); }
     static void put(AddressableDevice *d, unsigned int a, std::initializer_list<unsigned int> words) {
@@ -75,7 +80,14 @@ struct Rig {
     unsigned int m(const char *f) { return field(mmu, f); }
     unsigned int c(const char *f) { return field(cpu, f); }
     unsigned int sp() { unsigned int value = 0; need(cpu->get_sp(value), "SP unavailable"); return value; }
-    void step() { cpu->m_debug = DEBUG_OFF; need(cpu->execute() > 0, "CPU did not advance"); cpu->m_debug = DEBUG_STOPPED; }
+    unsigned step() {
+        cpu->m_debug = DEBUG_OFF;
+        unsigned dt = cpu->execute();
+        need(dt > 0, "CPU did not advance");
+        dm->clock(0, dt);
+        cpu->m_debug = DEBUG_STOPPED;
+        return dt;
+    }
     void until(unsigned int pc, bool halt) {
         for (unsigned int i = 0; i < 80; ++i) {
             if (cpu->get_pc() == pc && c("halt_mode") == halt) return;

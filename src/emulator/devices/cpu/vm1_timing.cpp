@@ -109,13 +109,13 @@ static const int VM2_PC_SRC_STROBE = 5;
 // previous release, the release when the memory has replied
 
 uint32_t Vm1BusTiming::data_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
-                               unsigned int address, unsigned int flags)
+                               unsigned int address, unsigned int flags, unsigned int clocked)
 {
     uint32_t rply = strobe;                     //a static memory answers at once
     if (wait != nullptr) {
-        //The device is clocked up to m_now; the strobe is m_start + strobe.
+        // In live mode the domain has already advanced through SYNC.
         //flags: WaitSource::WAIT_BYTE and WAIT_RMW of a write
-        const uint64_t at = m_start + strobe - m_now;
+        const uint64_t at = m_start + strobe - m_now - (uint64_t)clocked * TICKS_PER_CLOCK;
         const unsigned int clocks = wait->wait_cycle(address, (kind != K_READ) ? (flags | WaitSource::WAIT_WRITE) : 0,
                                                      (unsigned int)(at / TICKS_PER_CLOCK));
         if (clocks != 0) rply = strobe + clocks * TICKS_PER_CLOCK;
@@ -199,6 +199,131 @@ uint32_t Vm1BusTiming::reply_time(uint32_t strobe, uint8_t kind, bool rmw_write,
     return (seen + TICKS_PER_HALF - 1) / TICKS_PER_HALF * TICKS_PER_HALF;
 }
 
+void Vm1BusTiming::Vm2Plan::begin(const Vm1BusTiming &bus, unsigned f)
+{
+    *this = Vm2Plan();
+    form = f;
+    n = steps2_of(form, &steps);
+    if (!n) return;
+    //bus.m_start is the previous release here, bus.m_s0 where this instruction
+    //starts, bus.m_kind2 the kind of the cycle released last. s0 may lie
+    //before bus.m_start: its offset is kept signed
+    s0 = (int64_t)bus.m_s0 - (int64_t)bus.m_start;
+    if (!(bus.m_flags2 & F2_PREV_DATA_FREE) && steps[0].gap < VM2_EARLY_LIMIT)
+        s0 += (int64_t)(VM2_EARLY_LIMIT - steps[0].gap) * TICKS_PER_CLOCK;
+    //The destination is (PC): the lowest four bits of a double or single
+    //operand form, and of XOR, are the destination kind, (PC) is mode 1
+    //with R7
+    pc_dest = (form < F2_EIS && (form & 15) == 3) || form == F2_XOR + 3;
+    //The source is (PC): the next opcode is read as data, then fetched
+    //again. So is a destination (PC) that is only read (CMP, BIT, TST):
+    //after the last data read of the form
+    pc_src = form < F2_SINGLE && ((form >> 4) & 15) == 3;
+    pc_dread = form < F2_EIS && (form & 15) == 3;
+    last_read = n;
+    for (unsigned j = 0; j < n; ++j) {
+        if (steps[j].kind != K_READ) pc_dread = false;
+        else if (steps[j].role == R_DATA) last_read = j;
+    }
+}
+
+void Vm1BusTiming::Vm2Plan::issue(const Vm1BusTiming &bus)
+{
+    const Step s = step();
+    int64_t sync = (int64_t)t + (int64_t)s.gap * TICKS_PER_CLOCK;
+    if ((form == F2_SOB_TAKEN || form == F2_MARK) && i == 1) {
+        sync = (int64_t)t + (int64_t)VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
+        const int64_t target = (int64_t)this->strobe + (int64_t)VM2_SOB_TARGET * TICKS_PER_CLOCK;
+        if (sync < target) sync = target;
+    }
+    if (i == 0) {
+        sync = s0 + (int64_t)s.gap * TICKS_PER_CLOCK;
+        const int64_t earliest = (int64_t)((bus.m_flags2 & F2_LAST_DATA_READ)
+            ? VM2_GAP_AFTER_DATA : VM2_BUS_GAP[bus.m_kind2]) * TICKS_PER_CLOCK;
+        if (sync < earliest) sync = earliest;
+    }
+    int64_t strobe = sync + (int64_t)s.strobe * TICKS_PER_CLOCK;
+    if (after_src) {
+        const unsigned int d = form & 15;
+        const bool index = (d >> 1) == 6 || (d >> 1) == 7 || d == 7;
+        int gap = VM2_BUS_GAP[K_READ];
+        if ((index || s.role == R_PREFETCH) && s.gap - VM2_PC_SRC_SAVED > gap) gap = s.gap - VM2_PC_SRC_SAVED;
+        sync = (int64_t)t + (int64_t)gap * TICKS_PER_CLOCK;
+        const int so = (s.kind == K_WRITE && s.strobe > VM2_PC_SRC_STROBE) ? VM2_PC_SRC_STROBE : s.strobe;
+        strobe = sync + (int64_t)so * TICKS_PER_CLOCK;
+        after_src = false;
+    }
+    if (s.kind == K_WRITE && s.r2w != 0 && !data_read) {
+        const int64_t ready = s0 + (int64_t)s.r2w * TICKS_PER_CLOCK;
+        if (strobe < ready) strobe = ready;
+    }
+    this->sync = (uint32_t)sync;
+    this->strobe = (uint32_t)strobe;
+}
+
+void Vm1BusTiming::Vm2Plan::internal(bool iako_timeout)
+{
+    const Step s = step();
+    // The first R_NONE is the internal cycle before the two
+    // pushes. Only the R_NONE after them acknowledges VIRQ.
+    t = (iako_timeout && form == F2_INTERRUPT_VIRQ && i != 0)
+        ? (uint32_t)sync + VM2_IAKO_TIMEOUT * TICKS_PER_CLOCK
+        : (uint32_t)strobe + (uint32_t)s.r2w * TICKS_PER_CLOCK;
+}
+
+unsigned Vm1BusTiming::Vm2Plan::retire(unsigned address, unsigned prefetch_address)
+{
+    const Step s = step();
+    unsigned gap = 0;
+    if (s.role == R_DATA && s.kind == K_READ && ((pc_src && !data_read) || (pc_dread && i == last_read))) {
+        src_release = t;
+        gap = VM2_GAP_AFTER_DATA;
+        after_src = true;
+    }
+    if (s.role == R_PREFETCH) prefetched = true;
+    else if (s.role == R_DATA && s.kind != K_READ && prefetched
+             && (address & 0xFFFE) == (prefetch_address & 0xFFFE)) {
+        if (pc_dest) {
+            reread_from = t;
+            gap = VM2_BUS_GAP[K_WRITE];
+            reread = true;
+        } else {
+            refetch = true;
+        }
+    }
+    if (s.role == R_NONE) data_free = false;
+    if (s.role == R_DATA) {
+        data_free = false;
+        if (s.kind != K_WRITE) data_read = true;
+    }
+
+    ++i;
+    return gap;
+}
+
+int Vm1BusTiming::Vm2Plan::finish(Vm1BusTiming &bus, unsigned extra_tail)
+{
+    const uint64_t tail = ((uint64_t)tail2_of(form) + extra_tail) * TICKS_PER_CLOCK;
+    //After the opcode read again the last cycle was that read, and the
+    //tail ran out meanwhile: it runs from the cycle before
+    const bool reread_last = reread && steps[n - 1].kind != K_READ;
+    const uint64_t from = bus.m_start + (data_free ? (uint64_t)strobe + VM2_RELEASE_READ * TICKS_PER_CLOCK
+                                               : after_src ? src_release : reread_last ? reread_from : t);
+    bus.m_start += t;
+    bus.m_s0 = from + tail;
+    bus.m_kind2 = reread_last ? (uint8_t)K_READ : steps[n - 1].kind;
+    bus.m_flags2 = (uint8_t)((data_free ? F2_PREV_DATA_FREE : 0) |
+                         ((!reread_last && !after_src && steps[n - 1].role == R_DATA && steps[n - 1].kind == K_READ)
+                          ? F2_LAST_DATA_READ : 0) |
+                         (refetch ? F2_REFETCH : 0));
+    bus.m_phase_window = 0;
+    //The instruction ends when its tail does, or its last cycle
+    const uint64_t end = (bus.m_s0 > bus.m_start) ? bus.m_s0 : bus.m_start;
+    const uint64_t clocks = (end > bus.m_now) ? (end - bus.m_now) / TICKS_PER_CLOCK : 0;
+    bus.m_now += clocks * TICKS_PER_CLOCK;
+    return (int)clocks;
+}
+
 int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, bool skip_opcode,
                        WaitSource * prefetch_wait, unsigned int prefetch_address, unsigned int extra_tail,
                        bool iako_timeout)
@@ -244,51 +369,13 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
     //Counted from m_start
     uint32_t t = 0;
     if (vm2) {
-        //m_start is the previous release here, m_s0 where this instruction
-        //starts, m_kind2 the kind of the cycle released last. s0 may lie
-        //before m_start: its offset is kept signed
-        int64_t s0 = (int64_t)m_s0 - (int64_t)m_start;
-        if (!(m_flags2 & F2_PREV_DATA_FREE) && steps[0].gap < VM2_EARLY_LIMIT)
-            s0 += (int64_t)(VM2_EARLY_LIMIT - steps[0].gap) * TICKS_PER_CLOCK;
-        bool data_read = false;
-        bool data_free = true;              //no data cycle: the tail overlaps the last one
-        uint32_t last_strobe = 0;
-        bool prefetched = false;            //the next opcode is fetched already
-        bool refetch = false;               //and then written through a register
-        bool reread = false;                //or through (PC): read again at once
-        uint32_t reread_from = 0;           //the release of the write before that read
-        //The destination is (PC): the lowest four bits of a double or single
-        //operand form, and of XOR, are the destination kind, (PC) is mode 1
-        //with R7
-        const bool pc_dest = (form < F2_EIS && (form & 15) == 3) || form == F2_XOR + 3;
-        //The source is (PC): the next opcode is read as data, then fetched
-        //again. So is a destination (PC) that is only read (CMP, BIT, TST):
-        //after the last data read of the form
-        const bool pc_src = form < F2_SINGLE && ((form >> 4) & 15) == 3;
-        bool pc_dread = form < F2_EIS && (form & 15) == 3;
-        unsigned int last_read = n;
-        for (unsigned int i = 0; i < n; i++) {
-            if (steps[i].kind != K_READ) pc_dread = false;
-            else if (steps[i].role == R_DATA) last_read = i;
-        }
-        bool first_read = true;
-        bool after_src = false;             //the fetch again was the last cycle so far
-        uint32_t src_release = 0;           //the release of the read before it
-        for (unsigned int i = 0; i < n; i++) {
-            Step s = steps[i];
-            int64_t sync = (int64_t)t + (int64_t)s.gap * TICKS_PER_CLOCK;
-            if (form == F2_MARK && i == 1) s.role = R_DATA;
-            if ((form == F2_SOB_TAKEN || form == F2_MARK) && i == 1) {
-                sync = (int64_t)t + (int64_t)VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
-                const int64_t target = (int64_t)last_strobe + (int64_t)VM2_SOB_TARGET * TICKS_PER_CLOCK;
-                if (sync < target) sync = target;
-            }
-            if (i == 0) {
-                sync = s0 + (int64_t)s.gap * TICKS_PER_CLOCK;
-                const int64_t bus = (int64_t)((m_flags2 & F2_LAST_DATA_READ) ? VM2_GAP_AFTER_DATA
-                                                                              : VM2_BUS_GAP[m_kind2]) * TICKS_PER_CLOCK;
-                if (sync < bus) sync = bus;
-            }
+        Vm2Plan plan;
+        plan.begin(*this, form);
+        while (plan.i < n) {
+            const unsigned i = plan.i;
+            Step s = plan.step();
+            plan.issue(*this);
+            const uint32_t strobe = plan.strobe;
             const BusReply * reply = nullptr;
             WaitSource * wait = nullptr;
             unsigned int address = 0;
@@ -304,28 +391,9 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
                 //It lies in the code, where the next opcode is
                 reply = prefetch_reply; wait = prefetch_wait; address = prefetch_address;
             }
-            int64_t strobe = sync + (int64_t)s.strobe * TICKS_PER_CLOCK;
-            if (after_src) {
-                const unsigned int d = form & 15;
-                const bool index = (d >> 1) == 6 || (d >> 1) == 7 || d == 7;
-                int gap = VM2_BUS_GAP[K_READ];
-                if ((index || s.role == R_PREFETCH) && s.gap - VM2_PC_SRC_SAVED > gap) gap = s.gap - VM2_PC_SRC_SAVED;
-                sync = (int64_t)t + (int64_t)gap * TICKS_PER_CLOCK;
-                const int so = (s.kind == K_WRITE && s.strobe > VM2_PC_SRC_STROBE) ? VM2_PC_SRC_STROBE : s.strobe;
-                strobe = sync + (int64_t)so * TICKS_PER_CLOCK;
-                after_src = false;
-            }
-            if (s.kind == K_WRITE && s.r2w != 0 && !data_read) {
-                const int64_t ready = s0 + (int64_t)s.r2w * TICKS_PER_CLOCK;
-                if (strobe < ready) strobe = ready;
-            }
-            last_strobe = (uint32_t)strobe;
             if (s.role == R_NONE) {
-                // The first R_NONE is the internal cycle before the two
-                // pushes. Only the R_NONE after them acknowledges VIRQ.
-                t = (iako_timeout && form == F2_INTERRUPT_VIRQ && i != 0)
-                    ? (uint32_t)sync + VM2_IAKO_TIMEOUT * TICKS_PER_CLOCK
-                    : (uint32_t)strobe + (uint32_t)s.r2w * TICKS_PER_CLOCK;
+                plan.internal(iako_timeout);
+                t = plan.t;
             } else if (s.kind == K_RMW) {
                 const uint32_t rel = release_vm2((uint32_t)strobe, K_READ, reply, wait, address);
                 t = release_vm2(rel + (uint32_t)s.r2w * TICKS_PER_CLOCK, K_WRITE, reply, wait, address,
@@ -333,23 +401,11 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
             } else {
                 t = release_vm2((uint32_t)strobe, s.kind, reply, wait, address, byte ? WaitSource::WAIT_BYTE : 0);
             }
-            if (s.role == R_DATA && s.kind == K_READ && ((pc_src && first_read) || (pc_dread && i == last_read))) {
-                src_release = t;
-                t = release_vm2(t + (uint32_t)(VM2_GAP_AFTER_DATA + 1) * TICKS_PER_CLOCK, K_READ, reply, wait, address);
-                after_src = true;
-            }
-            if (s.role == R_DATA && s.kind == K_READ) first_read = false;
-            if (s.role == R_PREFETCH) prefetched = true;
-            else if (s.role == R_DATA && s.kind != K_READ && prefetched
-                     && (address & 0xFFFE) == (prefetch_address & 0xFFFE)) {
-                if (pc_dest) {
-                    reread_from = t;
-                    t = release_vm2(t + (uint32_t)(VM2_BUS_GAP[K_WRITE] + 1) * TICKS_PER_CLOCK, K_READ,
-                                    prefetch_reply, prefetch_wait, prefetch_address);
-                    reread = true;
-                } else {
-                    refetch = true;
-                }
+            plan.t = t;
+            const unsigned gap = plan.retire(address, prefetch_address);
+            if (gap) {
+                if (plan.reread) { reply = prefetch_reply; wait = prefetch_wait; address = prefetch_address; }
+                t = release_vm2(t + (gap + 1) * TICKS_PER_CLOCK, K_READ, reply, wait, address);
             }
             //An interrupt entry replaces the fetch of the next opcode, so it
             //has nothing to fetch again; a first step that is no bus cycle
@@ -364,32 +420,10 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
                 st = t + (uint32_t)(VM2_REFETCH_GAP2 + 1) * TICKS_PER_CLOCK;
                 t = release_vm2(st, K_READ, reply, wait, address);
             }
-            if (s.role == R_NONE) data_free = false;
-            if (s.role == R_DATA) {
-                data_free = false;
-                if (s.kind != K_WRITE) data_read = true;
-            }
+            plan.t = t;
         }
         m_count = 0;
-        const uint64_t tail = ((uint64_t)tail2_of(form) + extra_tail) * TICKS_PER_CLOCK;
-        //After the opcode read again the last cycle was that read, and the
-        //tail ran out meanwhile: it runs from the cycle before
-        const bool reread_last = reread && steps[n - 1].kind != K_READ;
-        const uint64_t from = m_start + (data_free ? (uint64_t)last_strobe + VM2_RELEASE_READ * TICKS_PER_CLOCK
-                                                   : after_src ? src_release : reread_last ? reread_from : t);
-        m_start += t;
-        m_s0 = from + tail;
-        m_kind2 = reread_last ? (uint8_t)K_READ : steps[n - 1].kind;
-        m_flags2 = (uint8_t)((data_free ? F2_PREV_DATA_FREE : 0) |
-                             ((!reread_last && !after_src && steps[n - 1].role == R_DATA && steps[n - 1].kind == K_READ)
-                              ? F2_LAST_DATA_READ : 0) |
-                             (refetch ? F2_REFETCH : 0));
-        m_phase_window = 0;
-        //The instruction ends when its tail does, or its last cycle
-        const uint64_t end = (m_s0 > m_start) ? m_s0 : m_start;
-        const uint64_t clocks = (end > m_now) ? (end - m_now) / TICKS_PER_CLOCK : 0;
-        m_now += clocks * TICKS_PER_CLOCK;
-        return (int)clocks;
+        return plan.finish(*this, extra_tail);
     }
     //PC as a register operand: the chip reads the word after the instruction
     //(R_PREFETCH) and throws it away, then fetches the next opcode. That word

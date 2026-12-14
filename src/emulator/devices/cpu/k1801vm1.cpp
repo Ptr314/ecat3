@@ -34,6 +34,11 @@ K1801VM1Core::K1801VM1Core(k1801vm1 * emulator_device, int family_type):
 // address
 uint16_t K1801VM1Core::read_word(uint32_t address)
 {
+    if (emulator_device->m_bus_sync && !emulator_device->reset_mode) {
+        const unsigned v = emulator_device->live_access(address, 16, false, 0, m_stream, false);
+        if (emulator_device->bus_timeout()) m_abort = true;
+        return (uint16_t)v;
+    }
     emulator_device->bus_address(address, false, 16, false);
     uint16_t v = (uint16_t)emulator_device->read_mem_word(address);
     emulator_device->bus_complete(address, false, 16, v);
@@ -45,6 +50,11 @@ uint16_t K1801VM1Core::read_word(uint32_t address)
 
 void K1801VM1Core::write_word(uint32_t address, uint16_t value)
 {
+    if (emulator_device->m_bus_sync && !emulator_device->reset_mode) {
+        emulator_device->live_access(address, 16, true, value, false, m_bus_reuse);
+        if (emulator_device->bus_timeout()) m_abort = true;
+        return;
+    }
     emulator_device->bus_address(address, true, 16, m_bus_reuse);
     emulator_device->write_mem_word(address, value);
     emulator_device->bus_complete(address, true, 16, value);
@@ -55,6 +65,11 @@ void K1801VM1Core::write_word(uint32_t address, uint16_t value)
 
 uint8_t K1801VM1Core::read_byte(uint32_t address)
 {
+    if (emulator_device->m_bus_sync && !emulator_device->reset_mode) {
+        const unsigned v = emulator_device->live_access(address, 8, false, 0, m_stream, false);
+        if (emulator_device->bus_timeout()) m_abort = true;
+        return (uint8_t)v;
+    }
     emulator_device->bus_address(address, false, 8, false);
     uint8_t v = (uint8_t)emulator_device->read_mem(address);
     emulator_device->bus_complete(address, false, 8, v);
@@ -66,6 +81,11 @@ uint8_t K1801VM1Core::read_byte(uint32_t address)
 
 void K1801VM1Core::write_byte(uint32_t address, uint8_t value)
 {
+    if (emulator_device->m_bus_sync && !emulator_device->reset_mode) {
+        emulator_device->live_access(address, 8, true, value, false, m_bus_reuse);
+        if (emulator_device->bus_timeout()) m_abort = true;
+        return;
+    }
     emulator_device->bus_address(address, true, 8, m_bus_reuse);
     emulator_device->write_mem(address, value);
     emulator_device->bus_complete(address, true, 8, value);
@@ -111,6 +131,7 @@ static_assert(pdp11core::TRAP_HALT == CATCH_HALT, "the core and the debugger nam
 
 void K1801VM1Core::on_trap(unsigned int vector, uint16_t pc)
 {
+    if (emulator_device->m_bus_sync) emulator_device->live_trap(vector);
     emulator_device->trap_taken(vector, pc);
 }
 
@@ -194,6 +215,9 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{CPU|" + std::string(QT_TRANSLATE_NOOP("CPU", "Unknown timing")) + "} " + name + ": " + timing);
     m_timing_vm2 = (timing == "vm2");
+    m_bus_sync = read_confg_value(cd, "bus_sync", false, false);
+    if (m_bus_sync && (!m_timing_vm2 || m_family != PDP11_FAMILY_1801VM2))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "bus_sync requires 1801vm2 timing = vm2");
     m_timing_vm3 = (timing == "vm3");
     // Через сколько тактов CLC память отвечает на DIN/DOUT (timing = vm3).
     // Ответ ДОЗУ МС1201.04 даёт КР1801ВП1-119 (D14, ERPLY через D38/D40),
@@ -305,6 +329,15 @@ void k1801vm1::save_state(StateWriter &w)
             w.n64("timing_s0", m_timing->m_s0);
             w.u("timing_kind", m_timing->m_kind2);
             w.u("timing_flags", m_timing->m_flags2);
+            if (m_bus_sync) {
+                w.u("bus_reads", m_bus_reads);
+                w.u("bus_writes", m_bus_writes);
+                w.b("fetch_valid", m_opcode.valid);
+                w.b("fetch_halt", m_opcode.halt);
+                w.b("fetch_timeout", m_opcode.timeout);
+                w.u("fetch_address", m_opcode.address);
+                w.u("fetch_word", m_opcode.word);
+            }
         }
     }
 
@@ -377,6 +410,18 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
             unsigned int flags = Vm1BusTiming::F2_PREV_DATA_FREE;
             r.u("timing_flags", flags);
             m_timing->m_flags2 = (uint8_t)(flags & 7);
+            if (m_bus_sync) {
+                m_opcode = Fetch();
+                r.u("bus_reads", m_bus_reads);
+                r.u("bus_writes", m_bus_writes);
+                r.b("fetch_valid", m_opcode.valid);
+                r.b("fetch_halt", m_opcode.halt);
+                r.b("fetch_timeout", m_opcode.timeout);
+                r.u("fetch_address", m_opcode.address);
+                r.u("fetch_word", m_opcode.word);
+                m_opcode.address &= 0xffff;
+                m_opcode.word &= 0xffff;
+            }
         }
         m_timing->state_restored();
     }
@@ -434,11 +479,23 @@ void k1801vm1::virq_acknowledged(unsigned int vector)
 void k1801vm1::bus_init()
 {
     i_init.change(1);
-    i_init.change(0);
+    if (m_bus_sync) live.init = true;
+    else i_init.change(0);
 }
 
 void k1801vm1::set_halt_mode(bool state)
 {
+    if (m_bus_sync && !reset_mode) {
+        // MFUS/MTUS select USER for data alone. START/STEP discard a
+        // console stream word before the target in the restored map.
+        if (!state && live.decoded && !live.fault)
+            live_prefix(false);
+        if (state && core->m_last_iako_timeout && !live.fault) {
+            live.plan.form = Vm1BusTiming::F2_INTERRUPT_VIRQ;
+            live.plan.n = Vm1BusTiming::steps2_of(live.plan.form, &live.plan.steps);
+            live_prefix(false);
+        }
+    }
     i_halt_mode.change(state? 1 : 0);
 }
 
@@ -453,6 +510,8 @@ void k1801vm1::note_timeout(unsigned int address)
 std::vector<DeviceFieldInfo> k1801vm1::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = CPU::get_device_fields();
+    if (m_bus_sync)
+        r.push_back({"bus_accesses", "VM2 answered reads and writes including prefetch", false});
     if (m_timing_vm2)
         r.push_back({"bus_clocks", "VM2 elapsed CLC and bus anchor CLC (low, high 32 bits each)", false});
     r.push_back({"timeouts",        "Number of bus timeouts since start",       false});
@@ -492,6 +551,11 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
 {
     out.numeric = true;
     out.width = 16;
+    if (field == "bus_accesses" && m_bus_sync) {
+        out.width = 32;
+        out.values = {m_bus_reads, m_bus_writes};
+        return true;
+    }
     if (field == "bus_clocks" && m_timing_vm2) {
         out.width = 32;
         for (uint64_t ticks : {m_timing->m_now, m_timing->m_start}) {
@@ -627,8 +691,11 @@ void k1801vm1::set_context_value(const std::string &name, unsigned int value)
 {
     pdp11context * c = core->get_context();
 
-    if (name == "PC")
+    if (name == "PC") {
         c->R[PDP11::REG_PC] = (uint16_t)value;
+        m_opcode.valid = false;
+        if (m_bus_sync) m_timing->drop_refetch();
+    }
     else if (name == "SP")
         c->R[PDP11::REG_SP] = (uint16_t)value;
     else if (name == "PSW")
@@ -813,6 +880,12 @@ unsigned int k1801vm1::execute()
 
     if (reset_mode)
     {
+        m_opcode.valid = false;
+        if (m_bus_sync) {
+            // Preserve the odd power-on anchor and the absolute DRAM phase.
+            const uint64_t clc = m_timing->m_now / Vm1BusTiming::TICKS_PER_CLOCK;
+            m_timing->restart_vm2((clc | 1) * Vm1BusTiming::TICKS_PER_CLOCK);
+        }
         core->reset();
         // A board with no IAKO responder holds VIRQ as a level, including
         // across DCLO. Reset must not consume it without an acknowledge.
@@ -840,6 +913,10 @@ unsigned int k1801vm1::execute()
     if (m_timing_vm2) m_halt_before = core->get_context()->halt_mode;
     const bool vm1_timed = m_timing && !m_timing_vm2;
     const bool waiting = vm1_timed && core->get_context()->halted;
+    if (m_bus_sync) {
+        live = Live();
+        live.origin = m_timing->m_now;
+    }
     unsigned int cycles = core->execute();
     if (vm1_timed) {
         // WAIT idles in steps of 8 clocks, and an interrupt that came inside a
@@ -859,7 +936,8 @@ unsigned int k1801vm1::execute()
             m_timing->wait_begun();
         }
     }
-    if (m_timing) cycles = timed_cycles(cycles);
+    if (m_bus_sync) cycles = finish_live(cycles);
+    else if (m_timing) cycles = timed_cycles(cycles);
     else if (m_timing_vm3) cycles = vm3_cycles(cycles);
     else if (core->bus_extra != 0) {
         const int c = (int)cycles + core->bus_extra;
@@ -938,10 +1016,8 @@ unsigned int k1801vm1::timed_cycles(unsigned int legacy)
 // R0,(R5) (их цикл памяти записан), START и STEP - как MOV #n,R0: лишнее
 // чтение из памяти кода. 000030 идёт своим счётом (pdp11core)
 // ВМ2: такты входа в пульт командой HALT и командой FIS (тест CHINT)
-static const unsigned int VM2_HALT_ENTRY = 90;
-static const unsigned int VM2_FIS_ENTRY = 110;
 
-static uint16_t vm2_console_form(uint16_t w)
+uint16_t k1801vm1::vm2_console_form(uint16_t w)
 {
     if (w < 0000010 || w > 0000037) return w;
     if (w <= 0000017) return 0012700;               // START, STEP

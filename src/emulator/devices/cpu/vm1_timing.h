@@ -107,15 +107,41 @@ public:
         uint32_t strobe, data, poll, release;
     };
     Vm2Cycle cycle_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
-                       unsigned int address, unsigned int flags = 0)
+                       unsigned int address, unsigned int flags = 0, unsigned int clocked = 0)
     {
-        const uint32_t data = data_vm2(strobe, kind, reply, wait, address, flags);
+        const uint32_t data = data_vm2(strobe, kind, reply, wait, address, flags, clocked);
         // The next polling edge of the strobe's own parity.
         uint32_t d = (data - strobe + TICKS_PER_CLOCK - 1) / TICKS_PER_CLOCK;
         d += d & 1;
         const uint32_t poll = strobe + d * TICKS_PER_CLOCK;
         return {strobe, data, poll, poll + (kind == K_READ ? VM2_RELEASE_READ : VM2_RELEASE_WRITE) * TICKS_PER_CLOCK};
     }
+
+    // One resumable walk over a VM2 form. The batch path and the live bus
+    // use exactly the same queue constraints and tail. Offsets from m_start.
+    struct Vm2Plan {
+        unsigned form = F2_COUNT, i = 0, n = 0;
+        const Step *steps = nullptr;
+        int64_t s0 = 0;
+        uint32_t t = 0, sync = 0, strobe = 0, src_release = 0, reread_from = 0;
+        bool data_read = false, data_free = true, prefetched = false;
+        bool refetch = false, reread = false, after_src = false;
+        bool pc_dest = false, pc_src = false, pc_dread = false;
+        unsigned last_read = 0;
+        Step step() const {
+            Step s = steps[i];
+            if (form == F2_MARK && i == 1) s.role = R_DATA;
+            return s;
+        }
+        void begin(const Vm1BusTiming &bus, unsigned f);
+        void issue(const Vm1BusTiming &bus);
+        // Caller sets t to the actual release (both halves for DATIO).
+        // Returns the gap to a compulsory extra read, or zero.
+        unsigned retire(unsigned address, unsigned prefetch_address);
+        void internal(bool iako_timeout);
+        int finish(Vm1BusTiming &bus, unsigned extra_tail);
+    };
+    static const unsigned VM2_REFETCH_GAP = 17, VM2_REFETCH_GAP2 = 3;
 
     explicit Vm1BusTiming(unsigned int clock_hz, Chip chip = CHIP_VM1);
 
@@ -206,6 +232,14 @@ public:
     void wait_interrupted();
     uint64_t m_wait_poll = 0;   // saved: the first poll of the WAIT idling now, 0 none
 
+    // A discarded pipeline has no pending refetch or inter-form overlap.
+    void restart_vm2(uint64_t release) {
+        m_s0 = m_start = release;
+        m_flags2 = F2_PREV_DATA_FREE;
+        m_kind2 = K_READ;
+        m_phase_window = 0;
+    }
+
     // After m_start was set from outside (a restored snapshot)
     void state_restored() { m_phase_window = 0; m_count = 0; }
 
@@ -252,7 +286,7 @@ private:
     static const int VM2_RELEASE_READ = 4;
     static const int VM2_RELEASE_WRITE = 3;
     uint32_t data_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
-                      unsigned int address, unsigned int flags);
+                      unsigned int address, unsigned int flags, unsigned int clocked);
     uint32_t release_vm2(uint32_t strobe, uint8_t kind, const BusReply * reply, WaitSource * wait,
                          unsigned int address, unsigned int flags = 0)
         { return cycle_vm2(strobe, kind, reply, wait, address, flags).release; }
