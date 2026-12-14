@@ -142,6 +142,8 @@ public:
         int finish(Vm1BusTiming &bus, unsigned extra_tail);
     };
     static const unsigned VM2_REFETCH_GAP = 17, VM2_REFETCH_GAP2 = 3;
+    // First SYNC offset for a pipeline refill or an untemplated transfer.
+    uint32_t serial_sync_vm2() const;
 
     explicit Vm1BusTiming(unsigned int clock_hz, Chip chip = CHIP_VM1);
 

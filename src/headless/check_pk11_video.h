@@ -49,6 +49,8 @@ inline bool check(std::string &message)
             w.begin_device(d->name, d->type); d->save_state(w); w.end_device();
             return w.text();
         };
+        // Replay both races from power-on. A device reset keeps D55 running.
+        const auto initial = save();
         unsigned hooks = 0;
         d->set_frame_hook([&hooks]() { ++hooks; });
         d->clock(159743);
@@ -69,11 +71,12 @@ inline bool check(std::string &message)
                 need(std::memcmp(&expected[(y*832+x)*4], rgb[code], 4) == 0, "visible CA sample");
             }
 
-        d->reset(true);
+        r.restore(initial);
         // Replace the input after the low CAS, then change both maps.
         // On line 2 D34 still shifts the captured E4. Line 3 sees zero.
         d->advance(14332);
         need(field("last") == 14331 && field("pipeline", 2) == 0xe4e4e4e4, "p11 page");
+        d->reset(true); // p12: neither the captured pair nor CLUT may be lost
         ram[0x4000] = 0;
         r.reg(true, 2, 01000); r.select(true); r.reg(false, 2, 01740);
         d->advance(2);
@@ -108,7 +111,7 @@ inline bool check(std::string &message)
         need(hooks == 3 && renderer.get_screenshot() == after && whole == save(), "split/state");
         // A write one T before the same p11 must replace just this
         // quartet. Compare the entire frame with the late-write case.
-        d->reset(true);
+        r.restore(initial);
         ram[0x4000] = 0xe4;
         d->advance(14330);
         ram[0x4000] = 0;

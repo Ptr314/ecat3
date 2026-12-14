@@ -35,13 +35,17 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
     // Only VA bit zero is ignored by word memory. An even VA can map
     // to an odd register index (e.g. 161036 -> PPI[3]).
     const unsigned offset = byte ? sel.offset : sel.offset - (address & 1);
+    // A later prefetch in the same form replaces this one (e.g. taken
+    // branch). Only such discarded words can release early without RPLY.
+    if (sel.timeout && role == Timing::R_PREFETCH) {
+        for (unsigned j = p.i + 1; j < p.n; ++j)
+            if (p.steps[j].role == Timing::R_PREFETCH) speculative = true;
+    }
     if (m_bus_observer && !(speculative && sel.timeout))
         m_bus_observer->bus_address(address, write, width, continuation, !sel.timeout);
 
     Timing::Vm2Cycle cycle;
     if (sel.timeout) {
-        // A missing speculative word can be discarded. Charge the timeout
-        // only if execution actually demands that word.
         const unsigned end = p.strobe + (speculative ? 4 : Timing::VM2_BUS_TIMEOUT) * CLC;
         cycle = {p.strobe, end, end, end};
     } else {
@@ -74,9 +78,14 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
     }
     mm->last_device = d;
     mm->no_device = sel.timeout;
-    if (sel.timeout && !speculative) {
-        note_timeout(address);
+    // A remaining PC push after a failed PSW is outside any template.
+    // Drain it even on success: the next entry (004 or 174) needs the
+    // actual release and the bus gap after DOUT.
+    const bool residual_push = live.fault && !p.n && write;
+    if (residual_push || (sel.timeout && role != Timing::R_PREFETCH)) {
+        if (sel.timeout) note_timeout(address);
         live_fault();
+        if (write) m_timing->m_kind2 = Timing::K_WRITE;
     }
     return value;
 }
@@ -87,9 +96,9 @@ k1801vm1::Fetch k1801vm1::live_fetch(unsigned address, unsigned role)
     f.valid = true;
     f.address = address;
     f.halt = i_halt_mode.value != 0;
-    f.word = live_cycle(address, 16, false, 0, false, role, true);
+    f.word = live_cycle(address, 16, false, 0, false, role);
     f.timeout = mm->no_device;
-    mm->no_device = false;
+    if (role == Timing::R_PREFETCH) mm->no_device = false;
     return f;
 }
 
@@ -123,13 +132,73 @@ void k1801vm1::live_fault()
     live.fault = true;
 }
 
+void K1801VM1Core::on_fis_entry()
+{
+    if (emulator_device->m_bus_sync) emulator_device->live_console_entry(true);
+}
+
+void k1801vm1::live_console_entry(bool fis)
+{
+    // Both opcodes discard A+2 in the original map. After a late
+    // collision p.t holds the release of the reread opcode.
+    auto &p = live.plan;
+    p.sync = p.t ? p.t + Timing::VM2_REFETCH_GAP2 * CLC : m_timing->serial_sync_vm2();
+    p.strobe = p.sync + CLC;
+    // No target fetch supersedes this DIN. Wait out the whole reply
+    // window, but never consume the word or its timeout.
+    live_fetch(live.next, Timing::R_PREFETCH);
+
+    // cpu11: unaddressed DIN, then a second SEL read for software FIS.
+    auto read_sel = [&](unsigned gap, unsigned width) {
+        const unsigned sel = p.t + gap * CLC;
+        live_advance(sel);
+        p.t = sel + width * CLC;
+        if (bus_sink) {
+            const uint64_t at = m_timing->m_start + sel;
+            bus_sink->event({at, at, at, at, at + width * CLC, 0, 0, core->halt_sel,
+                             Timing::R_NONE, false, false, m_halt_before, false});
+        }
+    };
+    read_sel(3, 3);
+    if (fis) read_sel(14, 4);
+    live.console_entry = true;
+}
+
 void k1801vm1::live_trap(unsigned vector)
 {
-    if (!live.decoded || live.fault || vector == pdp11core::TRAP_HALT ||
-        live.plan.form == Timing::F2_TRAP) return;
-    if (!live.plan.n) {
+    if (live.fault) {
+        // The decoder completes the old pair even if its first word
+        // timed out. Only the trap notification starts the new frame.
+        if (vector == PDP11::V_BUS_ERROR && !i_halt_mode.value) {
+            live.standalone = false;
+            live_begin(Timing::F2_INTERRUPT);
+        }
+        return;
+    }
+    if (!live.decoded || live.plan.form == Timing::F2_TRAP) return;
+    if (vector == pdp11core::TRAP_HALT) {
+        // HALT opcode only. Before the map switches, the VM2 discards
+        // A+2 (including a missing reply), then reads SEL without SYNC.
+        // Without SEL the ordinary stack trap supplies its own A+2.
+        if (core->m_last_command || !(core->sel_present || core->halt_sel)) return;
+        live_console_entry(false);
+        return;
+    }
+    if (!live.plan.n && !live.standalone && core->m_trace_cycles) {
+        // RESET and WAIT completed without a template. Retire their clocks
+        // (including INIT deassertion) before issuing the trace pushes.
+        finish_live(core->m_trace_cycles);
+        live_begin(Timing::F2_INTERRUPT);
+    } else if (!live.plan.n) {
         // Reserved instruction, including an illegal register JMP/JSR.
+        // The empty form still holds the reread opcode's release. Start
+        // the trap's A+2 there, just as for a directly decoded BPT.
+        const unsigned release = live.plan.t;
         live_begin(Timing::F2_TRAP);
+        if (m_timing->m_flags2 & Timing::F2_REFETCH) {
+            live.plan.t = release;
+            live_repeat_fetch();
+        }
     } else {
         // Trace trap follows the executed instruction. Finish the stream
         // before the stack frame, retaining the release and the ALU tail.
@@ -140,8 +209,15 @@ void k1801vm1::live_trap(unsigned vector)
 void k1801vm1::live_stream(const Fetch &f)
 {
     const bool repeat = live.repeat & (1u << live.count);
-    live.stream[live.count++] = f;
-    if (!repeat) live.next = (f.address + 2) & 0xffff;
+    Fetch &slot = live.stream[live.count++];
+    // Refetch can stop between the two DINs. Count both strobes, but
+    // only the last one makes the literal available to the decoder.
+    if (repeat) {
+        slot.valid = false;
+        return;
+    }
+    slot = f;
+    live.next = (f.address + 2) & 0xffff;
 }
 
 void k1801vm1::live_internal()
@@ -190,11 +266,26 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
                          ? core->get_pc() : live.next;
         p.issue(*m_timing);
         Fetch f = live_fetch(a, s.role);
+        if (mm->no_device) return; // live_fault discarded this form
         if (s.role == Timing::R_STREAM) live_stream(f);
         else m_opcode = f;
         live_retire(a);
         if (one_word && s.role == Timing::R_STREAM && live.next != a) break;
     }
+}
+
+// Repeat A+2 from the release of the reread opcode, even if the
+// microprogram has to resolve a branch before we can time this DIN.
+void k1801vm1::live_repeat_fetch()
+{
+    auto &p = live.plan;
+    p.sync = p.t + Timing::VM2_REFETCH_GAP2 * CLC;
+    p.strobe = p.sync + CLC;
+    Fetch f = live_fetch(live.next, p.step().role);
+    if (mm->no_device) return;
+    if (p.step().role == Timing::R_STREAM) live_stream(f);
+    else m_opcode = f;
+    live_retire(f.address);
 }
 
 unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, unsigned value,
@@ -213,46 +304,51 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
             // the new opcode before choosing its form, then repeat A+2.
             p.begin(b, Timing::F2_DOUBLE);
             p.issue(b);
-            live_fetch((address + 2) & 0xffff, Timing::R_PREFETCH);
+            live_cycle((address + 2) & 0xffff, 16, false, 0, false, Timing::R_PREFETCH, true);
             p.sync = p.t + Timing::VM2_REFETCH_GAP * CLC;
             p.strobe = p.sync + CLC;
             op = live_fetch(address, Timing::R_STREAM);
+            if (op.timeout) return 0xffff;
         } else if (!op.valid || op.address != address || op.halt != (i_halt_mode.value != 0)) {
             // At power-on the epoch is the first ROM fetch, before A+2.
             // A pipeline flushed by WAIT or an exception must refill.
-            p.sync = b.m_now ? 3 * CLC : 0;
-            p.strobe = b.m_now ? 4 * CLC : 0;
+            p.sync = b.m_now ? b.serial_sync_vm2() : 0;
+            p.strobe = b.m_now ? p.sync + CLC : 0;
             op = live_fetch(address, Timing::R_STREAM);
+            if (op.timeout) return 0xffff;
             b.restart_vm2(b.m_start + p.t);
             p.t = 0;
-        }
-        if (op.timeout) {
-            p.t += Timing::VM2_BUS_TIMEOUT * CLC;
+        } else if (op.timeout) {
+            // The prefetch already held the bus until DIN + timeout.
+            // Deliver 004 on consumption, after any overlapping ALU tail.
+            p.t = (unsigned)(b.m_now - b.m_start);
             mm->no_device = true;
             note_timeout(address);
             live_fault();
             return 0xffff;
         }
         const unsigned release = p.t;
-        const uint16_t w = vm2_console_form((uint16_t)op.word);
+        // In USER the console codes are reserved. Leave their form empty
+        // until live_trap selects F2_TRAP, before any repeated A+2.
+        const uint16_t w = op.halt ? vm2_console_form((uint16_t)op.word) : (uint16_t)op.word;
         live_begin(w == 0 ? (unsigned)Timing::F2_COUNT : Timing::form2_of(w, false, false));
-        if (refetch && !p.n) p.t = release;
-        if (refetch && p.n) {
-            p.sync = release + Timing::VM2_REFETCH_GAP2 * CLC;
-            p.strobe = p.sync + CLC;
-            Fetch f = live_fetch(live.next, p.step().role);
-            if (p.step().role == Timing::R_STREAM) live_stream(f);
-            else m_opcode = f;
-            live_retire(f.address);
+        if (refetch) {
+            p.t = release;
+            // BR/SOB have no operands. Only live_tail knows whether
+            // a target fetch will supersede the unanswered A+2.
+            if (p.n && p.form != Timing::F2_BR_NOT && p.form != Timing::F2_SOB_NOT) {
+                live_repeat_fetch();
+                if (mm->no_device) return 0xffff;
+            }
         }
         return op.word;
     }
 
     // check_interrupts has not returned yet. Both IRQ templates share
     // the prefix through the second push, before IAKO is known.
-    if (!p.n && write && (!live.decoded || live.fault))
+    if (!p.n && write && !live.decoded && !live.fault)
         live_begin(core->m_last_iako ? Timing::F2_INTERRUPT_VIRQ : Timing::F2_INTERRUPT);
-    if (core->m_last_iako && p.form == Timing::F2_INTERRUPT) {
+    if (core->m_last_iako && !live.fault && p.form == Timing::F2_INTERRUPT) {
         p.form = Timing::F2_INTERRUPT_VIRQ;
         p.n = Timing::steps2_of(p.form, &p.steps);
     }
@@ -273,26 +369,24 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
             for (unsigned j = 0; j < live.count; ++j)
                 if (live.stream[j].valid && live.stream[j].address == address) queued = true;
         if (!queued) live_prefix(false, stream);
+        if (mm->no_device) return 0xffff;
     }
     if (stream) {
         for (unsigned j = live.count; j > 0; --j) {
             Fetch &f = live.stream[j-1];
             if (!f.valid || f.address != address) continue;
             f.valid = false;
-            if (f.timeout) {
-                p.t += Timing::VM2_BUS_TIMEOUT * CLC;
-                mm->no_device = true;
-                note_timeout(address);
-                live_fault();
-            }
             return f.word;
         }
     }
     if (p.i >= p.n || p.step().role != Timing::R_DATA) {
         // Console entry and forms without a template: serialize actual
         // strobes. The legacy estimate below is a floor, not another delay.
+        // cpu11 HALT/FIS: final SEL release to vector SYNC, then DIN
+        // release to the second SYNC. External requests have no opcode.
+        const unsigned gap = live.console_entry && !live.fault ? (live.standalone ? 9 : 13) : 3;
         live.standalone = true;
-        p.sync = p.t + 3 * CLC;
+        p.sync = p.t ? p.t + gap * CLC : b.serial_sync_vm2();
         p.strobe = p.sync + (write ? 5 : 1) * CLC;
         return live_cycle(address, width, write, value, continuation, Timing::R_DATA);
     }
@@ -312,13 +406,29 @@ bool k1801vm1::live_tail()
     // Branches have no operand cycles. The two DIV templates have
     // identical prefixes through the operand, then different tails.
     const uint16_t w = core->m_last_command;
-    if (p.form == Timing::F2_BR_NOT || p.form == Timing::F2_SOB_NOT ||
-        (p.form >= Timing::F2_EIS + 16 && p.form < Timing::F2_EIS + 32)) {
+    const bool branch = p.form == Timing::F2_BR_NOT || p.form == Timing::F2_SOB_NOT;
+    if (branch || (p.form >= Timing::F2_EIS + 16 && p.form < Timing::F2_EIS + 32)) {
         p.form = Timing::form2_of(w, core->m_last_taken, core->m_last_div_v);
         p.n = Timing::steps2_of(p.form, &p.steps);
+        if (branch && (m_timing->m_flags2 & Timing::F2_REFETCH)) live_repeat_fetch();
     }
     live_prefix(true);
-    if (p.i != p.n) return false;
+    // HALT RSEL borrows MOV (R0),R0. The core takes SEL directly from
+    // the board, so no operand callback retires the final read. Use the
+    // batch path's zero-wait reply, keeping A+2 (including a timeout).
+    if (w == 000020 && m_halt_before && p.form < Timing::F2_SINGLE && p.i < p.n) {
+        p.issue(*m_timing);
+        const auto sel = m_timing->cycle_vm2(p.strobe, Timing::K_READ, nullptr, nullptr, 0);
+        live_advance(sel.data);
+        p.t = sel.release;
+        if (bus_sink) {
+            const uint64_t t = m_timing->m_start;
+            bus_sink->event({t+p.sync, t+p.strobe, t+sel.data, t+sel.poll, t+p.t,
+                             0, 0, core->una_value, Timing::R_NONE, false, false, true, false});
+        }
+        p.retire(0, 0);
+    }
+    if (!p.n || p.i != p.n) return false;
     const unsigned extra = p.form < Timing::F2_INTERRUPT && live.decoded && (w & 0176000) == 0072000
                          ? core->m_last_shift * Timing::VM2_SHIFT_CLOCKS : 0;
     p.finish(*m_timing, extra);
@@ -336,9 +446,19 @@ unsigned k1801vm1::finish_live(unsigned legacy)
         if (!w) legacy = VM2_HALT_ENTRY;
         else if ((w & 0177740) == 0075000) legacy = VM2_FIS_ENTRY;
     }
+    // RESET and WAIT have no template. Their legacy cost includes one
+    // DATI. If refill or refetch delivered the opcode later, only the
+    // excess delays execution. Here clocked is still the opcode data edge
+    // (zero for a queued word), before any trace frame or idle step.
+    if (live.init || (live.decoded && !live.fault && !live.standalone && core->m_last_command == 000001)) {
+        const unsigned fetch = core->legacy_fetch_clocks();
+        if (live.clocked > fetch) legacy += live.clocked - fetch;
+    }
     if (live.init) {
         im->dm->clock_to(this, legacy);
+        live.clocked = legacy;
         i_init.change(0);
+        live.init = false;
     }
     if (live.decoded || live.fault || p.t) {
         const uint64_t end = b.m_start + p.t;
@@ -347,6 +467,10 @@ unsigned k1801vm1::finish_live(unsigned legacy)
     m_opcode.valid = false;
     b.discard();
     b.drop_refetch();
-    b.idle(legacy);
+    // A fault during trace entry can reach this fallback after the
+    // instruction itself has already advanced m_now.
+    const unsigned elapsed = (unsigned)((b.m_now - live.origin) / CLC);
+    if (elapsed >= legacy) return elapsed;
+    b.idle(legacy - elapsed);
     return legacy;
 }

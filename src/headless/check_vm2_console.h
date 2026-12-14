@@ -170,6 +170,30 @@ inline bool check(std::string &message)
                 need(p.map == (high != 0) && p.full_psw() == (high ? 0600 : 0200) && p.c().R[6] == 04004, "RTI/RTT mode gate with zero SEL");
             }
 
+        stage = "trace after RTI and RTT";
+        for (uint16_t op : {000002,000006}) {
+            Probe p;
+            p.boot(); p.user(op);
+            p.vector(false,010000,01002,020);
+            p.vector(false,014,03000,0);
+            p.execute();
+            if (op == 000006) {
+                need(p.c().R[7] == 01002 && !p.writes(), "RTT did not defer trace");
+                p.execute(); // NOP
+            }
+            need(p.c().R[7] == 03000 && p.c().R[6] == 010000 && p.writes() == 2 &&
+                 p.mem[0][010000/2] == (op == 000006 ? 01004 : 01002) &&
+                 p.mem[0][010002/2] == 020, "missing or late trace");
+        }
+
+        // A real timeout reading vector 010 still takes 004, even under T.
+        { Probe p; p.boot(); p.user(000010); p.mode(020);
+          p.missing[0][010/2] = true;
+          p.vector(false,4,02200,0);
+          p.execute();
+          need(!p.map && p.m_trap_vector == 4 && p.c().R[7] == 02200 &&
+               p.c().R[6] == 07770 && p.writes() == 4, "fault during traced exception"); }
+
         stage = "FIS and exceptions";
         for (unsigned int op = 075000; op <= 075037; op++) {
             Probe p; p.boot(); p.user((uint16_t)op); p.vector(true, 010, 06076, 0600); p.execute();

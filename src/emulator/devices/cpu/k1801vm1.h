@@ -29,6 +29,7 @@ public:
     int bus_extra = 0;              // сколько память добавила к tn за команду
 
     K1801VM1Core(k1801vm1 * emulator_device, int family_type);
+    unsigned legacy_fetch_clocks() const { return C_DATI; }
     virtual uint16_t read_word(uint32_t address) override;
     virtual void write_word(uint32_t address, uint16_t value) override;
     virtual uint8_t read_byte(uint32_t address) override;
@@ -38,6 +39,7 @@ public:
     virtual void on_halt_mode(bool state) override;
     virtual void on_virq_ack(uint16_t vector) override;
     virtual void on_bus_init() override;
+    void on_fis_entry() override;
     virtual void on_trap(unsigned int vector, uint16_t pc) override;
 };
 
@@ -116,6 +118,7 @@ private:
         unsigned repeat = 0; // stream positions that read the same literal again
         uint64_t origin = 0;
         bool decoded = false, fault = false, standalone = false, init = false;
+        bool console_entry = false;
     } live;
     unsigned m_bus_reads = 0, m_bus_writes = 0;
     unsigned live_access(unsigned address, unsigned width, bool write, unsigned value,
@@ -123,7 +126,9 @@ private:
     void live_begin(unsigned form);
     void live_stream(const Fetch &f);
     void live_trap(unsigned vector);
+    void live_console_entry(bool fis);
     void live_prefix(bool finish, bool one_word = false);
+    void live_repeat_fetch();
     void live_retire(unsigned address);
     void live_internal();
     void live_fault();

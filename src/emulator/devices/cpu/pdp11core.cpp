@@ -1680,6 +1680,7 @@ unsigned int pdp11core::execute()
     m_last_kind = LAST_INSN;
 
     bool trace = get_flag(PDP11::F_T) && !m_no_trace;
+    const unsigned int traps_before = m_trap_count;
     m_no_trace = false;
 
     m_abort = false;
@@ -1714,6 +1715,7 @@ unsigned int pdp11core::execute()
             m_last_trapped = true;
         } else {
             // Арифметика, а не пультовый запрос: catch(halt) на ней не встает
+            on_fis_entry();
             enter_halt_mode(010, false);
         }
         return cycles;
@@ -1736,7 +1738,14 @@ unsigned int pdp11core::execute()
     // Команда-ловушка (BPT, IOT, EMT, TRAP) ловушку трассировки за собой не
     // тянет (у ВМ3 тест 101 FKABD0, у ВМ2 - 060 теста 791404 диска ФОДОС:
     // RTT, затем IOT)
-    if ((vm3 || has_console) && (command == 0000003 || command == 0000004 || (command & 0177000) == 0104000)) trace = false;
+    if (vm3 && (command == 0000003 || command == 0000004 || (command & 0177000) == 0104000)) trace = false;
+    // ВМ2: декодер мог уже принять и 004 (JMP/JSR в регистр) или 010.
+    // Проверяем сам вход, включая ошибки при сохранении кадра. m_last_trapped
+    // служит для выбора шаблона времени и выставляется не для всех ловушек.
+    if (has_console && m_trap_count != traps_before) trace = false;
+    // ВМ2: HALT уже сохранил T в КРСП и принял пультовый вектор.
+    // Повторного входа через 014 по T прерванной программы нет.
+    if (command == 0000000 && vm2_sel()) trace = false;
     if (f11 && context.halted) trace = false;
 
     if (m_abort) {
@@ -1762,8 +1771,10 @@ unsigned int pdp11core::execute()
         m_yellow_trap = false;
         m_last_trapped = true;
     } else if (trace) {
+        m_trace_cycles = cycles;
         cycles += C_TRAP;
         do_trap(PDP11::V_BPT);
+        m_trace_cycles = 0;
         m_last_trapped = true;
     }
 

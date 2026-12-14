@@ -227,6 +227,21 @@ void Vm1BusTiming::Vm2Plan::begin(const Vm1BusTiming &bus, unsigned f)
     }
 }
 
+static unsigned vm2_bus_gap(const Vm1BusTiming &bus)
+{
+    return (bus.m_flags2 & Vm1BusTiming::F2_LAST_DATA_READ)
+        ? VM2_GAP_AFTER_DATA : VM2_BUS_GAP[bus.m_kind2];
+}
+
+uint32_t Vm1BusTiming::serial_sync_vm2() const
+{
+    // Same two queues as issue(). The serial path has a 3 CLC setup
+    // from microprogram readiness, which may be well past bus release.
+    const uint64_t ready = m_s0 + 3 * TICKS_PER_CLOCK;
+    const uint64_t free = m_start + vm2_bus_gap(*this) * TICKS_PER_CLOCK;
+    return (uint32_t)((ready > free ? ready : free) - m_start);
+}
+
 void Vm1BusTiming::Vm2Plan::issue(const Vm1BusTiming &bus)
 {
     const Step s = step();
@@ -238,8 +253,7 @@ void Vm1BusTiming::Vm2Plan::issue(const Vm1BusTiming &bus)
     }
     if (i == 0) {
         sync = s0 + (int64_t)s.gap * TICKS_PER_CLOCK;
-        const int64_t earliest = (int64_t)((bus.m_flags2 & F2_LAST_DATA_READ)
-            ? VM2_GAP_AFTER_DATA : VM2_BUS_GAP[bus.m_kind2]) * TICKS_PER_CLOCK;
+        const int64_t earliest = (int64_t)vm2_bus_gap(bus) * TICKS_PER_CLOCK;
         if (sync < earliest) sync = earliest;
     }
     int64_t strobe = sync + (int64_t)s.strobe * TICKS_PER_CLOCK;

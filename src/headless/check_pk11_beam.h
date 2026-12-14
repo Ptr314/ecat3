@@ -172,10 +172,54 @@ inline void race(const PK11BeamVector &v, int delta, bool split, const std::vect
     need(changed, "no visible change");
 }
 
+// Observe the beam at the actual data edge, before the instruction tail.
+inline void reset_phase(bool cold, unsigned delay)
+{
+    BusReply dram;
+    dram.window_ns = 1000;
+    dram.phase_ns = dram.reply_ns = 188;
+    Rig r(pk11_bus_checks::sync_options, nullptr, {000240}, true, true);
+    r.mmu->bus_reply = &dram;
+    auto d = r.dm->get_device_by_name("display");
+    Rig::put(r.rom, 01000, {012700,1,012701,040002,010011,000240});
+    auto &timing = *r.cpu->timing();
+    timing.idle(delay);
+    r.dm->clock(0, delay);
+    const unsigned t = 2*r.c("bus_clocks");
+    need(Rig::field(d, "time") == t, "before reset");
+    r.dm->reset_devices(cold);
+    if (Rig::field(d, "time") != t || Rig::field(d, "dram_phase") != t%16)
+        throw std::runtime_error("reset at T=" + std::to_string(t) +
+                                 " beam T=" + std::to_string(Rig::field(d, "time")));
+    r.step();
+    r.step();
+    struct Watch : Trace {
+        ComputerDevice *display;
+        unsigned beam = 0;
+        Watch(Rig &r, ComputerDevice *d) : Trace(r), display(d) {}
+        void event(const Event &e) override {
+            Trace::event(e);
+            if (e.write) beam = Rig::field(display, "time");
+        }
+    } watch(r, d);
+    const auto start = timing.m_now;
+    r.step();
+    r.cpu->bus_sink = nullptr;
+    watch.verify(start, timing.m_now, true);
+    need(watch.events.size() == 2 && watch.events.back().address == 040002 &&
+         watch.events.back().write && watch.events.back().data == watch.beam*T &&
+         watch.beam%16 == 6, "MOV data and beam must coincide at p6, 5T before p11");
+}
+
 inline bool check(std::string &message)
 {
     std::string stage = "setup";
     try {
+        for (bool cold : {true, false}) {
+            stage = cold ? "cold reset" : "soft reset";
+            for (unsigned delay = 0; delay < 8; ++delay) reset_phase(cold, delay);
+        }
+        stage = "reference";
         Test reference;
         reference.to(Frame);
         const auto base = reference.renderer.get_screenshot();
@@ -205,7 +249,7 @@ inline bool check(std::string &message)
         palette.to(2*Frame);
         DeviceFieldValue v;
         need(palette.d->get_field("clut", 78, 78, v) && v.values.at(0) == 0x1c18, "new H/new L");
-        message = "7 targets, 21 p11 races x 2 steps, 14 VM2 MOV, pulse and split CLUT";
+        message = "8 cold + 8 soft reset phases, 7 targets, 21 p11 races x 2 steps, 14 VM2 MOV, pulse and split CLUT";
         return true;
     } catch (const std::exception &e) { message = stage + ": " + e.what(); return false; }
 }

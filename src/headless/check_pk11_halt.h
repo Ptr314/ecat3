@@ -26,9 +26,10 @@ struct Rig {
     MemoryMapper *map;
     AddressableDevice *ram, *rom, *ppi, *pic, *stim;
     explicit Rig(const std::string &cpu_options = "", CreateDeviceFunc probe = nullptr,
-                 std::initializer_list<unsigned> program = {}, bool console = false, bool video = false) {
+                 std::initializer_list<unsigned> program = {}, bool console = false, bool video = false,
+                 unsigned sel = 0) {
         std::string text = "system { radix = 8 }\n"
-            "cpu : 1801vm2 { clock = _8000000\n sel = 0\n virq_no_reply = 1\n"
+            "cpu : 1801vm2 { clock = _8000000\n sel = _" + std::to_string(sel) + "\n virq_no_reply = 1\n"
             "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n" + cpu_options + "}\n"
             "ram : ram { size = _1024k\n fill = 0 }\nrom : rom { size = _16k\n fill = 0 }\n"
             "pic : i8259 { ~ir[0] = cpu.init\n ~ir[4] = stim.value[4] }\n"

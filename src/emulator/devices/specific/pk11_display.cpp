@@ -91,7 +91,11 @@ emulator::Result PK11Display::load_config(SystemData *sd)
     if (!mmu || m_system_clock != 8000000 || clock_miltiplier != 1 || clock_divider != 1)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "pk11-display: pk11-mmu and 8 MHz domain (1:1) required");
-    image.resize(Width * Height);
+    // Only a new machine starts at T=0. D55 keeps counting across resets
+    // on the VM2 bus time axis, including a page already sampled at p11.
+    image.assign(Width * Height, rgba(0, 0));
+    std::fill_n(line, Width, rgba(0, 0));
+    std::fill_n(colors, 1024, rgba(0, 0));
     return emulator::Result::ok();
 }
 
@@ -100,12 +104,8 @@ void PK11Display::reset(bool cold)
     if (!cold) return; // INIT does not restart D55
     compat_lock_guard guard(m_surface_mutex);
     GenericDisplay::reset(true);
-    b = Beam();
     trace.clear();
     trace_left = 0;
-    std::fill(image.begin(), image.end(), rgba(0, 0));
-    std::fill_n(line, Width, rgba(0, 0));
-    std::fill_n(colors, 1024, rgba(0, 0));
 }
 
 // D46 at the first CAS rise (p7). Combine the five VU1 sections into

@@ -276,6 +276,10 @@ public:
     // регистры. Сам процессор при этом не сбрасывается
     virtual void on_bus_init() {}
 
+    // Software FIS starts bus activity before entering the console,
+    // without reporting a HALT request to the debugger.
+    virtual void on_fis_entry() {}
+
     // Процессор взял ловушку или прерывание через вектор, или вошёл в
     // пультовый режим по запросу (vector = TRAP_HALT, вне 16 разрядов; равен
     // CATCH_HALT ядра); pc - адрес, куда вернётся прерванная программа. Для
@@ -381,6 +385,7 @@ public:
     unsigned int m_last_kind = LAST_NONE;
     uint16_t m_last_command = 0;
     bool m_last_trapped = false;        // it ended in a trap: reserved, bus error, trace
+    unsigned int m_trace_cycles = 0;    // instruction cost, only during trace entry
     bool m_last_console = false;        // ВМ1 entered or left the console: no template
     bool m_last_taken = false;          // a branch or SOB whose condition held
     bool m_last_iako = false;           // LAST_INTERRUPT: a vectored one, with IAKO
