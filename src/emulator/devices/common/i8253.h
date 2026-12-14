@@ -10,6 +10,7 @@
 class I8253:public AddressableDevice
 {
 private:
+    bool m_low_byte = false;
     Interface i_address;
     Interface i_data;
     Interface i_output;
@@ -52,6 +53,14 @@ public:
     emulator::Result load_config(SystemData *sd) override;
     void reset(bool cold) override;
     unsigned int get_value(unsigned int address) override;
+    bool byte_wide() const override { return m_low_byte; }
+    unsigned get_value_word(unsigned a) override {
+        return m_low_byte ? get_value(a) & 255 : AddressableDevice::get_value_word(a);
+    }
+    void set_value_word(unsigned a, unsigned v, bool force=false) override {
+        if (m_low_byte) set_value(a, v & 255, force);
+        else AddressableDevice::set_value_word(a, v, force);
+    }
     unsigned get_direct(unsigned address) override;
     void set_value(unsigned int address, unsigned int value, bool force=false) override;
     void clock(unsigned int counter) override;

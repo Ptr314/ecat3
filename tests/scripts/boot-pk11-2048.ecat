@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Cold start through DCLO and ACLO, series 1 firmware.
+# Requires "../library/souz-neon/rom.bin"
+MACHINE "souz-neon/pk11-16-2048.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND mmu.trace(_16)
+COMMAND power.set(0,3)
+COMMAND power.set(0,2)
+COMMAND power.set(0,0)
+COMMAND cpu.until(000504)
+LOG mmu.din
+LOG cpu.registers
+LOG cpu.psw
+LOG rtc.running
+LOG cpu.halt_mode
+LOG cpu.aclo_edges
+
+# B2. Groups of (VA, sign-extended word, width, reply) through the last HR3.
+COMMAND mmu.trace(_4096)
+COMMAND cpu.until(000524)
+LOG mmu.dout
+# VDPINI just returned. 512 KiB aliases address 0 on M256 only.
+COMMAND cpu.until(000616)
+LOG cpu.registers
+LOG mapper.value(154100,154105)
+LOG ram.value16(0,017)
+LOG ram.value16(120,163)
+LOG ram.value16(2300,2367)
+LOG mmu.bank_sizes
+LOG mmu.physical(2000000,2000001)
+
+# Second probe, including absent banks and 2 MiB selection. Read
+# the saved R4 before the PARTBL copy changes the view at 100002.
+COMMAND cpu.until(001074)
+LOG cpu.registers
+LOG mmu.hr
+LOG mmu.physical(0,1)
+LOG mmu.physical(10000000,10000001)
+COMMAND cpu.until(001100)
+LOG mapper.value(100002,100003)
+COMMAND mmu.trace(_1024)
+COMMAND cpu.until(001120)
+LOG mmu.dout
+LOG mmu.hr
+LOG mmu.ur
+
+# B2.1. CRC ranges include their final byte in LOG.
+COMMAND cpu.until(011506)
+LOG cpu.registers
+LOGDEFS _16,_16
+LOG mapper.crc32(062454,121777)
+LOGDEFS _16,_8
+LOG mapper.value(137776,137777)
+COMMAND cpu.until(001124)
+LOG cpu.registers
+LOGDEFS _16,_16
+LOG mapper.crc32(040000,121777)
+LOGDEFS _16,_8
+LOG mapper.value(137776,137777)
+# STINIT before CLKINI. Check handler copy, queues, MAPLEN and free bitmap.
+COMMAND cpu.until(001374)
+LOG cpu.registers
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG mmu.hr
+LOG mmu.ur
+LOG mapper.value(100000,100037)
+LOG mapper.value(100146,100151)
+LOGDEFS _16,_16
+LOG mapper.crc32(000400,000477)
+LOG mapper.crc32(154142,154241)
+LOG mapper.crc32(100602,100701)
+LOGDEFS _16,_8
+
+# First START and first instruction in the loader's USER map.
+COMMAND cpu.until(002670)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG mapper.value(100016,100017)
+COMMAND cpu.tstep(_1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG mmu.ur
+LOG mapper.value(001000,001005)
+COMMAND cpu.tstep(_1)
+LOG cpu.registers
+LOG cpu.timeouts
+LOG cpu.traps
+EXIT

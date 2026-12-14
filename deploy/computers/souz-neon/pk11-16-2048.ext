@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 OpenAI <support@openai.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Experimental PK-11/16 firmware test, 2048 KiB.
+@extends souz-neon/pk11-16.cfg
+@protected
+@version S06 2048 KiB
+
+ram:size = _2048k

@@ -45,6 +45,7 @@ MC146818::MC146818(InterfaceManager *im, EmulatorConfigDevice *cd):
       AddressableDevice(im, cd)
     , i_irq(this, im, 1, "irq", MODE_W)
     , i_sqw(this, im, 1, "sqw", MODE_W)
+    , i_kick(this, im, 1, "kick", MODE_R, 1)
 {
     m_clocked = true;
     can_read = true;
@@ -87,6 +88,7 @@ void MC146818::reset(bool cold)
 {
     AddressableDevice::reset(cold);
     if (cold && !m_battery) clear_chip();
+    if (cold) m_running = m_battery || !i_kick.linked;
     // The reset pin: interrupts off, flags down. Time and RAM stay
     m_regs[REG_B] &= (uint8_t)~(B_PIE | B_AIE | B_UIE | B_SQWE);
     m_regs[REG_C] = 0;
@@ -227,8 +229,16 @@ void MC146818::update_sqw()
     }
 }
 
+// An optional external start pulse (PK-11 PC0 through C7). A second
+// pulse does not disturb an already running oscillator or its divider.
+void MC146818::interface_callback(unsigned id, unsigned value, unsigned old)
+{
+    if (id == 1 && (value & 1) && !(old & 1)) m_running = true;
+}
+
 void MC146818::clock(unsigned int counter)
 {
+    if (!m_running) return;
     m_fraction += (uint64_t)counter * TICKS_HZ;
     if (m_fraction < m_system_clock) return;
     const unsigned int ticks = (unsigned int)(m_fraction / m_system_clock);
@@ -326,6 +336,7 @@ void MC146818::set_value(unsigned int address, unsigned int value, bool force)
 std::vector<DeviceFieldInfo> MC146818::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = AddressableDevice::get_device_fields();
+    r.push_back({"running", "Oscillator running", false});
     r.push_back({"sqw", "Square wave output", false});
     r.push_back({"sqw_edges", "SQW rising edges", false});
     r.push_back({"reads", "Guest register reads", false});
@@ -340,6 +351,7 @@ bool MC146818::get_field(const std::string &field, unsigned int from, unsigned i
 {
     out.numeric = true;
     out.width = 32;
+    if (field == "running") { out.values.push_back(m_running); return true; }
     if (field == "sqw") { out.values.push_back(i_sqw.value); return true; }
     if (field == "sqw_edges") { out.values.push_back(m_sqw_edges); return true; }
     if (field == "reads") { out.values.push_back(m_reads); return true; }
@@ -367,6 +379,7 @@ void MC146818::save_state(StateWriter &w)
 {
     AddressableDevice::save_state(w);
     w.array("regs", m_regs, sizeof(m_regs));
+    w.b("running", m_running);
     w.b("valid", m_valid);
     w.n64("fraction", m_fraction);
     w.n("second_ticks", m_second_ticks);
@@ -383,6 +396,7 @@ emulator::Result MC146818::load_state(const StateReader &r)
     emulator::Result res = AddressableDevice::load_state(r);
     if (!res) return res;
     r.array("regs", m_regs, sizeof(m_regs));
+    r.b("running", m_running);
     r.b("valid", m_valid);
     r.n64("fraction", m_fraction);
     r.u("second_ticks", m_second_ticks);

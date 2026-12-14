@@ -10,6 +10,7 @@
 #include <iostream>
 #include <sstream>
 #include "dsk_tools/core.h"
+#include "libs/lodepng/lodepng.h"
 // MSVC resolves the "utils.h" inside dsk_tools.h against the includer's directory,
 // where it finds emulator/utils.h. Pull in the real one explicitly.
 #include "libs/dsk_tools/src/utils.h"
@@ -1528,7 +1529,9 @@ emulator::Result ROM::load_image(const std::string &image)
                 return emulator::Result::error(emulator::ErrorCode::ConfigError,
                     "{ROM|" + std::string(QT_TRANSLATE_NOOP("ROM", "Can't open ROM image file")) + "} " + file_name);
             }
-            if (static_cast<unsigned int>(file_size) > this->get_size())
+            if (read_confg_value(cd, "exact_size", false, false) && file_size != get_size())
+                return emulator::Result::error(emulator::ErrorCode::ConfigError, "ROM size mismatch: " + image);
+            if (file_size > this->get_size())
             {
                 return emulator::Result::error(emulator::ErrorCode::ConfigError,
                     "{ROM|" + std::string(QT_TRANSLATE_NOOP("ROM", "ROM image file is too big")) + "} " + this->name);
@@ -3274,6 +3277,7 @@ void MemoryMapper::write_port(unsigned int address, unsigned int value)
 std::vector<DeviceFieldInfo> MemoryMapper::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = AddressableDevice::get_device_fields();
+    r.push_back({"crc32",   "CRC-32 of mapped bytes (first,last inclusive, up to 64 KiB), no bus cycles", true});
     r.push_back({"map",     "Current memory and port mapping",       false});
     r.push_back({"config",  "Value of the mapper configuration bus", false});
     return r;
@@ -3281,6 +3285,16 @@ std::vector<DeviceFieldInfo> MemoryMapper::get_device_fields()
 
 bool MemoryMapper::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
+    if (field == "crc32") {
+        if (to < from || to - from >= 65536) return false;
+        std::vector<unsigned char> data(to - from + 1);
+        for (unsigned i = 0; i < data.size(); ++i)
+            data[i] = static_cast<unsigned char>(get_direct(from + i));
+        out.numeric = true;
+        out.width = 32;
+        out.values.push_back(lodepng_crc32(data.data(), data.size()));
+        return true;
+    }
     if (field == "config") {
         out.numeric = true;
         out.values.push_back(i_config.value);

@@ -105,6 +105,10 @@ the first rising edge. No CPU RESET clears the PK-11 register file or RAM.
 
 ## Memory mapper
 
+- `LOG mapper.crc32(first,last)` computes CRC-32 (as in zlib) over up to 65536 bytes of the current map. Both ends are inclusive. It uses `get_direct` for each byte, including at a device boundary. No guest bus strobes are generated.
+- A binary `rom` with `exact_size = 1` requires the file to fill the socket. By default a shorter image still works.
+- `low_byte = 1` on `i8251` and `i8253` connects only AD0…7 for a word cycle, including odd VM2 addresses. By default a word still spans two registers. The PK-11 mapper supplies the same index for both addresses of each register.
+
 CPU holds a direct pointer `mm` to `MemoryMapper` (set in `CPU::load_config()`). All memory/port access goes through this pointer, **not** through the interface system:
 - `read_mem(addr)` → `mm->read(addr)` → `MemoryMapper::map()` finds matching `AddressableDevice` → `device->get_value(addr)`
 - `write_mem(addr, val)` → `mm->write(addr, val)` → `device->set_value(addr, val, false)`

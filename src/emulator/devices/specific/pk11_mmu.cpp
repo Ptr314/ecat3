@@ -290,6 +290,8 @@ std::vector<DeviceFieldInfo> PK11MMU::get_device_fields()
     f.push_back({"virq_req", "Pulled-up C3 inverted, independent of PIC", false});
     f.push_back({"captures", "New answered USER virtual address phases", false});
     f.push_back({"last_capture", "Full virtual address including original A0", false});
+    f.push_back({"din", "DIN in trace: VA, data, width, reply flags", false});
+    f.push_back({"dout", "DOUT in trace: VA, data, width, reply flags", false});
     f.push_back({"trace", "Rows: event,VA,data,width,flags,HALT,HR0,HR1,EF,PB,HALTreq,PC; 1 SYNC,2 DIN,3 DOUT,4 idle,5 pins,6 map", false});
     return f;
 }
@@ -321,6 +323,13 @@ bool PK11MMU::get_field(const std::string &field, unsigned int from, unsigned in
     else if (field == "virq_req") out.values.push_back(i_virq.value);
     else if (field == "captures") out.values.push_back(m_captures);
     else if (field == "last_capture") { out.width = 16; out.values.push_back(m_last_capture); }
+    else if (field == "din" || field == "dout") {
+        const unsigned event = field == "din" ? 2 : 3;
+        out.width = 16;
+        for (size_t i = 0; i < m_trace.size(); i += 12)
+            if (m_trace[i] == event)
+                out.values.insert(out.values.end(), m_trace.begin()+i+1, m_trace.begin()+i+5);
+    }
     else if (field == "trace") out.values = m_trace;
     else return AddressableDevice::get_field(field, from, to, out);
     return true;

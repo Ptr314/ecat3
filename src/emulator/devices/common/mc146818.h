@@ -17,6 +17,9 @@ class MC146818: public AddressableDevice
 private:
     Interface i_irq;
     Interface i_sqw;
+    Interface i_kick;
+    bool m_running = true;
+    void interface_callback(unsigned id, unsigned value, unsigned old) override;
     unsigned int m_register_step = 2;
     unsigned int m_sqw_edges = 0;
     unsigned int m_reads = 0, m_writes = 0;

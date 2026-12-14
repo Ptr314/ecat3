@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 OpenAI <support@openai.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Empty ROM socket for PK-11 startup bus tests.
+@extends souz-neon/pk11-16.cfg
+@version Synthetic startup
+-rom:image
+-rom:exact_size
+rom:fill = 0
+cpu:stopped = 1

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 OpenAI <support@openai.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: ROM-free D25 auto-increment, RTC kick and low-byte strobes.
+# @timeout 15
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,012737,000212,161036,012737,000015,161034)
+COMMAND rom.set16(001014,012737,177716,161062,012737,000005,161062,013700,161062)
+COMMAND rom.set16(001034,012737,000126,161016,012737,177615,161012)
+COMMAND rom.set16(001050,012737,000014,161066,012737,000050,161066,012737,177723,161066)
+COMMAND rom.set16(001072,012737,177740,161066,012737,000127,161066)
+COMMAND rom.set16(001106,013701,161064,013702,161065,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001006)
+LOG rtc.running
+COMMAND cpu.until(001072)
+LOG rtc.running
+LOG serial.mode
+LOG serial.command
+LOG snd.start
+LOG d25.sensor
+COMMAND cpu.until(001106)
+LOG d25.sensor
+# Peeks at data and status must leave row 7 selected.
+LOG mapper.value(161064,161067)
+LOG mapper.crc32(161064,161067)
+LOG d25.sensor
+COMMAND cpu.tstep(_1)
+LOG d25.sensor
+COMMAND cpu.tstep(_1)
+LOG d25.sensor
+LOG cpu.registers
+LOG cpu.timeouts
+LOG d25.unsupported
+EXIT

@@ -154,6 +154,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/uknc_sound.h emulator/devices/specific/uknc_sound.cpp
     emulator/devices/specific/argo_keyboard.h emulator/devices/specific/argo_keyboard.cpp
     emulator/devices/specific/argo_memory.h emulator/devices/specific/argo_memory.cpp
+    emulator/devices/specific/pk11_d25.h emulator/devices/specific/pk11_d25.cpp
     emulator/devices/specific/pk11_mmu.h emulator/devices/specific/pk11_mmu.cpp
     emulator/devices/specific/zx_keyboard.h emulator/devices/specific/zx_keyboard.cpp
     emulator/devices/specific/oric_ula.h emulator/devices/specific/oric_ula.cpp

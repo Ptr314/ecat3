@@ -4,6 +4,7 @@
 // Description: Intel 8251 (КР580ВВ51) programmable communication interface (USART)
 
 #include "i8251.h"
+#include "emulator/utils.h"
 
 // Status register bits
 #define STATUS_TXRDY    0x01    // Transmitter ready
@@ -61,6 +62,7 @@ I8251::I8251(InterfaceManager *im, EmulatorConfigDevice *cd):
 //восьми битовых интервалов
 emulator::Result I8251::load_config(SystemData *sd)
 {
+    m_low_byte = read_confg_value(cd, "low_byte", false, false);
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
 

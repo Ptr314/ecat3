@@ -56,6 +56,7 @@ I8253::I8253(InterfaceManager *im, EmulatorConfigDevice *cd):
 
 emulator::Result I8253::load_config(SystemData *sd)
 {
+    m_low_byte = read_confg_value(cd, "low_byte", false, false);
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
 
