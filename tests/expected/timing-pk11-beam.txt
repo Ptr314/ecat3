@@ -1,0 +1,28 @@
+[cpu.bus_clocks] 6135 0 6131 0
+[display.time] 12270 0
+[cpu.bus_clocks] 6159 0 6158 0
+[display.time] 12318 0
+[ram.value16] 16388: 21845
+[cpu.pc] 538
+[cpu.bus_accesses] 513 2
+[cpu.bus_clocks] 166160 0 166161 0
+[display.time] 332320 0
+[display.frame] 1
+[display.x] 544
+[display.y] 511
+[display.dma] 19260 0
+[display.cas] 38520 0
+[display.frame_crc] 613228671
+[display.trace] 12299 0 16388 3840206052 52 7 13323 0 16388 3840169301 52 7
+[cpu.bus_clocks] 166160 0 166161 0
+[display.time] 332320 0
+[cpu.pc] 538
+[cpu.bus_accesses] 513 2
+[cpu.bus_clocks] 100006160 0 100006161 0
+[display.time] 200012320 0
+[display.frame] 626
+[display.x] 544
+[display.y] 511
+[display.dma] 11558635 0
+[display.cas] 23117270 0
+[display.frame_crc] 1082554204

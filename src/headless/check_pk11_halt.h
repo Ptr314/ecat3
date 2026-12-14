@@ -26,7 +26,7 @@ struct Rig {
     MemoryMapper *map;
     AddressableDevice *ram, *rom, *ppi, *pic, *stim;
     explicit Rig(const std::string &cpu_options = "", CreateDeviceFunc probe = nullptr,
-                 std::initializer_list<unsigned> program = {}, bool console = false) {
+                 std::initializer_list<unsigned> program = {}, bool console = false, bool video = false) {
         std::string text = "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n sel = 0\n virq_no_reply = 1\n"
             "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n" + cpu_options + "}\n"
@@ -46,7 +46,9 @@ struct Rig {
             text += "@memory[&" + std::to_string(161030+n) + "-&" + std::to_string(161030+n) + "] = ppi[_" + std::to_string(n/2) + "]\n";
         }
         if (probe) text += "@memory[&161600-&161601] = sampler\n}\nsampler : sampler {\n~init = cpu.init\n";
-        good(config.load_from_text(text + "}\n"));
+        text += "}\n";
+        if (video) text += "display : pk11-display { mmu = mmu }\n";
+        good(config.load_from_text(text));
         dm.reset(new DeviceManager()); im.reset(new InterfaceManager(dm.get()));
         register_all_devices(dm.get());
         if (probe) dm->register_device("sampler", probe);

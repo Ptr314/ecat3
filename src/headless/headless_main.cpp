@@ -32,6 +32,7 @@
 #include "headless/check_pk11_halt.h"
 #include "headless/check_pk11_bus.h"
 #include "headless/check_pk11_video.h"
+#include "headless/check_pk11_beam.h"
 #include "emulator/disasm.h"
 #include "emulator/disasm_pdp11.h"
 #include "emulator/disasm_buffer.h"
@@ -1823,6 +1824,11 @@ int run_selftest(const std::string &work_path, const std::string &data_path,
     const bool video_ok = pk11_video_checks::check(message);
     if (!video_ok) { std::cout << "FAIL pk11 video: " << message << std::endl; failed++; }
     std::cout << "PK-11 video: " << (video_ok ? message + " - ok" : "FAILED") << std::endl;
+
+    message.clear();
+    const bool beam_ok = pk11_beam_checks::check(message);
+    if (!beam_ok) { std::cout << "FAIL pk11 beam: " << message << std::endl; failed++; }
+    std::cout << "PK-11 beam: " << (beam_ok ? message + " - ok" : "FAILED") << std::endl;
 
     message.clear();
     const bool disasm_ok = check_disassembly(data_path, message);

@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: S11, VM2 DOUT vs video DMA, WAIT and debugger pause.
+# @timeout 60
+MACHINE "../tests/files/pk11-start.ext"
+COMMAND cpu.pause()
+COMMAND ram.set16($4,$400,0,$800,0)
+COMMAND ram.set($104C,0,$1C,$E0,3)
+COMMAND ram.set($114C,0,$18,$E0,7)
+COMMAND ram.set16($2000,$C00,0,$C00,0)
+COMMAND ram.set16($24AC,$C00,0)
+COMMAND ram.set16($3000,$1000,$1B40)
+COMMAND ram.set16($4000,$E4E4,$E4E4,$E4E4,$E4E4)
+COMMAND rom.set16(0,001000,000600)
+# HR2 maps PA $4000. SOB R2,. and NOP put MOV R0,(R1)
+# across the page read at T=12299. WAIT holds PC at 001032.
+COMMAND rom.set16(001000,012737,0100,161204,012700,$5555,012701,040004,012702,_251)
+COMMAND rom.set16(001022,077201,000240,010011,000001,000240)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+LOGDEFS _16,_10
+COMMAND cpu.until(001026)
+LOG cpu.bus_clocks
+LOG display.time
+COMMAND display.trace(2,$4004,$4004)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG display.time
+LOG ram.value16($4004,$4005)
+COMMAND cpu.go()
+WAITFOR display.frame == _1, _100
+COMMAND cpu.pause()
+LOG cpu.pc
+LOG cpu.bus_accesses
+LOG cpu.bus_clocks
+LOG display.time
+LOG display.frame
+LOG display.x
+LOG display.y
+LOG display.dma
+LOG display.cas
+LOG display.frame_crc
+LOG display.trace
+# The renderer must leave the entire machine frozen.
+SCREEN "../results/timing-pk11-beam.png"
+LOG cpu.bus_clocks
+LOG display.time
+COMMAND cpu.go()
+# At the same phase 625 frames later, no additional CPU accesses.
+WAITFOR display.frame == _626, _13000
+COMMAND cpu.pause()
+LOG cpu.pc
+LOG cpu.bus_accesses
+LOG cpu.bus_clocks
+LOG display.time
+LOG display.frame
+LOG display.x
+LOG display.y
+LOG display.dma
+LOG display.cas
+LOG display.frame_crc
+EXIT

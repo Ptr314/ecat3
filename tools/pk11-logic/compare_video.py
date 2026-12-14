@@ -13,6 +13,7 @@ from zlib import crc32
 
 from PIL import Image
 
+import beam_reference
 from check_video import Beam, FIELD, equal, fixture, patterns, put, rgba
 
 
@@ -45,6 +46,24 @@ def stress():
             ram[a:a+208] = (1 << i).to_bytes(4, 'little')*52
         else:
             ram[a:a+208] = bytes([0x55 if i == 32 else 0xaa])*208
+    return ram
+
+
+def edges():
+    ram = stress()
+    # Encode the 10-bit logical index injectively as H:L so that a wrong
+    # bank, border or adjacent nibble cannot have the same visible color.
+    for i in range(1024):
+        a = 0x1000 + (i // 256)*512 + i % 256
+        ram[a], ram[a+256] = i & 255, i >> 8
+    seed = 0x11be0001
+    for j in range(26):
+        for i in range(256):
+            seed = (1664525*seed + 1013904223) & 0xffffffff
+            ram[0x10000 + 256*j + i] = seed >> 24
+    # Full-width VD=0 and a final row with 26 one-stripe descriptors.
+    put(ram, 0x3000+4*298, 0x10000, 0x080)
+    put(ram, 0x2000+4*299, 0x5100)
     return ram
 
 
@@ -114,9 +133,60 @@ EXIT
           (memory.__name__, len(beam.fetches), len(raw), crc32(raw)))
 
 
+def timed(exe):
+    # The script uses just three populated rows of beam_reference.memory().
+    ram = bytearray(65536)
+    src = beam_reference.memory()
+    for a, n in [(4, 8), (0x104c, 4), (0x114c, 4), (0x2000, 8),
+                 (0x24ac, 4), (0x3000, 4), (0x4000, 8)]:
+        ram[a:a+n] = src[a:a+n]
+    frames, _, fetches = beam_reference.run([(12310, 0x4004, 0x5555)], ram=ram)
+    script = (ROOT/'tests/scripts/timing-pk11-beam.ecat').read_text(encoding='utf8')
+    script = script.replace('../results/timing-pk11-beam.png', 'visible.png')
+    before = None
+    for command in ('cpu.tstep(1)', 'cpu.until(001030)'):
+        with TemporaryDirectory(dir=ROOT) as folder:
+            path = Path(folder)/'beam.ecat'
+            path.write_text(script.replace('cpu.tstep(1)', command), encoding='utf8')
+            r = subprocess.run([exe, '--speed', 'max', '--no-sound', '--script', path],
+                               cwd=ROOT/'deploy', capture_output=True, timeout=60)
+            if r.returncode or r.stderr:
+                raise RuntimeError((r.returncode, r.stderr))
+            log = next(path.parent.glob('beam-*.log')).read_text(encoding='utf-8-sig')
+            with Image.open(path.parent/'visible.png') as im:
+                equal(im.size, (832, 300), 'timed surface')
+                pixels = im.convert('RGBA').tobytes()
+        if before is not None:
+            equal(log, before, 'step vs breakpoint')
+        before = log
+        if pixels != frames[0]:
+            i = next(i for i, (a, b) in enumerate(zip(pixels, frames[0])) if a != b)
+            equal(pixels[i], frames[0][i], 'SCREEN', FIELD+i//3328*1024+i//4%832)
+
+        def values(name):
+            return [list(map(int, row.split())) for row in
+                    re.findall(r'\[' + re.escape(name) + r'\] (.*)', log)]
+
+        times = [v[0] for v in values('display.time')]
+        equal(times, [2*v[0] for v in values('cpu.bus_clocks')], 'CPU/beam')
+        equal(times[2], times[3], 'pause')
+        equal(times[-1]-times[3], 195000*1024, '625 frames')
+        equal(values('cpu.bus_accesses'), [[513, 2]]*2, 'WAIT')
+        equal(values('display.frame_crc'), [[crc32(p)] for p in frames], 'visible CRC')
+        for name, factor in [('display.dma', 1), ('display.cas', 2)]:
+            a, b = values(name)
+            equal(b[0]-a[0], 625*18463*factor, name)
+        t1, t2 = [t for t, pa in fetches.items() if pa == 0x4004][:2]
+        equal(values('display.trace'), [[t1, 0, 0x4004, 0xe4e4e4e4, 52, 7,
+                                         t2, 0, 0x4004, 0xe4e45555, 52, 7]], 'MOV DMA')
+        print('%s: T=%d/%d, CRC32 %08x -> %08x, 99840000 CLC' %
+              (command, t1, t2, crc32(frames[0]), crc32(frames[1])))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, required=True)
     args = parser.parse_args()
-    for case in (fixture, stress):
+    for case in (fixture, stress, edges):
         test(args.exe.resolve(), case)
+    timed(args.exe.resolve())
