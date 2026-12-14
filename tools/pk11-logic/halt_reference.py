@@ -12,13 +12,15 @@ CHIP = parse_document((ROOT/'docs/dev/souz-neon-logic.md').read_text(encoding='u
 
 
 def pins(address=0, sync=False, write=False, ram=False, user=True, ioint=False, pc2=True):
-    # MMRA2/MMRA4 are forced low by P2 in a virtual access. At HR0/HR1
-    # the address bits select those same zeros, including either A1 value.
+    # P2 drives MMRA2/4 low on a virtual access. Otherwise they follow
+    # A2/A4 through R30/R29. MMRA3 follows A3 but is not a D37 input.
+    virtual = address >= 0o174000
     return {'IOINT': int(ioint), '~RAM_SEL': int(not ram), '~SYNC': int(not sync),
             '~DOUT': int(not write), '~PG7': int(not sync or address < 0o160000),
             'IHLT': int(pc2), 'MMBANK': int(user), 'A11': (address>>11)&1,
             'A12': (address>>12)&1, 'PHA14/&O1612XX': int(not 0o161200 <= address <= 0o161277),
-            'MMRA4': 0, 'MMRA2': 0}
+            'MMRA4': 0 if virtual else (address>>4)&1,
+            'MMRA2': 0 if virtual else (address>>2)&1}
 
 
 def ef(n): return n.levels['EF0'] | (n.levels['EF1'] << 1)
@@ -61,13 +63,36 @@ def check():
             drive(pins(0o161200,True,True,False,False),3)
             drive(pins(),3)
             cases += 1
+    # All real register address bits: HALT/USER, reads/writes, both byte
+    # lanes and A5 aliases, after either kind of captured USER access.
+    # Expected release addresses are enumerated by hand, not by P2 terms.
+    release = (0o161200,0o161202,0o161210,0o161212,
+               0o161240,0o161242,0o161250,0o161252)
+    for source_write in (False,True):
+        held = 0 if source_write else 2
+        for address in range(0o161200,0o161300):
+            for user in (False,True):
+                for write in (False,True):
+                    drive(pins(0o177560,True,False,True),2)
+                    if source_write: drive(pins(0o177560,True,True,True),0)
+                    drive(pins(),held)
+                    expected = 3 if write and not user and (address & ~1) in release else held
+                    drive(pins(address,True,write,False,user),expected)
+                    # Release DOUT and SYNC before changing the address pulls;
+                    # simultaneous changes would inject a false latch hazard.
+                    drive(pins(address,True,False,False,user),expected)
+                    drive(pins(address,False,False,False,user),expected)
+                    drive(pins(),expected)
+                    drive(pins(0o161200,True,True,False,False),3)
+                    drive(pins(),3)
+                    cases += 1
     # Upper 64 bytes request raw HALT but have no RAM reply and never acquire EF.
     drive(pins(0o177700,True,False,False),3)
     assert n.levels['~HALT']==0
     drive(pins(),3); assert n.levels['~HALT']==1
     # A HALT read has no MMBANK term. Neither EF pin changes.
     drive(pins(0o177560,True,False,True,False),3); drive(pins(),3)
-    print(f'P2: {cases} independent truth/feedback vectors; HR reads/one-HR clear, odd byte, DIN/DOUT, no-reply raw pulse, HALT map: passed')
+    print(f'P2: {cases} independent truth/feedback vectors; all HR/UR reads/writes and aliases, A0, DIN/DOUT, no-reply raw pulse, HALT map: passed')
 
 
 if __name__ == '__main__': check()

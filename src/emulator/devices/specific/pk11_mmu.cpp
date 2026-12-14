@@ -228,7 +228,9 @@ void PK11MMU::write_register(unsigned int address, unsigned int value, unsigned 
     } else r = static_cast<uint16_t>(value);
     ++m_register_writes;
     rebuild(user ? 0 : 1, n);
-    if (!user && n < 2) { m_ef = 3; signals(); }
+    // D37 holds EF through MMRA2/MMRA4; MMRA3 selects HR4/5 but is not
+    // connected to this latch. A0 and the A5 mirror do not affect release.
+    if (!user && (address & 004) == 0) { m_ef = 3; signals(); }
     // The device object is stable on a base/mask change. Only DIS changes
     // whether it answers; inactive-map changes need no cache invalidation.
     if (((old ^ r) & 8) && user != halted()) routes_changed();

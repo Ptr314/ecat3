@@ -164,6 +164,71 @@ inline bool check(std::string &message)
             r.map->write_word(0161202, 04321);
             need(Rig::values(r.mmu,"hr")[0] == v.hr0 && r.m("pb") == 013 && !r.m("halt_req"), "HR1 clear");
         }
+        // D37 sees MMRA2/MMRA4, but not MMRA3: HR4/5 also release EF.
+        // Exercise every register/alias through real guest DOUT and START.
+        for (unsigned int capture_write = 0; capture_write < 2; ++capture_write)
+            for (unsigned int lane = 0; lane < 3; ++lane)
+                for (unsigned int base = 0161200; base < 0161300; base += 2) {
+                    const unsigned int a = base + (lane == 2 ? 1 : 0);
+                    stage = "EF release address " + std::to_string(a) + " lane " +
+                        std::to_string(lane) + " capture-write " + std::to_string(capture_write);
+                    Rig r;
+                    Rig::put(r.ram,02000,{capture_write ? 010037u : 013700u,0177560,000240});
+                    r.step();
+                    const auto captured = Rig::values(r.mmu,"ef_pins");
+                    auto hr = Rig::values(r.mmu,"hr");
+                    auto ur = Rig::values(r.mmu,"ur");
+                    if ((base & 020) == 0) {
+                        r.map->write_word(base,020);
+                        need(Rig::values(r.mmu,"hr") == hr && Rig::values(r.mmu,"ef_pins") == captured &&
+                             r.m("denied_hr") == 1, "USER HR write changed capture or lost denial");
+                    }
+                    r.step();
+                    for (unsigned int read = 0161200; read < 0161300; read += 2) r.map->read_word(read);
+                    need(Rig::values(r.mmu,"ef_pins") == captured, "register read released EF");
+                    Rig::put(r.rom,01550,{lane == 0 ? 012737u : 0112737u,020,a,000010});
+                    good(r.mmu->send_command("trace", "_32"));
+                    const unsigned int writes = r.m("register_writes");
+                    r.step();
+                    // Hand-enumerated addresses, independently of the working decode.
+                    const bool clear = base == 0161200 || base == 0161202 || base == 0161210 ||
+                        base == 0161212 || base == 0161240 || base == 0161242 || base == 0161250 || base == 0161252;
+                    const unsigned int flags = clear ? 3 : (capture_write ? 0 : 2);
+                    auto &regs = (base & 020) ? ur : hr;
+                    const unsigned int n = (base >> 1) & 7;
+                    regs[n] = lane == 0 ? 020 : (lane == 1 ? (regs[n] & 0177400) | 020 : (regs[n] & 0377) | 010000);
+                    need(Rig::values(r.mmu,"hr") == hr && Rig::values(r.mmu,"ur") == ur,
+                         "register write changed another HR/UR or wrong byte");
+                    const auto ef = Rig::values(r.mmu,"ef_pins");
+                    need((ef[0] | (ef[1]<<1)) == flags && r.m("pb") == 010 + flags &&
+                         r.m("halt_req") == !clear && r.m("register_writes") == writes + 1, "DOUT EF/PB/HALT");
+                    const auto trace = Rig::values(r.mmu,"trace");
+                    std::vector<unsigned int> sync;
+                    unsigned int dout = 0;
+                    for (unsigned int i = 0; i < trace.size(); i += 12) {
+                        if (trace[i] == 1) sync.push_back(trace[i+1]);
+                        if (trace[i] == 3) {
+                            ++dout;
+                            need(trace[i+1] == a && trace[i+3] == (lane == 0 ? 16u : 8u) &&
+                                 trace[i+8] == flags, "first EF difference at guest DOUT");
+                        }
+                    }
+                    need(sync == std::vector<unsigned int>({01550,01552,01554,a}) && dout == 1, "guest SYNC/DOUT order");
+                    r.step(); r.step();
+                    need(r.cpu->get_pc() == (clear ? 02006u : 01550u) && r.c("halt_mode") == !clear &&
+                         r.sp() == 010000 && r.c("timeouts") == 0 && r.c("iako_count") == 0, "START repeated or lost HALT");
+                }
+        stage = "HR4/5 EF release keeps INT and PC2";
+        for (unsigned int a : {0161210u,0161212u,0161250u,0161252u})
+            for (bool irq : {false,true}) {
+                Rig r; Rig::put(r.ram,02000,{013700,0177560}); r.step(); r.step();
+                if (irq) r.stim->set_value(0,020);
+                else r.ppi->set_value(2,010);
+                r.map->write_word(a,020);
+                need(Rig::values(r.mmu,"ef_pins") == std::vector<unsigned int>({1,1}) &&
+                     r.m("pb") == (irq ? 017u : 003u) && r.m("halt_req") &&
+                     r.c("iako_count") == 0, "EF release hid external HALT source");
+            }
         stage = "two reads, third address and HALT access";
         {
             Rig r;
@@ -223,6 +288,46 @@ inline bool check(std::string &message)
                  Rig::field(h.pic,"irr") == (fault ? 020u : 0u) && Rig::field(h.pic,"isr") == (fault ? 0u : 020u),
                  "CMP destination consumed Poll after failed source");
         }
+        stage = "failed displacement before SXT/JSR/JMP effects";
+        for (unsigned int opcode : {006770u,004770u,000170u,006570u}) {
+            Rig r; Rig::put(r.ram,0,{012345}); Rig::put(r.ram,017776,{opcode});
+            r.cpu->set_context_value("PC",0157776); r.cpu->set_context_value("R0",0);
+            good(r.mmu->send_command("trace", "_80")); r.step();
+            need(r.ram->get_value_word(0) == 012345 && r.ram->get_value_word(07776) == 0 &&
+                 r.ram->get_value_word(07774) == 0160002, "bad displacement committed operand, flags or return PC");
+            need(r.cpu->get_pc() == 06000 && r.sp() == 07774 && r.c("timeouts") == 1 &&
+                 r.m("captures") == 0, "bad displacement 004 frame");
+            const auto trace = Rig::values(r.mmu,"trace");
+            std::vector<unsigned int> sync;
+            for (unsigned int i = 0; i < trace.size(); i += 12)
+                if (trace[i] == 1) sync.push_back(trace[i+1]);
+            need(sync == std::vector<unsigned int>({0157776,0160000,07776,07774,4,6}),
+                 "extra bus cycle after failed displacement");
+        }
+        stage = "RTI/RTT missing PC must not acknowledge Poll";
+        for (unsigned int opcode : {000002u,000006u})
+            for (bool fault : {true,false}) {
+                Rig r; r.stim->set_value(0,020); r.step();
+                Rig::put(r.rom,01550,{opcode});
+                // 160776 is unanswered; the following word is PIC's Poll.
+                // The control starts directly at PIC and must acknowledge it.
+                r.cpu->set_context_value("SP",fault ? 0160776 : 0161000);
+                r.pic->set_value(0,014);
+                const unsigned int cpc = r.c("cpc"), cpsw = r.c("cpsw");
+                good(r.mmu->send_command("trace", "_80")); r.step();
+                need(Rig::field(r.pic,"poll") == fault && Rig::field(r.pic,"poll_reads") == !fault &&
+                     Rig::field(r.pic,"irr") == (fault ? 020u : 0u) &&
+                     Rig::field(r.pic,"isr") == (fault ? 0u : 020u), "failed return consumed IR4 Poll");
+                if (fault) {
+                    need(r.cpu->get_pc() == 03000 && r.c("halt_mode") && r.c("timeouts") == 1 &&
+                         r.c("cpc") == cpc && r.c("cpsw") == cpsw, "failed return console 004");
+                    const auto trace = Rig::values(r.mmu,"trace");
+                    std::vector<unsigned int> sync;
+                    for (unsigned int i = 0; i < trace.size(); i += 12)
+                        if (trace[i] == 1) sync.push_back(trace[i+1]);
+                    need(sync == std::vector<unsigned int>({01550,0160776,4,6}), "extra return bus cycle after timeout");
+                }
+            }
         stage = "simultaneous EF/IR4, Poll, PC2 and high impedance";
         {
             Rig r; Rig::put(r.ram,02000,{013700,0177560}); r.step(); r.stim->set_value(0,020); r.step();
@@ -271,7 +376,7 @@ inline bool check(std::string &message)
                  "restored level continuation");
             std::string replay; r.state(false,replay); need(replay == second, "restored continuation differs from uninterrupted machine");
         }
-        message = "7 guest matrix rows, DATIO/A0, HR clear, MFUS/MTUS, STEP, 004, EF+IR4, INIT, C2/C3, 2 level vectors, peeks/state";
+        message = "7 guest matrix rows, 192 register EF/START probes + 8 INT/PC2, DATIO/A0, HR clear, MFUS/MTUS, STEP, 004, EF+IR4, INIT, C2/C3, 2 level vectors, peeks/state";
         return true;
     } catch (const std::exception &e) { message = stage + ": " + e.what(); return false; }
 }

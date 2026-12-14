@@ -948,9 +948,12 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
     uint32_t mask = is_byte? 0xFFu : 0xFFFFu;
     uint16_t sign = is_byte? 0x0080 : 0x8000;
 
+    // Consumers that bypass read_operand() must check a failed VM2 address
+    // before using it. The abort is handled by execute(), with its own bus cycles.
     // JMP and SWAB exist in the word form only
     if (!is_byte && sop == 001) {                       // JMP
         pdp11operand op = decode_operand(spec, false, cycles);
+        if (m_abort && has_console) return true;
         cycles += C_JUMP;
         // A jump to a register is an illegal instruction, not a reserved
         // opcode: it traps through vector 4 and not through vector 10
@@ -989,6 +992,7 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
             }
             case 065: {                                 // MFPI, one address space here
                 pdp11operand op = decode_operand(spec, false, cycles);
+                if (m_abort && has_console) return true;
                 cycles += access_cycles(op, OP_READ) + C_DATO + C_ALU;
                 uint16_t v = op.is_reg? context.R[op.reg] : read_word_checked(op.addr);
                 if (m_abort) return true;
@@ -999,6 +1003,7 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
             }
             case 066: {                                 // MTPI
                 uint16_t v = pop();
+                if (m_abort && has_console) return true;
                 pdp11operand op = decode_operand(spec, false, cycles);
                 cycles += C_DATI + access_cycles(op, OP_WRITE) + C_ALU;
                 if (m_abort) return true;
@@ -1009,6 +1014,7 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
             }
             default: {                                  // SXT
                 pdp11operand op = decode_operand(spec, false, cycles);
+                if (m_abort && has_console) return true;
                 cycles += single_op_cycles(op, f11? OP_WRITE : OP_MODIFY);
                 uint16_t res = get_flag(PDP11::F_N)? 0xFFFF : 0x0000;
                 write_operand(op, false, res);
@@ -1238,6 +1244,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
     if ((command & 0177000) == 0004000) {
         unsigned int r = (command >> 6) & 7;
         pdp11operand op = decode_operand(command & 077, false, cycles);
+        if (m_abort && has_console) return true;
         cycles += C_DATO + C_ALU;
         if (op.is_reg) { cycles += C_TRAP; do_trap(PDP11::V_ILLEGAL); return true; }
         uint16_t target = op.addr;
@@ -1427,8 +1434,12 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
         return true;
     case 0000002: {                                     // RTI
         cycles += 2 * C_DATI + C_ALU;
-        context.R[PDP11::REG_PC] = pop();
-        load_psw_return(pop());
+        const uint16_t pc = pop();
+        if (m_abort && has_console) return true;
+        context.R[PDP11::REG_PC] = pc;
+        const uint16_t psw = pop();
+        if (m_abort && has_console) return true;
+        load_psw_return(psw);
         // Разряды 10 и 11 ВМ1 RTI и RTT сбрасывают, что бы ни лежало в стеке,
         // и пультовый обработчик, вышедший так, а не по START, из пульта ушел
         if (vm1_console) vm1_leave_console_psw();
@@ -1447,10 +1458,14 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
         cycles += has_console ? C_RESET_VM2 : C_RESET;
         on_bus_init();
         return true;
-    case 0000006:                                       // RTT
+    case 0000006: {                                     // RTT
         cycles += 2 * C_DATI + C_ALU;
-        context.R[PDP11::REG_PC] = pop();
-        load_psw_return(pop());
+        const uint16_t pc = pop();
+        if (m_abort && has_console) return true;
+        context.R[PDP11::REG_PC] = pc;
+        const uint16_t psw = pop();
+        if (m_abort && has_console) return true;
+        load_psw_return(psw);
         if (vm1_console) vm1_leave_console_psw();
         // RTT defers the trace trap until after the next instruction. That
         // happens by itself: the trace of an instruction is taken from T at its
@@ -1460,6 +1475,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
         if (vm1_console) m_no_poll = true;
         else if (!has_console) m_no_trace = true;
         return true;
+    }
     default:
         break;
     }

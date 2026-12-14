@@ -21,6 +21,7 @@ public:
     std::vector<uint16_t> mem[2];
     std::vector<bool> missing[2];
     bool map = false;
+    bool read_only_faults = false;
     unsigned int acknowledgements = 0, inits = 0;
     std::vector<Event> events;
 
@@ -40,7 +41,7 @@ public:
     }
     void write_word(uint32_t a, uint16_t v) override {
         event('W', (uint16_t)a, v);
-        if (missing[map][(a & 0177777) >> 1]) m_abort = true;
+        if (missing[map][(a & 0177777) >> 1] && !read_only_faults) m_abort = true;
         else mem[map][(a & 0177777) >> 1] = v;
     }
     uint8_t read_byte(uint32_t a) override { return (uint8_t)(read_word(a) >> (8 * (a & 1))); }
@@ -195,6 +196,94 @@ inline bool check(std::string &message)
                  p.events[2].kind == 'T' && p.events[2].address == 4, "extra access after missing address word");
             need(p.c().R[1] == 06000 && p.c().R[7] == 02200, "fault decoded destination");
         }
+        stage = "failed effective address";
+        // All common-core consumers, including the ones that bypass
+        // read_operand(). Each missing address word has an answered control.
+        const uint16_t address_ops[] = {
+            0000100, 0000300, 0004500, 0005000, 0005200, 0006500,
+            0006600, 0006700, 0106400, 0106700, 0010000, 0020000,
+            0070000, 0071000, 0072000, 0073000, 0074000
+        };
+        const unsigned int modes[] = {3, 5, 6, 7, 7};
+        for (uint16_t opcode : address_ops)
+            for (unsigned int form = 0; form < 5; ++form)
+                for (bool fault : {true, false}) {
+                    Probe p; p.boot();
+                    p.user((uint16_t)(opcode | (modes[form] << 3) | 2));
+                    p.c().R[0] = 1; p.c().R[2] = 04000; p.c().R[5] = 012345;
+                    p.c().PSW = 013; // N,V,C; SXT must not clear V on a bad address
+                    p.c().R[7] = 02000;
+                    p.mem[0][02000 / 2] = (uint16_t)(opcode | (modes[form] << 3) | 2);
+                    p.mem[0][02002 / 2] = 6;
+                    p.mem[0][04000 / 2] = p.mem[0][03776 / 2] = p.mem[0][04006 / 2] = 06000;
+                    p.mem[0][06000 / 2] = 7;
+                    p.vector(false, 4, 02200, 0);
+                    const uint16_t bad = form == 0 ? 04000 : form == 1 ? 03776 :
+                                         form == 4 ? 04006 : 02002;
+                    p.missing[0][bad / 2] = fault;
+                    p.events.clear(); p.execute();
+                    if (fault) {
+                        auto e = std::find_if(p.events.begin(), p.events.end(),
+                            [bad](const Probe::Event &v) { return v.kind == 'R' && v.address == bad; });
+                        need(e != p.events.end() && ++e != p.events.end() && e->kind == 'T' && e->address == 4,
+                             "operand access after failed effective address");
+                        const uint16_t top = opcode == 0006600 ? 010002 : 010000;
+                        need(p.c().R[7] == 02200 && p.c().R[6] == top - 4 && p.writes() == 2,
+                             "invalid address changed control flow or added a stack frame");
+                        need(p.mem[0][(top - 2) / 2] == 013 &&
+                             p.mem[0][(top - 4) / 2] == (form < 2 ? 02002 : 02004),
+                             "invalid address changed saved PC or flags");
+                        need(p.c().R[5] == 012345 && p.mem[0][06000 / 2] == 7,
+                             "invalid address committed register or memory");
+                    } else {
+                        need(std::none_of(p.events.begin(), p.events.end(),
+                             [](const Probe::Event &e) { return e.kind == 'T'; }), "answered control trapped");
+                        if (opcode == 0000100 || opcode == 0004500)
+                            need(p.c().R[7] == (form == 2 ? 04006 : 06000), "answered jump target");
+                        if (opcode == 0004500)
+                            need(p.c().R[5] == (form < 2 ? 02002 : 02004) &&
+                                 p.mem[0][07776 / 2] == 012345, "answered JSR link");
+                        if (opcode == 0006700)
+                            need(p.mem[0][(form == 2 ? 04006 : 06000) / 2] == 0177777 &&
+                                 p.c().PSW == 011, "answered SXT data or flags");
+                    }
+                }
+        stage = "MTPI stack timeout before destination addressing";
+        { Probe p; p.boot(); p.user(006672); // MTPI @X(R2)
+          p.c().R[2] = 04000; p.missing[0][010000 / 2] = true;
+          p.vector(false,4,02200,0); p.execute();
+          need(p.events.size() > 2 && p.events[1].kind == 'R' && p.events[1].address == 010000 &&
+               p.events[2].kind == 'T' && p.events[2].address == 4, "MTPI decoded destination after failed pop"); }
+        stage = "RTI/RTT stack timeouts";
+        for (uint16_t opcode : {000002, 000006})
+            for (bool halt : {false, true})
+                for (unsigned int fault = 0; fault < 3; ++fault) {
+                    Probe p; p.boot(); p.user(opcode); if (halt) p.mode(0400);
+                    // Fail a read only: USER's trap frame can reuse this RAM.
+                    p.read_only_faults = true;
+                    p.mem[halt][01000 / 2] = opcode;
+                    p.c().R[6] = 04000;
+                    p.mem[halt][04000 / 2] = 0162000;
+                    p.mem[halt][04002 / 2] = halt ? 0 : 0600; // would switch map
+                    if (fault) p.missing[halt][(fault == 1 ? 04000 : 04002) / 2] = true;
+                    p.vector(halt, 4, 03000, halt ? 0600 : 0);
+                    p.events.clear(); p.execute();
+                    if (fault) {
+                        const uint16_t bad = fault == 1 ? 04000 : 04002;
+                        auto e = std::find_if(p.events.begin(), p.events.end(),
+                            [bad](const Probe::Event &v) { return v.kind == 'R' && v.address == bad; });
+                        need(e != p.events.end() && ++e != p.events.end() && e->kind == 'T' && e->address == 4,
+                             "RTI/RTT continued after failed pop");
+                        need(p.map == halt && p.c().R[7] == 03000, "failed return changed map");
+                        // Keep the existing per-pop increment and a successfully read PC.
+                        const uint16_t saved_pc = fault == 1 ? 01002 : 0162000;
+                        if (halt) need(p.c().console_pc == saved_pc && p.c().console_psw == 0400,
+                                       "failed console return published invalid PC or PSW");
+                        else need(p.mem[0][(p.c().R[6] + 2) / 2] == 0 &&
+                                  p.mem[0][p.c().R[6] / 2] == saved_pc, "failed USER return frame");
+                    } else need(p.c().R[7] == 0162000 && p.c().R[6] == 04004 && p.map != halt,
+                                "answered RTI/RTT return");
+                }
         stage = "bus errors";
         for (unsigned int halt = 0; halt < 2; halt++) {
             Probe p; p.boot(); if (!halt) p.user();
