@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 OpenAI <support@openai.com>
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
 # Description: Independent P1/P3 and V4/VA/V5 pin oracle for the S04 C++ checks.
 
@@ -46,7 +46,7 @@ def render():
         for data in (0, 0xFFFF, 0x0400, 0x0004, 0xA504, 0x8001):
             assert write_enable(m, data, False, 0) == (enable[m][0][data & 255] | enable[m][1][data >> 8])
     lines = ['// SPDX-License-Identifier: GPL-3.0-or-later',
-             '// Copyright (C) 2026 OpenAI <support@openai.com>',
+             '// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>',
              '// Part of the eCat3 project: https://github.com/Ptr314/ecat3',
              '// Description: Test-only pin vectors; reproduce with mmu_reference.py.',
              '// Generated from P1/P3 and V4/VA/V5, never included by the core.',

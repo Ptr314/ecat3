@@ -1,6 +1,6 @@
 # PK-11 S01: ROM-free VM2 signature and stop on a guest event.
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 OpenAI <support@openai.com>
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
 # Description: ROM-free VM2 arithmetic, RAM and event-stop checks for S01.
 # @timeout 15
