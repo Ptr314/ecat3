@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: S10, §6.4 in a blank socket. All addresses with $ are physical.
+# @timeout 20
+MACHINE "../tests/files/pk11-start.ext"
+COMMAND cpu.pause()
+COMMAND ram.set16($4,$400,0,$800,0)
+COMMAND ram.set($104C,0,$1C,$E0,3)
+COMMAND ram.set($114C,0,$18,$E0,7)
+COMMAND ram.set16($3000,$1000,$1B40)
+COMMAND ram.set16($4000,$E4E4,$E4E4)
+# HR2 maps the TAS. MOV #300.,R0; MOV #040010,R1
+# MOV #006000,(R1)+; CLR (R1)+; SOB R0,loop. Then replace HR2.
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,012737,040,161204,012700,_300,012701,040010)
+COMMAND rom.set16(001016,012721,006000,005021,077004,012737,0100,161204,012700,_16000,077001,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001034)
+LOGDEFS _16,_16
+LOG ram.value16($2000,$200f)
+LOG ram.value16($24b4,$24b7)
+LOG mmu.hr
+LOG display.resolution
+LOG display.frame_clocks
+# Stop after a counted SOB loop, outside the CLUT overwrite on Y210.
+COMMAND cpu.until(001042)
+LOG display.frame
+LOG display.tap
+LOG display.tas
+LOG display.clut(_76,_79)
+LOG display.clut_crc
+LOG display.line_crc(0,2)
+LOG display.line_crc(_299,_299)
+LOG display.frame_crc
+LOG display.unsupported
+SCREEN "../results/pk11-video.png"
+EXIT

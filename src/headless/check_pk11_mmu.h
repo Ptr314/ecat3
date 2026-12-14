@@ -25,7 +25,7 @@ struct Rig {
     PK11MMU *mmu;
     RAM *ram;
     AddressableDevice *mode;
-    explicit Rig(unsigned int size = 0x100000) {
+    explicit Rig(unsigned int size = 0x100000, bool video = false) {
         const std::string text = "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n stopped = 1 }\n"
             "ram : ram { size = _" + std::to_string(size) + "\n fill = 0 }\n"
@@ -37,7 +37,7 @@ struct Rig {
             "@memory[&000000-&157777] = mmu {routed = 1}\n"
             "@memory[&161200-&161277] = mmu[&161200]\n"
             "@memory[&174000-&177677] = mmu[&174000] {routed = 1}\n}\n";
-        good(config.load_from_text(text));
+        good(config.load_from_text(text + (video ? "display : pk11-display { mmu = mmu }\n" : "")));
         dm.reset(new DeviceManager()); im.reset(new InterfaceManager(dm.get()));
         register_all_devices(dm.get());
         for (unsigned int n = 0; n < config.get_devices_count(); ++n)

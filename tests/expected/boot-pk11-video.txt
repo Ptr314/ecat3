@@ -1,0 +1,21 @@
+[display.frame_crc] $880348A6
+[mapper.value] &000013: &000144
+[cpu.registers] R0=000000 R1=020000 R2=000144 R3=120000 R4=100000 R5=062270 SP=001404 PC=002046 PSW=000000
+[cpu.registers] R0=000000 R1=020000 R2=000000 R3=120000 R4=100000 R5=063110 SP=001404 PC=002060 PSW=000004
+[mmu.value16] &063040: &020200 &000000
+[cpu.halt_mode] &000000
+[ram.value16] &000004: &120000 &000000 &100000 &000000
+[ram.value16] &007532: &000700 &001000
+[display.tas] &00000400000
+[display.tap] &00000500000
+[display.frame_crc] $8BF23ECD
+[mmu.value16] &013000: &000017 &040007
+[mmu.value16] &012700: &023740
+[mmu.value16] &013000: &000046 &000006
+[mmu.value16] &013000: &000004 &000006
+[mmu.ur] $0060 $0080 $00A0 $00C0 $0020 $0040 $0000 $0000
+[display.clut] $1C18 $0307
+[display.line_crc] $BCAFE5F4 $BCAFE5F4
+[display.unsupported] $00000000
+[cpu.timeouts] $0000
+[cpu.traps] $0000

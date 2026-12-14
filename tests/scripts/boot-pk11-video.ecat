@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Series 1 indicator, SETTAS and a VM8 view via USER WCSR.
+# Requires "../library/souz-neon/rom.bin"
+# @timeout 50
+MACHINE "souz-neon/pk11-16.cfg"
+COMMAND cpu.pause()
+COMMAND power.set(0,3)
+COMMAND power.set(0,2)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001374)
+LOGDEFS _16,_16
+LOG display.frame_crc
+COMMAND cpu.until(002670)
+COMMAND cpu.tstep(_2)
+COMMAND cpu.until(002042)
+LOGDEFS _16,_8
+LOG mapper.value(13,13)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.until(002060)
+LOG cpu.registers
+LOG mmu.value16(063040,063043)
+# Wait for the terminal, then use the loader's USER map for a short guest.
+COMMAND cpu.go()
+WAIT _2350
+COMMAND cpu.pause()
+LOG cpu.halt_mode
+LOG ram.value16(4,13)
+LOG ram.value16(7532,7535)
+LOG display.tas
+LOG display.tap
+LOGDEFS _16,_16
+LOG display.frame_crc
+LOGDEFS _16,_8
+# WCSR @013000. Clear the VM8 buffer, make codes 0 and 1 red and blue.
+COMMAND mmu.set16(013000,017,7)
+COMMAND mmu.set16(012000,012700,013004,012701,_256,005020,077102)
+COMMAND mmu.set16(012014,012737,$031C,013004,012737,$0718,013404)
+COMMAND mmu.set16(012030,012737,013000,177530,000240,000777)
+COMMAND cpu.setreg(PC,012000)
+COMMAND cpu.until(012040)
+LOG mmu.value16(013000,013003)
+# GET8K, save B, map UR2, write 32 rows of 208 bytes.
+COMMAND mmu.set16(012000,012737,1,174200,000240,010037,012700,010037,161224)
+COMMAND mmu.set16(012020,012700,040000,012701,_3328,012720,$0100,077103,000777)
+COMMAND cpu.setreg(PC,012000)
+COMMAND cpu.until(012036)
+LOG mmu.value16(012700,012701)
+COMMAND mmu.set16(013000,046,040000,040,0320,040007)
+# Stop at 012010. WD executes 012040 in its own map during VWCRE.
+COMMAND mmu.set16(012000,012737,013000,177530,000240,000777)
+COMMAND cpu.setreg(PC,012000)
+COMMAND cpu.until(012010)
+LOG mmu.value16(013000,013003)
+COMMAND mmu.set16(012020,013737,013002,013004,005037,013002,012737,4,013000,000137,012000)
+COMMAND mmu.set16(013006,0,0,0100,0137,0,031,01002)
+COMMAND cpu.setreg(PC,012020)
+COMMAND cpu.until(012010)
+LOG mmu.value16(013000,013003)
+# Restore UR2. The physical plane remains visible.
+COMMAND mmu.set16(012000,012737,0240,161224,000777)
+COMMAND cpu.setreg(PC,012000)
+COMMAND cpu.go()
+WAIT _60
+COMMAND cpu.pause()
+LOGDEFS _16,_16
+LOG mmu.ur
+LOG display.clut(_768,_769)
+LOG display.line_crc(_85,_86)
+LOG display.unsupported
+LOG cpu.timeouts
+LOG cpu.traps
+EXIT

@@ -63,7 +63,7 @@ public:
     void bus_complete(unsigned int address, bool write, unsigned int width,
                       unsigned int data, bool reply) override;
 
-    // Shared by CPU windows, future beam DMA and physical debugger reads.
+    // Shared by CPU windows, beam DMA and physical debugger reads.
     // ~0u is an absent pair, which answers with model zero, not a bus timeout.
     unsigned int physical_offset(unsigned int address) const;
     unsigned int physical_byte(unsigned int address) const;
