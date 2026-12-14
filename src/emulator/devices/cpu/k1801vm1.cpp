@@ -453,6 +453,8 @@ void k1801vm1::note_timeout(unsigned int address)
 std::vector<DeviceFieldInfo> k1801vm1::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = CPU::get_device_fields();
+    if (m_timing_vm2)
+        r.push_back({"bus_clocks", "VM2 elapsed CLC and bus anchor CLC (low, high 32 bits each)", false});
     r.push_back({"timeouts",        "Number of bus timeouts since start",       false});
     r.push_back({"timeout_address", "Address of the last bus timeout",          false});
     r.push_back({"timeout_pc",      "PC of the instruction that timed out last", false});
@@ -490,6 +492,15 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
 {
     out.numeric = true;
     out.width = 16;
+    if (field == "bus_clocks" && m_timing_vm2) {
+        out.width = 32;
+        for (uint64_t ticks : {m_timing->m_now, m_timing->m_start}) {
+            const uint64_t clocks = ticks / Vm1BusTiming::TICKS_PER_CLOCK;
+            out.values.push_back(static_cast<unsigned int>(clocks));
+            out.values.push_back(static_cast<unsigned int>(clocks >> 32));
+        }
+        return true;
+    }
     if (field == "timeouts")        { out.values.push_back(m_timeouts);        return true; }
     if (field == "timeout_address") { out.values.push_back(m_timeout_address); return true; }
     if (field == "timeout_pc")      { out.values.push_back(m_timeout_pc);      return true; }

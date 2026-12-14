@@ -95,6 +95,60 @@ SEL+174. Эта защёлка сохраняется, в том числе ср
 синтетические карты и исключения (`headless/check_vm2_console.h`), сценарий
 `pk11-cpu` — действительный mapper, собственную пультовую программу и RTI.
 
+### ПК-11/16 и окна DRAM
+
+При 8 МГц 1 CLC = 2T. В `Vm1BusTiming::cycle_vm2` четыре смещения от
+**одного** `m_start` в единицах 1/12 CLC. `strobe` задаёт начало DIN/DOUT,
+`data` — ответ до опроса (для DRAM принят за момент данных), `poll` —
+первый опрос с чётностью строба, `release` — конец через ещё 4 CLC
+при чтении или 3 при записи. `release_vm2` использует этот же расчёт.
+У BusReply разрешение ответа до половины CLC, у WaitSource до целого CLC.
+При наличии WaitSource используется только он. Положение строба для него
+отсчитывается от `m_now`, для окна BusReply учитывается `phase_of_start`.
+При старте `m_now=0`, `m_start=1 CLC` (p2). После DOUT последнее освобождение
+может быть на чётном CLC. После восстановления кэш фазы считается заново.
+`cpu.bus_clocks` показывает `m_now` и `m_start` в CLC, каждое парой младшие,
+старшие 32 бита. Нового сохраняемого состояния нет.
+
+Штатное окно 1000 нс с фазой 188 и задержкой 188 даёт 96, 18 и 18 единиц.
+Это приём на p3, ответ на p6. В [стенде](../../tools/pk11-logic/README.md)
+все 16 фаз совпали с таблицей §5.2 при нулевой добавочной задержке R25.
+Обычные шаблоны с началом на нечётном CLC дают DIN и DOUT на p2,6,10,14.
+Внутренний шаг R_NONE при входе по ACLO меняет чётность. С учётом обработчика
+достижимы также p0,4,8,12. Нечётные T доступны только стенду. У DATIO
+шаблон даёт 6 CLC от конца DIN до DOUT. При опросе на p6 или p8 второй
+строб попадает на p10 или p12 следующего слота и снова ждёт p3.
+Это свойство текущих шаблонов, электрическая фаза Н1806ВМ2 не измерена.
+
+Пример `timing-pk11-bus` в HALT, адрес 040002, код из ROM.
+Для MOV R0,(R1) строб/данные/опрос/освобождение в абсолютных T равны
+114/118/118/124. У следующего ADD R0,(R1) это 150/166/166/174 и
+186/198/198/204. Начало следующей команды по счётчику может отличаться
+от освобождения на хвост микропрограммы. Получение значений и запись
+в память пока происходят до расчёта времени, перенос эффектов относится к S08.
+
+Сверка с В1 по восьми повторам каждой формы после JMP, HALT, R0=1,
+R1=040002, начальное слово 0. Ниже интервалы между границами исполнения
+в CLC, первое значение и семь одинаковых следующих. Старт RAM 040400
+при 71 CLC, ROM 001014 при 69 CLC. Это отдельные серии без вычитания
+накладных расходов. Период установившихся выборок A+2 в каждой такой
+серии тот же.
+
+| Форма | RAM | ROM | В1 |
+|---|---|---|---|
+| MOV R0,(R1) | 32 / 32 | 26 / 24 | 24 |
+| ADD R0,(R1) | 48 / 48 | 34 / 40 | 24 |
+| CMP R0,(R1) | 36 / 32 | 22 / 24 | 16 |
+| NOP | 16 / 16 | 12 / 12 | 8 |
+
+У предвыборки в RAM запрос на p6 уже пропустил p3, и до ответа проходит
+целый слот. ADD занимает ещё два раздельных обращения к данным. ПЗУ
+убирает ожидание окна у предвыборки. Сходится с В1 установившийся MOV
+из ROM, остальные числа отличаются. Условия исходных измерений В1 неизвестны.
+Без шаблона RESET занимает 1030 + (7 + reply_delay), WAIT при входе
+8 + (7 + reply_delay), затем по 8 CLC. При 2 и 5 это 1039/1042 для RESET
+(В1 даёт 528) и 17/20 для WAIT. Эти оценки не добавляются к шаблонам.
+
 ## УК-НЦ memory timing (`uknc-ram-timing`)
 
 Both УК-НЦ processors run `timing = vm2`; their RAM answers through a `uknc-ram-timing` device named by `wait` (`ppu-mem` on `plane0`, `cpu-mem` on `cpu-ram`). Machines were built with two versions of a gate array (timer, keyboard and the like; not the video controller), the early К1515ХМ1-031 and the revised К1515ХМ2-001, and the ПП runs its memory differently on them; there is no netlist of the memory side: the model is fitted to the times measured on two real литера 7 machines, one with each («001» and «031» (Alex_K's tests from UTEST.DSK, about 12 000 numbers a machine; before them TSSPD by Titus and Patron's tables on the 031; `tools/uknc-timing/README.md` has the data, the bench and the fit, `slow-uknc-alexk-*`, `slow-uknc-tsspd` and `slow-uknc-patron-*` the check - their references are the emulator's screens, which catch a silent change, not the machine's numbers). `tools/uknc-timing/run_utest.py` runs the whole disk through MCP and reads the screens; `alexk.py` compares.

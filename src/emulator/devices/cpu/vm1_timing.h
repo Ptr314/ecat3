@@ -100,6 +100,23 @@ public:
     static const int TICKS_PER_CLOCK = 12;
     static const int TICKS_PER_HALF = 6;
 
+    // One answered VM2 strobe. All four offsets are in ticks from m_start,
+    // including the memory's data/RPLY point before CPU polling. A WaitSource
+    // supplies that point only to whole CLC precision. Query it just once.
+    struct Vm2Cycle {
+        uint32_t strobe, data, poll, release;
+    };
+    Vm2Cycle cycle_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
+                       unsigned int address, unsigned int flags = 0)
+    {
+        const uint32_t data = data_vm2(strobe, kind, reply, wait, address, flags);
+        // The next polling edge of the strobe's own parity.
+        uint32_t d = (data - strobe + TICKS_PER_CLOCK - 1) / TICKS_PER_CLOCK;
+        d += d & 1;
+        const uint32_t poll = strobe + d * TICKS_PER_CLOCK;
+        return {strobe, data, poll, poll + (kind == K_READ ? VM2_RELEASE_READ : VM2_RELEASE_WRITE) * TICKS_PER_CLOCK};
+    }
+
     explicit Vm1BusTiming(unsigned int clock_hz, Chip chip = CHIP_VM1);
 
     // One bus access as the emulator performed it. Whether a read and the
@@ -231,9 +248,14 @@ private:
     // Moment the processor sees RPLY for a strobe at t, both counted from
     // m_start: a whole instruction fits 32 bits easily
     uint32_t reply_time(uint32_t strobe, uint8_t kind, bool rmw_write, const BusReply * reply);
-    // ВМ2: release of the strobe at t, counted from m_start
+    // ВМ2: from the poll to the release, CLC.
+    static const int VM2_RELEASE_READ = 4;
+    static const int VM2_RELEASE_WRITE = 3;
+    uint32_t data_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
+                      unsigned int address, unsigned int flags);
     uint32_t release_vm2(uint32_t strobe, uint8_t kind, const BusReply * reply, WaitSource * wait,
-                         unsigned int address, unsigned int flags = 0);
+                         unsigned int address, unsigned int flags = 0)
+        { return cycle_vm2(strobe, kind, reply, wait, address, flags).release; }
     // ВМ2: m_start on the edges the chip releases its strobes on
     void align_vm2();
 

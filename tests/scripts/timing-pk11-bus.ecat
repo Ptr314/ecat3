@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11/16 D55 slots, D35, RR1 and two distinct bus errors.
+# @timeout 15
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600,003000,000600)
+# R0=1, R1=040002. MOV, ADD (DATIO), CMP with instruction stream in ROM.
+COMMAND rom.set16(001000,012700,1,012701,040002,010011,060011,020011)
+# Write/read an unused D35 address. Jump to the RAM copy.
+COMMAND rom.set16(001016,010037,161776,013702,161776,000137,040400)
+COMMAND ram.set16(000400,010011,060011,020011,000240,000240,000240)
+# DIS HR3 through D35, then read the disabled page.
+COMMAND ram.set16(000414,012737,000010,161206,005737,060000)
+COMMAND rom.set16(003000,000240,005737,162000)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001010)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG mmu.reads
+LOG mmu.writes
+LOG ram.value16(2,3)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG cpu.timeouts
+COMMAND cpu.until(040400)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG mmu.reads
+LOG mmu.writes
+LOG ram.value16(2,3)
+COMMAND cpu.tstep(3)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG mmu.hr
+LOG mmu.register_writes
+COMMAND cpu.until(003000)
+LOG cpu.timeouts
+LOGDEFS _16,_8
+LOG cpu.timeout_address
+COMMAND cpu.tstep(2)
+LOG cpu.pc
+LOG cpu.timeouts
+LOG cpu.timeout_address
+EXIT

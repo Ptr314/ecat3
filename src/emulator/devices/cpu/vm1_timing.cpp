@@ -34,9 +34,6 @@ void Vm1BusTiming::align_vm2()
     m_phase_window = 0;
 }
 
-// From the moment the ВМ2 notices RPLY to the release of its strobe, CLC
-static const int VM2_RELEASE_READ = 4;
-static const int VM2_RELEASE_WRITE = 3;
 // The least the ВМ2 waits from a release to its next SYNC, by the kind of the
 // cycle released: the bus is free a clock later after a write. Between two
 // instructions, after a data read the previous one ended with, 7: the
@@ -111,8 +108,8 @@ static const int VM2_PC_SRC_STROBE = 5;
 // Everything else is the chain of the ВМ1: SYNC a fixed gap after the
 // previous release, the release when the memory has replied
 
-uint32_t Vm1BusTiming::release_vm2(uint32_t strobe, uint8_t kind, const BusReply * reply, WaitSource * wait,
-                                   unsigned int address, unsigned int flags)
+uint32_t Vm1BusTiming::data_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
+                               unsigned int address, unsigned int flags)
 {
     uint32_t rply = strobe;                     //a static memory answers at once
     if (wait != nullptr) {
@@ -125,10 +122,7 @@ uint32_t Vm1BusTiming::release_vm2(uint32_t strobe, uint8_t kind, const BusReply
     } else if (reply != nullptr) {
         rply = reply_time(strobe, kind, false, reply);
     }
-    //Noticed on the next edge of the strobe's own parity
-    uint32_t d = (rply - strobe + TICKS_PER_CLOCK - 1) / TICKS_PER_CLOCK;
-    d += d & 1;
-    return strobe + (d + (kind == K_READ ? VM2_RELEASE_READ : VM2_RELEASE_WRITE)) * TICKS_PER_CLOCK;
+    return rply;
 }
 
 // A processor half clock after the strobe for a read, a full clock for a

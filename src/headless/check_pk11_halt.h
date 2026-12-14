@@ -25,10 +25,10 @@ struct Rig {
     PK11MMU *mmu;
     MemoryMapper *map;
     AddressableDevice *ram, *rom, *ppi, *pic, *stim;
-    Rig() {
+    explicit Rig(const std::string &cpu_options = "") {
         std::string text = "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n sel = 0\n virq_no_reply = 1\n"
-            "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n}\n"
+            "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n" + cpu_options + "}\n"
             "ram : ram { size = _1024k\n fill = 0 }\nrom : rom { size = _16k\n fill = 0 }\n"
             "pic : i8259 { ~ir[0] = cpu.init\n ~ir[4] = stim.value[4] }\n"
             "ppi : i8255 { ~B[0-3] = mmu.pb[0-3] }\n"
