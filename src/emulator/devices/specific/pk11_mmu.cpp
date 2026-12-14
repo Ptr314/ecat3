@@ -98,7 +98,7 @@ void PK11MMU::reset(bool cold)
     m_ef = 3; m_captures = m_last_capture = 0;
     m_raw_halt = m_virtual_cycle = false;
     m_trace.clear(); m_trace_left = 0;
-    rebuild(); routes_changed(); signals();
+    rebuild(); routes_changed(); update_signals();
 }
 void PK11MMU::interface_callback(unsigned int id, unsigned int value, unsigned int old)
 {
@@ -106,7 +106,7 @@ void PK11MMU::interface_callback(unsigned int id, unsigned int value, unsigned i
         if ((value ^ old) & 1) routes_changed();
         trace(6);
     } else {
-        signals(); trace(5);
+        update_signals(); trace(5);
     }
 }
 
@@ -121,7 +121,7 @@ unsigned int PK11MMU::pb_pins() const
     const unsigned int io = i_ioint.linked != 0 ? i_ioint.value & 1 : 0;
     return m_ef | (io << 2) | ((pc_pins() & 4) << 1);
 }
-void PK11MMU::signals()
+void PK11MMU::update_signals()
 {
     const unsigned int pb = pb_pins();
     const unsigned int halt = m_ef != 3 || (pb & 4) != 0 || (pc_pins() & 4) == 0 || m_raw_halt;
@@ -151,16 +151,16 @@ void PK11MMU::bus_address(unsigned int address, bool write, unsigned int width,
         m_ef &= ~1u;
         ++m_captures; m_last_capture = address;
     }
-    signals();
+    update_signals();
     if (!continuation) trace(1, address, 0, width, (write ? 1 : 0) | (reply ? 2 : 0));
 }
 void PK11MMU::bus_complete(unsigned int address, bool write, unsigned int width,
                            unsigned int data, bool reply)
 {
-    if (m_virtual_cycle && write && reply) { m_ef &= ~2u; signals(); }
+    if (m_virtual_cycle && write && reply) { m_ef &= ~2u; update_signals(); }
     trace(write ? 3 : 2, address, data, width, reply ? 2 : 0);
     m_raw_halt = m_virtual_cycle = false;
-    signals();
+    update_signals();
     trace(4, address);
 }
 
@@ -230,7 +230,7 @@ void PK11MMU::write_register(unsigned int address, unsigned int value, unsigned 
     rebuild(user ? 0 : 1, n);
     // D37 holds EF through MMRA2/MMRA4; MMRA3 selects HR4/5 but is not
     // connected to this latch. A0 and the A5 mirror do not affect release.
-    if (!user && (address & 004) == 0) { m_ef = 3; signals(); }
+    if (!user && (address & 004) == 0) { m_ef = 3; update_signals(); }
     // The device object is stable on a base/mask change. Only DIS changes
     // whether it answers; inactive-map changes need no cache invalidation.
     if (((old ^ r) & 8) && user != halted()) routes_changed();
@@ -373,7 +373,7 @@ emulator::Result PK11MMU::load_state(const StateReader &r)
 void PK11MMU::state_restored()
 {
     if (m_ram != nullptr) m_bytes = m_ram->get_buffer();
-    rebuild(); routes_changed(); signals();
+    rebuild(); routes_changed(); update_signals();
 }
 
 ComputerDevice *create_pk11_mmu(InterfaceManager *im, EmulatorConfigDevice *cd) { return new PK11MMU(im, cd); }

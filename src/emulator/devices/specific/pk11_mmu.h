@@ -42,7 +42,7 @@ class PK11MMU : public AddressableDevice, public BusObserver
     void routes_changed();
     unsigned int pc_pins() const;
     unsigned int pb_pins() const;
-    void signals();
+    void update_signals();
     void trace(unsigned int event, unsigned int address = 0, unsigned int data = 0,
                unsigned int width = 0, unsigned int flags = 0);
 
