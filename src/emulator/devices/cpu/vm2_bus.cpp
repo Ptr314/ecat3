@@ -57,6 +57,7 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
         // Initial static fetch is already releasing at the epoch of A+2.
         if (!p.strobe && !live.origin && !cycle.data) cycle.release = 0;
     }
+    if (live.init_edge) live_init_to(cycle.data);
     live_advance(cycle.data);
     p.t = cycle.release;
     if (write) {
@@ -137,30 +138,57 @@ void K1801VM1Core::on_fis_entry()
     if (emulator_device->m_bus_sync) emulator_device->live_console_entry(true);
 }
 
-void k1801vm1::live_console_entry(bool fis)
+void k1801vm1::live_read_sel(unsigned gap, unsigned width)
 {
-    // Both opcodes discard A+2 in the original map. After a late
+    const unsigned sel = live.plan.t + gap * CLC;
+    live_advance(sel);
+    live.plan.t = sel + width * CLC;
+    if (bus_sink) {
+        const uint64_t at = m_timing->m_start + sel;
+        bus_sink->event({at, at, at, at, at + width * CLC, 0, 0, core->halt_sel,
+                         Timing::R_NONE, false, false, i_halt_mode.value != 0, false});
+    }
+}
+
+// INIT can rise before or after the A+2 data edge, and even fall
+// during an unanswered DIN. Clock each interval at the old level.
+void k1801vm1::live_init_to(unsigned offset)
+{
+    while (live.init_edge && live.init_edge <= offset) {
+        live_advance(live.init_edge);
+        const bool active = !i_init.value;
+        i_init.change(active);
+        live.init_edge = active ? live.init_edge + 104 * CLC : 0;
+    }
+}
+
+void k1801vm1::live_discard_fetch()
+{
+    // Discard A+2 in the original map. After a late
     // collision p.t holds the release of the reread opcode.
     auto &p = live.plan;
     p.sync = p.t ? p.t + Timing::VM2_REFETCH_GAP2 * CLC : m_timing->serial_sync_vm2();
     p.strobe = p.sync + CLC;
+    const bool reset = p.form == Timing::F2_RESET;
+    if (reset) live.init_edge = p.strobe + 2 * CLC;
     // No target fetch supersedes this DIN. Wait out the whole reply
     // window, but never consume the word or its timeout.
     live_fetch(live.next, Timing::R_PREFETCH);
+    if (reset) {
+        // cpu11: 1034 CLC between the early and refill SYNCs.
+        // Leave the usual 3 CLC setup to the next instruction.
+        const unsigned ready = p.sync + (1034 - 3) * CLC;
+        if (p.t < ready) p.t = ready;
+        live_init_to(p.t);
+    }
+}
 
+void k1801vm1::live_console_entry(bool fis)
+{
+    live_discard_fetch();
     // cpu11: unaddressed DIN, then a second SEL read for software FIS.
-    auto read_sel = [&](unsigned gap, unsigned width) {
-        const unsigned sel = p.t + gap * CLC;
-        live_advance(sel);
-        p.t = sel + width * CLC;
-        if (bus_sink) {
-            const uint64_t at = m_timing->m_start + sel;
-            bus_sink->event({at, at, at, at, at + width * CLC, 0, 0, core->halt_sel,
-                             Timing::R_NONE, false, false, m_halt_before, false});
-        }
-    };
-    read_sel(3, 3);
-    if (fis) read_sel(14, 4);
+    live_read_sel(3, 3);
+    if (fis) live_read_sel(14, 4);
     live.console_entry = true;
 }
 
@@ -184,11 +212,9 @@ void k1801vm1::live_trap(unsigned vector)
         live_console_entry(false);
         return;
     }
-    if (!live.plan.n && !live.standalone && core->m_trace_cycles) {
-        // RESET and WAIT completed without a template. Retire their clocks
-        // (including INIT deassertion) before issuing the trace pushes.
-        finish_live(core->m_trace_cycles);
-        live_begin(Timing::F2_INTERRUPT);
+    if (live.plan.form == Timing::F2_RESET && core->m_trace_cycles) {
+        // SEL starts one CLC before the refill that T replaces.
+        live_trace_sel(2, 4);
     } else if (!live.plan.n) {
         // Reserved instruction, including an illegal register JMP/JSR.
         // The empty form still holds the reread opcode's release. Start
@@ -243,7 +269,13 @@ void k1801vm1::live_retire(unsigned address)
     if (gap) {
         p.sync = p.t + gap * CLC;
         p.strobe = p.sync + CLC;
-        m_opcode = live_fetch(address, Timing::R_PREFETCH);
+        // Defer a (PC) destination reread until the trace decision.
+        // A source reread is mandatory even for MOV (PC),Rn.
+        if (p.pc_dread && p.i == p.n) {
+            p.reread = true;
+            m_opcode.address = address;
+        }
+        if (!p.reread) m_opcode = live_fetch(address, Timing::R_PREFETCH);
     }
 }
 
@@ -399,6 +431,112 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
     return data;
 }
 
+bool K1801VM1Core::trace_jsr_link() const
+{
+    // cpu11: only the first delayed DOUT poll leaves the link in PC
+    // for the trace frame. Immediate and later replies save the target.
+    const auto &p = emulator_device->live.plan;
+    return emulator_device->m_bus_sync && p.t - p.strobe == 5*CLC;
+}
+
+// A T trap can take the place of the final opcode fetch.
+// Keep earlier stream cycles even if they happen to read the same VA.
+bool k1801vm1::live_trace_transfer()
+{
+    auto &p = live.plan;
+    const unsigned f = p.form;
+    const bool pc = (f < Timing::F2_EIS && (f & 15) == 1) || f == Timing::F2_XOR + 1;
+    // A double operand with a register destination still fetches the
+    // sequential word after the source. Only PC has a separate target.
+    if (f < Timing::F2_SINGLE && (f & 15) == 0) live_prefix(true);
+    if (p.after_src && (p.i == p.n || pc) && !p.reread) {
+        live_trace_sel(3, 3); // the source fetch has already completed
+        return true;
+    }
+    const unsigned shift = (core->m_last_command & 0176000) == 0072000
+                         ? core->m_last_shift * Timing::VM2_SHIFT_CLOCKS : 0;
+    // A (PC) destination reread already has a SYNC from live_retire.
+    // A final operand can also be a literal (TST #n, MUL #n,Rn).
+    const bool pending = f < Timing::F2_JMP && p.i && p.i+1 == p.n &&
+        p.steps[p.i-1].role != Timing::R_PREFETCH && p.step().role == Timing::R_PREFETCH;
+    if (pending || p.reread) {
+        const bool read = p.steps[p.i-1].kind == Timing::K_READ;
+        if (pending) p.issue(*m_timing);
+        // cpu11 starts SEL one CLC before SYNC after DIN, at SYNC after DOUT/DATIO.
+        const unsigned gap = (p.sync - p.t) / CLC + shift;
+        live_trace_sel(read ? gap-1 : gap, read ? 4 : 3);
+        return true;
+    }
+    if (f < Timing::F2_JMP) {
+        if (p.n == 1) live_prefix(true);
+        if (p.i == p.n) {
+            // The sequential fetch already ran. cpu11 starts SEL two
+            // clocks past the ALU tail after DIN, three after DOUT.
+            // Register-only forms overlap the tail with A+2, starting
+            // from the earliest possible DIN release (strobe + 4).
+            const auto last = p.steps[p.i-1];
+            const unsigned tail = Timing::tail2_of(f) + shift;
+            if (last.role == Timing::R_DATA) {
+                const bool read = last.kind == Timing::K_READ;
+                live_trace_sel(tail + (read ? 2 : 3), read ? 4 : 3);
+            } else {
+                const unsigned duration = (p.t - p.strobe) / CLC;
+                const unsigned ready = tail + 6;
+                if (duration + 3 < ready) live_trace_sel(ready - duration, 4);
+                else live_trace_sel(3, 3);
+            }
+            return true;
+        }
+    }
+    const bool cc = f == Timing::F2_CC_CLEAR || f == Timing::F2_CC_SET;
+    const bool branch = f == Timing::F2_BR_TAKEN || f == Timing::F2_BR_NOT;
+    const bool sob = f == Timing::F2_SOB_TAKEN || f == Timing::F2_SOB_NOT;
+    if (!cc && !branch && !sob && !pc && f != Timing::F2_MARK &&
+        !(f >= Timing::F2_JMP && f <= Timing::F2_RTI)) return false;
+
+    // A single prefetch (NOP, untaken branch) is still A+2. With
+    // a resolved transfer leave only the target pending.
+    live_prefix(p.n == 1);
+    if (!p.i || (p.n > 1 && (p.i+1 != p.n || p.step().role != Timing::R_PREFETCH))) return false;
+
+    // cpu11 intervals from the last DIN/DOUT release. For a short
+    // prefetch the ALU may still be busy when the bus becomes free.
+    const unsigned duration = (p.t - p.strobe) / CLC;
+    unsigned gap = 3, width = 3;
+    if (f >= Timing::F2_JSR && f < Timing::F2_RTS) {
+        gap = duration == 3 ? 5 : 4;
+        width = duration == 3 ? 4 : 3;
+    } else if (f >= Timing::F2_JMP && f < Timing::F2_JSR) {
+        const unsigned mode = (f - Timing::F2_JMP) >> 1;
+        gap = mode == 1 || mode == 2 || mode == 4 ? (duration == 4 ? 12 : 10) : 14;
+        width = 4;
+    } else if (f == Timing::F2_RTI) {
+        gap = 14;
+        width = 4;
+    } else if (p.steps[p.i-1].role == Timing::R_DATA || f == Timing::F2_MARK) {
+        gap = 6;
+        width = 4;
+    } else if (cc || sob) {
+        const unsigned ready = sob ? 14 : 10;
+        if (duration + 3 < ready) {
+            gap = ready - duration;
+            width = 4;
+        }
+    }
+    live_trace_sel(gap, width);
+    return true;
+}
+
+void k1801vm1::live_trace_sel(unsigned gap, unsigned width)
+{
+    auto &p = live.plan;
+    const unsigned release = p.t;
+    live_begin(Timing::F2_INTERRUPT);
+    p.t = release;
+    live_read_sel(gap, width);
+    p.retire(0, 0); // resume at the first stack SYNC, 9 CLC after SEL
+}
+
 bool k1801vm1::live_tail()
 {
     auto &p = live.plan;
@@ -412,6 +550,9 @@ bool k1801vm1::live_tail()
         p.n = Timing::steps2_of(p.form, &p.steps);
         if (branch && (m_timing->m_flags2 & Timing::F2_REFETCH)) live_repeat_fetch();
     }
+    if (core->m_trace_cycles && live_trace_transfer()) return false; // already in F2_INTERRUPT
+    if (p.reread)
+        m_opcode = live_fetch(m_opcode.address, Timing::R_PREFETCH);
     live_prefix(true);
     // HALT RSEL borrows MOV (R0),R0. The core takes SEL directly from
     // the board, so no operand callback retires the final read. Use the
@@ -446,20 +587,12 @@ unsigned k1801vm1::finish_live(unsigned legacy)
         if (!w) legacy = VM2_HALT_ENTRY;
         else if ((w & 0177740) == 0075000) legacy = VM2_FIS_ENTRY;
     }
-    // RESET and WAIT have no template. Their legacy cost includes one
-    // DATI. If refill or refetch delivered the opcode later, only the
-    // excess delays execution. Here clocked is still the opcode data edge
-    // (zero for a queued word), before any trace frame or idle step.
-    if (live.init || (live.decoded && !live.fault && !live.standalone && core->m_last_command == 000001)) {
+    if (p.form == Timing::F2_WAIT) {
+        // Keep the WAIT entry estimate as a floor, including one DATI.
         const unsigned fetch = core->legacy_fetch_clocks();
         if (live.clocked > fetch) legacy += live.clocked - fetch;
-    }
-    if (live.init) {
-        im->dm->clock_to(this, legacy);
-        live.clocked = legacy;
-        i_init.change(0);
-        live.init = false;
-    }
+        live_discard_fetch();
+    } else if (p.form == Timing::F2_RESET) legacy = 0; // ready time already in p.t
     if (live.decoded || live.fault || p.t) {
         const uint64_t end = b.m_start + p.t;
         if (end > live.origin + legacy * CLC) legacy = (unsigned)((end - live.origin) / CLC);

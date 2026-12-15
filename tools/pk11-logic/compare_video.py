@@ -171,7 +171,10 @@ def timed(exe):
         equal(times, [2*v[0] for v in values('cpu.bus_clocks')], 'CPU/beam')
         equal(times[2], times[3], 'pause')
         equal(times[-1]-times[3], 195000*1024, '625 frames')
-        equal(values('cpu.bus_accesses'), [[513, 2]]*2, 'WAIT')
+        queued, entered, idle = values('cpu.bus_accesses')
+        equal(queued, [513, 2], 'before WAIT', times[1])
+        equal(entered, [queued[0]+1, queued[1]], 'WAIT A+2', times[2])
+        equal(idle, entered, 'WAIT idle', times[-1])
         equal(values('display.frame_crc'), [[crc32(p)] for p in frames], 'visible CRC')
         for name, factor in [('display.dma', 1), ('display.cas', 2)]:
             a, b = values(name)

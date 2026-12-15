@@ -190,7 +190,7 @@ inline void phases(const BusReply &dram)
 // Sampling at the data edge itself must still see the previous word.
 struct Sampler : AddressableDevice {
     Interface init;
-    unsigned init_ticks = 0;
+    unsigned init_ticks = 0, init_end = 0;
     AddressableDevice *ram = nullptr;
     unsigned now = 0, edge = 0, at = 0, reads = 0, first = 0, last = 0;
     Sampler(InterfaceManager *im, EmulatorConfigDevice *cd) : AddressableDevice(im, cd), init(this, im, 1, "init", MODE_R) {
@@ -200,7 +200,10 @@ struct Sampler : AddressableDevice {
     void clock(unsigned n) override {
         if (ram && now <= edge && now+n > edge) last = ram->get_value_word(2);
         if (ram && now < edge && now+n >= edge) first = ram->get_value_word(2);
-        if (init.value & 1) init_ticks += n;
+        if (init.value & 1) {
+            init_ticks += n;
+            init_end = now+n;
+        }
         now += n;
     }
     unsigned get_direct(unsigned) override { return now >= 4 ? 1 : 0; }
@@ -410,7 +413,7 @@ inline void exceptions(const BusReply &dram)
         const auto previous = s.now;
         const auto init = s.init_ticks;
         const auto dt = r.step();
-        if (dt != 1039 || s.now != previous+1039 || s.init_ticks-init != 1039 ||
+        if (dt != 1034 || s.now != previous+1034 || s.init_ticks-init != 104 ||
             Rig::field(r.pic,"irr") != 1 || (s.init.value & 1))
             throw std::runtime_error("RESET " + std::to_string(dt) + " clock " + std::to_string(s.now-previous)
                 + " INIT " + std::to_string(s.init_ticks-init) + " IRR " + std::to_string(Rig::field(r.pic,"irr"))
@@ -450,27 +453,32 @@ inline void idle_fetch(const BusReply &dram)
         Trace trace(r);
         const auto &v = trace.events;
         const unsigned dt = r.step();
-        need(v.size() == (empty ? 1u : first == 010011 ? 2u : 0u) &&
-             (v.size() < 2 || v.front().address == 02004) &&
-             (v.empty() || (v.back().address == 02002 && v.back().value == op)), "idle opcode fetch");
+        const unsigned i = empty ? 1 : first == 010011 ? 2 : 0;
+        need(v.size() == i+1 && (i < 2 || v.front().address == 02004) &&
+             (!i || (v[i-1].address == 02002 && v[i-1].value == op &&
+                     v[i].sync == v[i-1].release+3*CLC)) &&
+             v[i].address == 02004 && v[i].role == Timing::R_PREFETCH, "idle opcode fetch");
         trace.verify(begin*CLC,(begin+dt)*CLC,false);
-        const unsigned data = v.empty() ? 0 : unsigned(v.back().data/CLC)-begin;
-        const unsigned expected = std::max(7+delay,data) + (reset ? 1030 : 8);
-        need(dt == expected && s.init_ticks == (reset ? expected-data : 0) && !(s.init.value & 1),
-             "late opcode shortened RESET/WAIT");
+        const unsigned data = i ? unsigned(v[i-1].data/CLC)-begin : 0;
+        const unsigned sync = unsigned(v[i].sync/CLC);
+        const unsigned expected = reset ? sync+1031-begin :
+            std::max(std::max(7+delay,data)+8, unsigned(v[i].release/CLC)-begin);
+        need(dt == expected && s.init_ticks == (reset ? 104u : 0u) && !(s.init.value & 1) &&
+             (!reset || s.init_end == sync+107), "late RESET/WAIT timing");
         need(s.now == begin+dt && r.c("bus_clocks") == s.now &&
              Rig::field(r.dm->get_device_by_name("display"),"time") == 2*s.now &&
              r.cpu->waiting() == !reset && Rig::field(r.pic,"irr") == unsigned(reset), "idle clocks or IR0");
         trace.events.clear();
         const unsigned next = r.step();
         if (reset)
-            need(!v.empty() && v.front().address == 02004 && v.front().sync == (((begin+dt)|1u)+3)*CLC,
+            need(!v.empty() && v.front().address == 02004 && v.front().sync == (sync+1034)*CLC,
                  "next SYNC after RESET");
         else need(next == 8 && v.empty(), "WAIT issued a fetch");
         if (!state.empty()) {
             r.state(true,state);
             trace.events.clear();
-            need(r.step() == dt && v.size() == 2 && v.back().data == (begin+data)*CLC &&
+            need(r.step() == dt && v.size() == 3 && v[1].data == (begin+data)*CLC &&
+                 v[2].sync == sync*CLC &&
                  r.step() == next && r.c("bus_clocks") == begin+dt+next, "restored idle refetch");
         }
     }
@@ -571,6 +579,154 @@ inline void traced_halt(const BusReply &dram)
     for (const auto &e : trap.events) need(e.width && !e.halt, "SEL on reserved FIS");
 }
 
+// cpu11: on immediate trace the RTI target never appears on the bus.
+// Poll makes even a discarded fetch observable. A missing reply would
+// delay the stack frame without incrementing the timeout counter.
+inline void traced_rti(const BusReply &dram)
+{
+    BusReply io;
+    io.window_ns = 125;
+    io.reply_ns = 375;
+    for (unsigned pc : {0161000u,0160000u}) for (unsigned old_ps : {0u,020u}) for (unsigned ps : {020u,0u}) {
+        const bool trap = old_ps || ps;
+        if (!trap && pc == 0160000) continue;
+        Rig r(sync_options, Sampler::create, {012706,040100,000006,000002,000240}, false, true);
+        r.mmu->bus_reply = &dram;
+        r.pic->bus_reply = &io;
+        Rig::put(r.ram,0100,{02006,old_ps,pc,ps});
+        Rig::put(r.ram,014,{03000,0});
+        r.until(02006,false);
+        r.pic->set_value(0,014);
+        Trace trace(r);
+        const auto begin = r.cpu->timing()->m_now;
+        r.step();
+        const auto &v = trace.events;
+        need(r.field(r.pic,"poll") == unsigned(trap) && r.field(r.pic,"poll_reads") == unsigned(!trap),
+             "wrong PIC Poll count at RTI target");
+        need(v.size() == (trap ? 9u : 4u) && v[0].role == Timing::R_PREFETCH && v[0].address == 02010 &&
+             v[1].address == 040104 && v[2].address == 040106, "RTI prefetch and stack reads");
+        if (trap)
+            need(v[3].role == Timing::R_NONE && !v[3].width && v[3].strobe == v[2].release + 14*CLC &&
+                 v[3].release == v[3].strobe + 4*CLC && v[4].sync == v[2].release + 27*CLC &&
+                 v[4].write && v[4].address == 040106 && v[4].value == ps &&
+                 v[5].write && v[5].address == 040104 && v[5].value == pc &&
+                 v[6].address == 014 && v[7].address == 016 && v[8].address == 03000 &&
+                 r.cpu->get_pc() == 03000 && r.sp() == 040104, "immediate trace after RTI");
+        else
+            need(v[3].role == Timing::R_PREFETCH && v[3].address == pc &&
+                 r.cpu->get_pc() == pc && r.sp() == 040110, "ordinary RTI target");
+        trace.verify(begin,r.cpu->timing()->m_now,false);
+    }
+}
+
+// cpu11, USER after RTT. Check the stream before SEL separately from
+// the discarded target. Poll detects a read even if its value is ignored.
+inline void traced_transfer(const BusReply &dram)
+{
+    struct Case { unsigned op, second, gap, width, sp, psw; };
+    const Case forms[] = {
+        {000137,0,      14,4,040100,020}, // JMP @#addr
+        {000207,040104,  6,4,040102,020}, // RTS PC
+        {012707,02012,   3,3,040100,030}, // MOV #addr,PC
+        {012607,040104,  6,4,040102,030}, // MOV (SP)+,PC
+        {004737,040102,  4,3,040076,020}, // JSR PC,@#addr
+        {000401,0,       3,3,040100,020}, // BR
+        {000240,0,       3,3,040100,020}  // NOP, A+2 is not a target
+    };
+    BusReply io;
+    io.window_ns = 125;
+    io.reply_ns = 375;
+    for (const auto &f : forms) for (unsigned ps : {020u,0u}) for (unsigned addr : {0161000u,0160000u}) {
+        if (addr == 0160000 && (!ps || f.op == 000401 || f.op == 000240)) continue;
+        Rig r(sync_options, Sampler::create, {012706,040100,000006,f.op,addr}, false, true);
+        r.mmu->bus_reply = &dram;
+        r.pic->bus_reply = &io;
+        Rig::put(r.ram,0100,{02006,ps,addr});
+        Rig::put(r.ram,014,{03000,0});
+        r.until(02006,false);
+        r.pic->set_value(0,014);
+        Trace trace(r);
+        const auto begin = r.cpu->timing()->m_now;
+        r.step();
+        const auto &v = trace.events;
+        const unsigned i = f.second ? 2 : 1;
+        const unsigned target = f.op == 000401 ? 02012 : f.op == 000240 ? 02010 : addr;
+        const unsigned poll = !ps && target == 0161000;
+        need(r.field(r.pic,"poll") == 1-poll && r.field(r.pic,"poll_reads") == poll,
+             "wrong Poll at VM2 transfer target");
+        need(v.size() >= i && v[0].address == 02010 && !v[0].write &&
+             (!f.second || (v[1].address == f.second && v[1].write == (f.op == 004737))),
+             "VM2 transfer lost prefix");
+        if (ps) {
+            const unsigned pc = f.op == 004737 ? 02012 : target;
+            need(v.size() == i+6 && !v[i].width && v[i].role == Timing::R_NONE &&
+                 v[i].strobe == v[i-1].release + f.gap*CLC &&
+                 v[i].release == v[i].strobe + f.width*CLC && v[i+1].sync == v[i].release + 9*CLC &&
+                 v[i+1].write && v[i+1].address == f.sp+2 && v[i+1].value == f.psw &&
+                 v[i+2].write && v[i+2].address == f.sp && v[i+2].value == pc &&
+                 v[i+3].address == 014 && v[i+4].address == 016 && v[i+5].address == 03000 &&
+                 r.cpu->get_pc() == 03000 && r.sp() == f.sp, "VM2 transfer trace frame");
+        } else
+            need(v.size() == i + (f.op != 000240) && v.back().address == target &&
+                 v.back().role == Timing::R_PREFETCH && r.cpu->get_pc() == target,
+                 "ordinary VM2 transfer target");
+        trace.verify(begin,r.cpu->timing()->m_now,false);
+    }
+
+    // Sweep the link push across the one DOUT duration at which the
+    // trace frame still sees the link. Use a different link register.
+    for (unsigned delay : {0u,2u,4u,6u}) {
+        BusReply reply;
+        reply.window_ns = 125;
+        reply.reply_ns = delay*125;
+        Rig r(sync_options, Sampler::create, {012706,040100,000006,004537,04000}, false, true);
+        r.mmu->bus_reply = &reply;
+        Rig::put(r.ram,0100,{02006,020});
+        Rig::put(r.ram,014,{03000,0});
+        r.until(02006,false);
+        Trace trace(r);
+        r.step();
+        const auto &v = trace.events;
+        need(v.size() == 8 && v[1].write && v[1].release-v[1].strobe == (delay+3)*CLC &&
+             v[2].strobe == v[1].release + (delay ? 4 : 5)*CLC &&
+             v[2].release == v[2].strobe + (delay ? 3 : 4)*CLC &&
+             v[4].write && v[4].address == 040076 && v[4].value == (delay == 2 ? 02012 : 04000),
+             "JSR trace PC vs link DOUT");
+    }
+}
+
+// Two consecutive RTTs in USER. Only the PSW restored by the second
+// return can cause a trace, and only after the NOP at 002010.
+inline void traced_rtt(const BusReply &dram)
+{
+    for (unsigned old_ps : {020u,0u}) for (unsigned ps : {0u,020u}) {
+        Rig r(sync_options, Sampler::create, {012706,040100,000006,000006,000240}, false, true);
+        r.mmu->bus_reply = &dram;
+        Rig::put(r.ram,0100,{02006,old_ps,02010,ps});
+        Rig::put(r.ram,014,{03000,0});
+        r.until(02006,false);
+        Trace trace(r);
+        const auto begin = r.cpu->timing()->m_now;
+        const auto &v = trace.events;
+        need(r.step() == 80 && r.cpu->get_pc() == 02010 && r.sp() == 040110 &&
+             v.size() == 4 && v[0].address == 02010 && v[1].address == 040104 &&
+             v[2].address == 040106 && v[3].address == 02010, "early trace on VM2 RTT");
+        r.step();
+        need(v.size() == (ps ? 11u : 5u) && v[4].role == Timing::R_PREFETCH &&
+             v[4].address == 02012 && v[4].sync == v[3].release + 3*CLC,
+             "missing NOP prefetch after VM2 RTT");
+        if (ps)
+            need(!v[5].width && v[5].role == Timing::R_NONE &&
+                 v[6].write && v[6].address == 040106 && v[6].value == ps &&
+                 v[7].write && v[7].address == 040104 && v[7].value == 02012 &&
+                 v[8].address == 014 && v[9].address == 016 && r.cpu->get_pc() == 03000,
+                 "wrong trace frame after VM2 RTT and NOP");
+        else
+            need(r.cpu->get_pc() == 02012 && r.sp() == 040110, "stale T after VM2 RTT");
+        trace.verify(begin,r.cpu->timing()->m_now,false);
+    }
+}
+
 // cpu11, USER after RTT: a synchronous 004/010 takes priority over T.
 inline void traced_exceptions(const BusReply &dram)
 {
@@ -598,13 +754,84 @@ inline void traced_exceptions(const BusReply &dram)
     }
 }
 
-// RTT defers tracing for one instruction. RESET and WAIT have no bus
-// template, but their execution time must precede the trace frame.
-inline void traced_idle(const BusReply &dram)
+// cpu11: WAIT after RTT stays asleep even with T set. EVNT saves T
+// in the interrupt frame without an intervening trace through 014.
+inline void traced_wait(const BusReply &dram)
 {
-    for (unsigned delay : {2u, 5u}) for (unsigned op : {000005u, 000001u}) {
+    for (unsigned delay : {2u,5u}) for (unsigned ps : {020u,0u}) {
+        Rig r(std::string(sync_options)+"~irq2 = !stim.value[0]\nreply_delay = _"+std::to_string(delay)+"\n",
+              Sampler::create, {012706,040200,000006,000001,000240}, false, true);
+        r.mmu->bus_reply = &dram;
+        Rig::put(r.ram,0200,{02006,ps});
+        Rig::put(r.ram,014,{03000,0});
+        Rig::put(r.ram,0100,{04000,0});
+        r.until(02006,false);
+        Trace trace(r);
+        const auto &v = trace.events;
+        const auto begin = r.cpu->timing()->m_now;
+        const unsigned dt = r.step();
+        need(r.cpu->waiting() && r.cpu->get_pc() == 02010 && r.sp() == 040204,
+             "VM2 WAIT left before EVNT");
+        auto &s = *static_cast<Sampler*>(r.device("sampler"));
+        auto *display = r.dm->get_device_by_name("display");
+        need(dt == 8+7+delay && !s.init_ticks && !Rig::field(r.pic,"irr"), "VM2 WAIT duration or INIT");
+        const auto idle = v.size();
+        for (unsigned i = 0; i < 10; ++i) need(r.step() == 8, "VM2 WAIT idle under T");
+        r.stim->set_value(0,1);
+        need(r.step() == 8 && r.cpu->waiting() && v.size() == idle, "early VM2 EVNT");
+        need(s.now == begin/CLC+dt+11*8 && r.c("bus_clocks") == s.now &&
+             Rig::field(display,"time") == 2*s.now, "VM2 WAIT CPU, sampler and beam clocks");
+        r.step();
+        need(!r.cpu->waiting() && r.cpu->get_pc() == 04000 && r.sp() == 040200 &&
+             v.size() == idle+5 && v[idle].write && v[idle].address == 040202 && v[idle].value == ps &&
+             v[idle+1].write && v[idle+1].address == 040200 && v[idle+1].value == 02010 &&
+             v[idle+2].address == 0100 && v[idle+3].address == 0102 && v[idle+4].address == 04000,
+             "VM2 WAIT EVNT frame");
+        trace.verify(begin,r.cpu->timing()->m_now,false);
+    }
+}
+
+// RTT to the IMR, so A+2 is the destructive Poll alias. Read it
+// before and after INIT rises, and let an unanswered DIN span both edges.
+inline void idle_poll(const BusReply &dram)
+{
+    for (unsigned ns : {0u,375u}) for (unsigned ps : {0u,020u})
+    for (unsigned op : {1u,5u}) for (unsigned pc : {0161002u,0157776u}) {
+        const bool reset = op == 5, port = pc == 0161002;
+        BusReply io;
+        io.window_ns = 125;
+        io.reply_ns = ns;
+        Rig r(sync_options, Sampler::create, {012706,040100,000006}, false, true);
+        r.mmu->bus_reply = &dram;
+        r.pic->bus_reply = &io;
+        Rig::put(r.ram,0100,{pc,ps});
+        Rig::put(r.ram,014,{03000,0});
+        Rig::put(r.ram,017776,{op});
+        r.pic->set_value(1,op);
+        r.until(pc,false);
+        r.pic->set_value(0,014);
+        auto &s = *static_cast<Sampler*>(r.device("sampler"));
+        const unsigned begin = s.now;
+        Trace trace(r);
+        const auto &v = trace.events;
+        r.step();
+        need(v.size() == (reset && ps ? 7u : 1u) && v[0].role == Timing::R_PREFETCH &&
+             v[0].address == pc+2 && v[0].sync == (begin+3)*CLC && v[0].strobe == (begin+4)*CLC &&
+             v[0].timeout == !port && !r.c("timeouts"), "WAIT/RESET discarded DIN");
+        need(v[0].data == v[0].strobe+(port ? ns/125 : Timing::VM2_BUS_TIMEOUT)*CLC &&
+             r.field(r.pic,"poll_reads") == unsigned(port) && r.field(r.pic,"poll") == unsigned(!port),
+             "WAIT/RESET Poll alias or timeout");
+        need(s.init_ticks == (reset ? 104u : 0u) && (!reset || s.init_end == begin+110) &&
+             !(s.init.value & 1) && Rig::field(r.pic,"irr") == unsigned(reset) &&
+             s.now*CLC >= v.back().release && s.now == r.c("bus_clocks"), "INIT during DIN");
+    }
+}
+
+inline void traced_reset(const BusReply &dram)
+{
+    for (unsigned delay : {2u, 5u}) {
         Rig r(std::string(sync_options)+"reply_delay = _"+std::to_string(delay)+"\n",
-              Sampler::create, {000006,op,000240}, false, true);
+              Sampler::create, {000006,000005,000240}, false, true);
         r.mmu->bus_reply = &dram;
         Rig::put(r.ram,010000,{02002,020});
         Rig::put(r.ram,014,{03000,0});
@@ -616,32 +843,29 @@ inline void traced_idle(const BusReply &dram)
         auto *display = r.dm->get_device_by_name("display");
         r.step();
         const unsigned begin = s.now;
-        const bool reset = op == 000005;
-        const unsigned duration = (reset ? 1030 : 8) + 7 + delay;
         Trace trace(r);
         const unsigned dt = r.step();
-        need(s.init_ticks == (reset ? duration : 0) && !(s.init.value & 1), "trace INIT duration or level");
-        need(trace.events.size() == 5 && trace.events[0].write && trace.events[0].address == 010002 &&
-             trace.events[1].write && trace.events[1].address == 010000 &&
-             trace.events[2].address == 014 && trace.events[3].address == 016 &&
-             trace.events[4].address == 03000, "trace frame bus sequence");
-        // After idle the next VM2 chain starts on an odd CLC. The first
-        // stack SYNC follows the internal interrupt cycle by 16 CLC total.
-        need(trace.events[0].sync == (((begin+duration) | 1u)+16)*CLC, "trace entry time");
-        trace.verify((begin+duration)*CLC, (begin+dt)*CLC, false);
+        need(s.init_ticks == 104 && s.init_end == begin+110 && !(s.init.value & 1), "trace INIT pulse");
+        const auto &v = trace.events;
+        need(v.size() == 7 && v[0].address == 02004 && v[0].role == Timing::R_PREFETCH &&
+             !v[1].width && v[1].role == Timing::R_NONE &&
+             v[2].write && v[2].address == 010002 && v[3].write && v[3].address == 010000 &&
+             v[4].address == 014 && v[5].address == 016 && v[6].address == 03000, "trace frame bus sequence");
+        need(v[1].strobe == (begin+1036)*CLC && v[1].release == (begin+1040)*CLC &&
+             v[2].sync == (begin+1049)*CLC, "trace entry time");
+        trace.verify(begin*CLC, (begin+dt)*CLC, false);
         need(s.now == begin+dt && r.c("bus_clocks") == s.now && Rig::field(display,"time") == 2*s.now,
              "trace CPU, sampler and beam clocks");
         need(!r.cpu->waiting() && r.cpu->get_pc() == 03000 && r.sp() == 010000 &&
              r.ram->get_value_word(010000) == 02004 && r.ram->get_value_word(010002) == 020,
              "trace saved PC/PSW");
-        need(Rig::field(r.pic,"irr") == unsigned(reset), "trace IR0");
-        if (!reset) continue;
+        need(Rig::field(r.pic,"irr") == 1, "trace IR0");
         r.until(01550,true);
         for (unsigned i = 0; i < 3; ++i) r.step();
         need(Rig::field(r.pic,"poll_reads") == 1 && !Rig::field(r.pic,"irr") &&
              !Rig::field(r.pic,"isr"), "first Poll and EOI");
         for (unsigned i = 0; i < 3; ++i) r.step();
-        need(s.init_ticks == 2*duration && !(s.init.value & 1) &&
+        need(s.init_ticks == 2*104 && !(s.init.value & 1) &&
              Rig::field(r.pic,"poll_reads") == 2 && Rig::field(r.pic,"isr") == 1 &&
              s.now == r.c("bus_clocks") && Rig::field(display,"time") == 2*s.now,
              "second RESET after trace and EOI");
@@ -657,7 +881,7 @@ inline void traced_idle(const BusReply &dram)
     Trace trace(r);
     auto &s = *static_cast<Sampler*>(r.device("sampler"));
     r.step();
-    need(r.cpu->get_pc() == 01446 && r.c("timeouts") == 3 && s.init_ticks == 1039 &&
+    need(r.cpu->get_pc() == 01446 && r.c("timeouts") == 3 && s.init_ticks == 104 &&
          !(s.init.value & 1) && s.now == r.c("bus_clocks") && !trace.events.empty() &&
          trace.events.back().release == s.now*CLC, "trace double fault clock");
 }
@@ -954,8 +1178,150 @@ inline void refetched_trap(const BusReply &dram)
     }
 }
 
+// cpu11, RTT to USER. Compare the same instruction with and without T.
+// Count real DINs, including the intermediate (PC) source fetch.
+inline void traced_operands(const BusReply &dram)
+{
+    struct Case { unsigned op, arg, next, reads, writes, gap, width; };
+    const Case forms[] = {
+        {005717, 005037,02010,2,0,6,4}, // TST (PC)
+        {0105717,005037,02010,2,0,6,4}, // TSTB (PC)
+        {021717, 005037,02010,4,0,6,4}, // CMP (PC),(PC)
+        {011700, 005037,02010,3,0,3,3}, // MOV (PC),R0 keeps the source fetch
+        {012737, 005037,02014,2,1,4,3}, // MOV #005037,@#040106
+        {005737, 040106,02012,2,0,6,4}, // TST @#040106
+        {005727, 040106,02012,1,0,10,4}, // TST #040106
+        {070027, 040106,02012,1,0,98,4}, // MUL #040106,R0
+        {005237, 040106,02012,2,1,4,3}, // INC @#040106
+        {021727, 040106,02012,3,0,10,4}, // CMP (PC),#040106
+        {072037, 040106,02012,2,0,34,4}  // ASH @#040106,R0 with count +3
+    };
+    for (const auto &f : forms) for (unsigned ps : {0u,020u}) {
+        Rig r(sync_options, Sampler::create, {012706,040100,000006,f.op,f.arg,040106,005037}, false, true);
+        r.mmu->bus_reply = &dram;
+        Rig::put(r.ram,0100,{02006,ps});
+        Rig::put(r.ram,014,{03000,0});
+        Rig::put(r.ram,0106,{3});
+        r.until(02006,false);
+        const auto begin = r.cpu->timing()->m_now;
+        const auto reads = r.c("bus_accesses");
+        Trace trace(r);
+        r.step();
+        const auto &v = trace.events;
+        const unsigned i = f.reads + f.writes;
+        const unsigned refill = f.op != 011700;
+        need(v.size() == i + (ps ? 6 : refill) &&
+             r.c("bus_accesses")-reads == f.reads + (ps ? 3 : refill),
+             "VM2 terminal fetch count");
+        need(v[0].address == 02010 && v[0].value == f.arg &&
+             v[i-1].write == bool(f.writes), "VM2 operand prefix");
+        if (f.reads >= 3)
+            need(v[2].role == Timing::R_PREFETCH && v[2].address == 02010,
+                 "lost (PC) source fetch");
+        if (f.op == 012737)
+            need(v[1].address == 02012 && v[1].value == 040106 &&
+                 v[2].address == 040106 && v[2].value == 005037, "MOV absolute DOUT");
+        if (ps)
+            need(v[i].role == Timing::R_NONE && !v[i].width &&
+                 v[i].strobe == v[i-1].release + f.gap*CLC &&
+                 v[i].release == v[i].strobe + f.width*CLC &&
+                 v[i+1].sync == v[i].release + 9*CLC && v[i+1].address == 040102 &&
+                 v[i+2].address == 040100 && v[i+2].value == f.next &&
+                 v[i+3].address == 014 && v[i+4].address == 016 &&
+                 v[i+5].address == 03000 && r.cpu->get_pc() == 03000,
+                 "VM2 operand trace frame");
+        else need(v.back().role == Timing::R_PREFETCH && v.back().address == f.next &&
+                  r.cpu->get_pc() == f.next, "missing terminal prefetch");
+        trace.verify(begin,r.cpu->timing()->m_now,false);
+    }
+}
+
+// cpu11 after RTT. The sequential fetch can precede or follow the
+// operand. Only a separate PC target disappears on entry to vector 014.
+inline void traced_prefix(const BusReply &dram)
+{
+    struct Case { unsigned op, cycles, fetch, gap, width; };
+    const Case forms[] = {
+        {013700,3,2,3,3}, {013707,3,2,3,3}, // MOV @#addr,R0 / PC
+        {016700,3,2,3,3}, {016707,3,2,3,3},
+        {017700,4,3,3,3}, {017707,4,3,3,3},
+        {023700,3,2,3,3}, {0123700,3,2,3,3},
+        {011707,3,2,3,3}, // MOV (PC),PC
+        {012700,2,1,3,3}, {010700,1,0,3,3},
+        {005716,2,0,6,4}, {010716,2,0,4,3}, // TST (SP), MOV PC,(SP)
+        {005216,3,0,4,3}, {0110716,3,0,4,3}, // DATIO
+        {070006,1,0,82,4}, {070016,2,0,94,4}, // MUL SP / (SP),R0
+        {072006,1,0,26,4}, {073016,2,0,94,4}  // counts +4 and +16
+    };
+    for (const auto &f : forms) for (unsigned ps : {0u,020u}) {
+        Rig r(sync_options,Sampler::create,{012706,040100,000006,f.op,040120,005037,0177700},false,true);
+        r.mmu->bus_reply = &dram;
+        Rig::put(r.ram,0100,{02006,ps,040120});
+        Rig::put(r.ram,014,{03000,0});
+        r.until(02006,false);
+        const auto begin = r.cpu->timing()->m_now;
+        const auto reads = r.c("bus_accesses");
+        Trace trace(r);
+        r.step();
+        const auto &v = trace.events;
+        const unsigned i = f.cycles;
+        const bool target = (f.op & 077) == 7;
+        const unsigned next = f.fetch && f.op != 011707 ? 02012 : 02010;
+        need(begin == 382*T && v.size() == i + (ps ? 6 : target) &&
+             v[f.fetch].role == Timing::R_PREFETCH && v[f.fetch].address == next &&
+             r.c("bus_accesses")-reads == i - v[i-1].write + (ps ? 3 : target),
+             "VM2 lost sequential fetch before SEL");
+        if (ps) {
+            need(!v[i].width && v[i].role == Timing::R_NONE &&
+                 v[i].strobe == v[i-1].release + f.gap*CLC &&
+                 v[i].release == v[i].strobe + f.width*CLC &&
+                 v[i+1].sync == v[i].release + 9*CLC && v[i+1].address == 040102 &&
+                 v[i+2].address == 040100 && (target || v[i+2].value == next) &&
+                 v[i+3].address == 014 && v[i+4].address == 016 && v[i+5].address == 03000,
+                 "VM2 trace after completed operand");
+            if (f.op == 013700)
+                need(v[2].sync == 460*T && v[2].release == 478*T && v[i+1].value == 024 &&
+                     v.back().release == 686*T, "MOV absolute trace timing");
+            if (f.op == 005716 || f.op == 010716 || f.op == 005216 || f.op == 0110716) {
+                const unsigned offset = i == 3 ? 32 : 0;
+                need(v[i+4].strobe == (594+offset)*T && v[i+4].data == (598+offset)*T &&
+                     v.back().release == (654+offset)*T, "VM2 missed vector DRAM slot");
+            }
+        } else if (target)
+            need(v.back().role == Timing::R_PREFETCH && v.back().address == r.cpu->get_pc(),
+                 "VM2 lost PC target");
+        trace.verify(begin,r.cpu->timing()->m_now,false);
+    }
+}
+
 inline void collisions(const BusReply &dram)
 {
+    // cpu11: MOV #005037,(PC) overwrites the prefetched NOP. Under T
+    // the old word was read, but SEL replaces the read of the new one.
+    for (unsigned ps : {0u,020u}) {
+        Rig r(sync_options, Sampler::create, {012706,040100,000006,012717,005037,000240,0177700}, false, true);
+        r.mmu->bus_reply = &dram;
+        Rig::put(r.ram,0100,{02006,ps});
+        Rig::put(r.ram,014,{03000,0});
+        r.until(02006,false);
+        const auto begin = r.cpu->timing()->m_now;
+        const auto reads = r.c("bus_accesses");
+        Trace trace(r);
+        r.step();
+        const auto &v = trace.events;
+        need(v.size() == (ps ? 9u : 4u) && v[1].address == 02012 && v[1].value == 000240 &&
+             v[2].write && v[2].address == 02012 && v[2].value == 005037 &&
+             r.ram->get_value_word(02012) == 005037 && v[3].sync == v[2].release+4*CLC &&
+             r.c("bus_accesses")-reads == (ps ? 5u : 3u), "MOV to (PC) collision");
+        if (ps)
+            need(!v[3].width && v[3].role == Timing::R_NONE && v[3].release == v[3].sync+3*CLC &&
+                 v[4].sync == v[3].release+9*CLC && v[4].address == 040102 && v[4].value == ps &&
+                 v[5].address == 040100 && v[5].value == 02012 && v[6].address == 014 &&
+                 r.cpu->get_pc() == 03000, "trace replaces (PC) reread");
+        else need(v[3].role == Timing::R_PREFETCH && v[3].address == 02012 &&
+                  v[3].value == 005037 && r.cpu->get_pc() == 02012, "missing (PC) reread");
+        trace.verify(begin,r.cpu->timing()->m_now,false);
+    }
     for (unsigned mode : {0u,1u,2u,3u}) {
         // Write INC R3 over the prefetched NOP, through (PC), one
         // word further ahead, or into the target of the next BR.
@@ -1089,8 +1455,9 @@ inline void boundaries(const BusReply &dram)
         Trace trace(r);
         const auto begin = r.cpu->timing()->m_now;
         r.step();
-        need(r.cpu->get_pc() == 03000 && trace.events.size() == 7 &&
-             trace.events[1].write && trace.events[2].address == 07776, "trace trap order");
+        need(r.cpu->get_pc() == 03000 && trace.events.size() == 8 &&
+             trace.events[1].write && trace.events[2].role == Timing::R_NONE &&
+             trace.events[3].address == 07776, "trace trap order");
         trace.verify(begin,r.cpu->timing()->m_now,false);
     }
     {
@@ -1135,8 +1502,13 @@ inline bool check(std::string &message)
         mixes(dram);
         exceptions(dram);
         idle_fetch(dram);
-        traced_idle(dram);
+        traced_wait(dram);
+        idle_poll(dram);
+        traced_reset(dram);
         traced_halt(dram);
+        traced_rti(dram);
+        traced_transfer(dram);
+        traced_rtt(dram);
         traced_exceptions(dram);
         stack_faults(dram);
         missing_words(dram);
@@ -1144,6 +1516,8 @@ inline bool check(std::string &message)
         refetched_immediate(dram);
         refetched_trap(dram);
         rsel_prefetch(dram);
+        traced_prefix(dram);
+        traced_operands(dram);
         collisions(dram);
         long_tail(dram);
         boundaries(dram);

@@ -28,6 +28,8 @@ COMMAND cpu.tstep(1)
 LOG cpu.bus_clocks
 LOG display.time
 LOG ram.value16($4004,$4005)
+# WAIT is queued. Its discarded A+2 DIN is the last CPU access.
+LOG cpu.bus_accesses
 COMMAND cpu.go()
 WAITFOR display.frame == _1, _100
 COMMAND cpu.pause()

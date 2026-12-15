@@ -1190,7 +1190,7 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
 
 //----------------------- Everything else -------------------------------//
 
-bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
+bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace)
 {
     // Branches
     if ((command & 0177400) >= 0000400 && (command & 0177400) <= 0003400) {
@@ -1251,7 +1251,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
         push(context.R[r]);
         if (m_abort) return true;
         context.R[r] = context.R[PDP11::REG_PC];
-        context.R[PDP11::REG_PC] = target;
+        if (!trace || !trace_jsr_link()) context.R[PDP11::REG_PC] = target;
         return true;
     }
 
@@ -1467,9 +1467,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles)
         if (m_abort && has_console) return true;
         load_psw_return(psw);
         if (vm1_console) vm1_leave_console_psw();
-        // RTT defers the trace trap until after the next instruction. That
-        // happens by itself: the trace of an instruction is taken from T at its
-        // start. ВМ1 (описание кристалла, микрокод 6A): RTT кончается выборкой
+        // ВМ1 (описание кристалла, микрокод 6A): RTT кончается выборкой
         // следующей команды без опроса прерываний - ни запрос, ни ловушка
         // трассировки между RTT и этой командой не встают
         if (vm1_console) m_no_poll = true;
@@ -1726,7 +1724,7 @@ unsigned int pdp11core::execute()
     if (!handled && !m_abort) {
         handled = execute_double(command, cycles);
         if (!handled) handled = execute_single(command, cycles);
-        if (!handled) handled = execute_misc(command, cycles);
+        if (!handled) handled = execute_misc(command, cycles, trace);
     }
     if (vm3 && m_psw_written && !m_abort) context.PSW = m_psw_value;
     // ВМ2 и ВМ3, как PDP-11: разряд T, поставленный командой RTI, даёт
@@ -1735,6 +1733,9 @@ unsigned int pdp11core::execute()
     // ВМ1 так же: RTI кончается опросом прерываний (микрокод 2F-11), а RTT
     // и STEP - без него
     if ((vm3 || has_console || vm1_console) && command == 0000002 && get_flag(PDP11::F_T) && !context.halt_mode) trace = true;
+    // ВМ2: RTT подавляет и старый T. Следующая команда сама прочитает
+    // восстановленный T, поэтому m_no_trace для неё не ставим.
+    if (has_console && command == 0000006) trace = false;
     // Команда-ловушка (BPT, IOT, EMT, TRAP) ловушку трассировки за собой не
     // тянет (у ВМ3 тест 101 FKABD0, у ВМ2 - 060 теста 791404 диска ФОДОС:
     // RTT, затем IOT)
@@ -1746,7 +1747,8 @@ unsigned int pdp11core::execute()
     // ВМ2: HALT уже сохранил T в КРСП и принял пультовый вектор.
     // Повторного входа через 014 по T прерванной программы нет.
     if (command == 0000000 && vm2_sel()) trace = false;
-    if (f11 && context.halted) trace = false;
+    // ВМ2 остаётся в WAIT до прерывания. T сохраняется в кадре прерывания.
+    if ((has_console || f11) && context.halted) trace = false;
 
     if (m_abort) {
         cycles += C_TRAP;

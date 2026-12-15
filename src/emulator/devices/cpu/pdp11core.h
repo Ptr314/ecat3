@@ -221,7 +221,7 @@ protected:
 
     bool execute_single(uint16_t command, unsigned int & cycles);
     bool execute_double(uint16_t command, unsigned int & cycles);
-    bool execute_misc(uint16_t command, unsigned int & cycles);
+    bool execute_misc(uint16_t command, unsigned int & cycles, bool trace);
 
 public:
     // Where execution begins after INIT, for the ВМ2 test rigs and the ВМ3;
@@ -279,6 +279,9 @@ public:
     // Software FIS starts bus activity before entering the console,
     // without reporting a HALT request to the debugger.
     virtual void on_fis_entry() {}
+
+    // A traced JSR can enter 014 before the target replaces the link.
+    virtual bool trace_jsr_link() const { return false; }
 
     // Процессор взял ловушку или прерывание через вектор, или вошёл в
     // пультовый режим по запросу (vector = TRAP_HALT, вне 16 разрядов; равен

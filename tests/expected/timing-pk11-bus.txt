@@ -37,13 +37,13 @@
 [ram.value16] &000200: &000000
 [cpu.halt_mode] &000000
 [cpu.bus_clocks] 12927 0 12927 0
-[cpu.bus_clocks] 13966 0 13967 0
+[cpu.bus_clocks] 13961 0 13961 0
 [pic.irr] 1
-[cpu.bus_clocks] 14080 0 14080 0
-[cpu.bus_clocks] 14144 0 14144 0
+[cpu.bus_clocks] 14072 0 14072 0
+[cpu.bus_clocks] 14136 0 14136 0
 [mmu.virq_req] 1
 [cpu.iako_count] 0
-[cpu.bus_clocks] 14383 0 14383 0
+[cpu.bus_clocks] 14375 0 14375 0
 [cpu.iako_timeouts] 1
 [cpu.pc] &001446
 [cpu.cpc] &004010

@@ -478,9 +478,12 @@ void k1801vm1::virq_acknowledged(unsigned int vector)
 
 void k1801vm1::bus_init()
 {
+    if (m_bus_sync) {
+        live_discard_fetch();
+        return;
+    }
     i_init.change(1);
-    if (m_bus_sync) live.init = true;
-    else i_init.change(0);
+    i_init.change(0);
 }
 
 void k1801vm1::set_halt_mode(bool state)

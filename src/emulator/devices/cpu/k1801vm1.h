@@ -40,6 +40,7 @@ public:
     virtual void on_virq_ack(uint16_t vector) override;
     virtual void on_bus_init() override;
     void on_fis_entry() override;
+    bool trace_jsr_link() const override;
     virtual void on_trap(unsigned int vector, uint16_t pc) override;
 };
 
@@ -117,7 +118,8 @@ private:
         unsigned count = 0, next = 0, pc = 0, clocked = 0;
         unsigned repeat = 0; // stream positions that read the same literal again
         uint64_t origin = 0;
-        bool decoded = false, fault = false, standalone = false, init = false;
+        unsigned init_edge = 0;
+        bool decoded = false, fault = false, standalone = false;
         bool console_entry = false;
     } live;
     unsigned m_bus_reads = 0, m_bus_writes = 0;
@@ -126,6 +128,10 @@ private:
     void live_begin(unsigned form);
     void live_stream(const Fetch &f);
     void live_trap(unsigned vector);
+    void live_read_sel(unsigned gap, unsigned width);
+    void live_discard_fetch();
+    void live_init_to(unsigned offset);
+    void live_trace_sel(unsigned gap, unsigned width);
     void live_console_entry(bool fis);
     void live_prefix(bool finish, bool one_word = false);
     void live_repeat_fetch();
@@ -136,6 +142,7 @@ private:
     unsigned live_cycle(unsigned address, unsigned width, bool write, unsigned value,
                         bool continuation, unsigned role, bool speculative = false);
     Fetch live_fetch(unsigned address, unsigned role);
+    bool live_trace_transfer();
     bool live_tail();
     unsigned finish_live(unsigned legacy);
     static uint16_t vm2_console_form(uint16_t w);
