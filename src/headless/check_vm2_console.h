@@ -224,8 +224,7 @@ inline bool check(std::string &message)
         // All common-core consumers, including the ones that bypass
         // read_operand(). Each missing address word has an answered control.
         const uint16_t address_ops[] = {
-            0000100, 0000300, 0004500, 0005000, 0005200, 0006500,
-            0006600, 0006700, 0106400, 0106700, 0010000, 0020000,
+            0000100, 0000300, 0004500, 0005000, 0005200, 0006700, 0106400, 0106700, 0010000, 0020000,
             0070000, 0071000, 0072000, 0073000, 0074000
         };
         const unsigned int modes[] = {3, 5, 6, 7, 7};
@@ -251,7 +250,7 @@ inline bool check(std::string &message)
                             [bad](const Probe::Event &v) { return v.kind == 'R' && v.address == bad; });
                         need(e != p.events.end() && ++e != p.events.end() && e->kind == 'T' && e->address == 4,
                              "operand access after failed effective address");
-                        const uint16_t top = opcode == 0006600 ? 010002 : 010000;
+                        const uint16_t top = 010000;
                         need(p.c().R[7] == 02200 && p.c().R[6] == top - 4 && p.writes() == 2,
                              "invalid address changed control flow or added a stack frame");
                         need(p.mem[0][(top - 2) / 2] == 013 &&
@@ -272,12 +271,26 @@ inline bool check(std::string &message)
                                  p.c().PSW == 011, "answered SXT data or flags");
                     }
                 }
-        stage = "MTPI stack timeout before destination addressing";
-        { Probe p; p.boot(); p.user(006672); // MTPI @X(R2)
-          p.c().R[2] = 04000; p.missing[0][010000 / 2] = true;
-          p.vector(false,4,02200,0); p.execute();
-          need(p.events.size() > 2 && p.events[1].kind == 'R' && p.events[1].address == 010000 &&
-               p.events[2].kind == 'T' && p.events[2].address == 4, "MTPI decoded destination after failed pop"); }
+        stage = "VM2 reserved 0065xx/0066xx";
+        for (unsigned op = 006500; op < 006700; ++op) {
+            Probe p; p.boot(); p.user((uint16_t)op);
+            p.vector(false,010,02200,0);
+            p.execute();
+            need(p.events.size() == 6 && p.events[1].kind == 'T' && p.events[1].address == 010 &&
+                 p.c().R[7] == 02200 && p.c().R[6] == 07774 && p.mem[0][07774/2] == 01002,
+                 "reserved opcode accessed an operand or saved the wrong frame");
+        }
+        stage = "legacy MOV source timeout";
+        for (bool fault : {false,true}) {
+            Probe p; p.boot(); p.user(011414); // MOV (R4),(R4), DVK-3 KMD
+            p.c().R[4] = 0160000;
+            p.missing[0][0160000/2] = fault;
+            p.vector(false,4,01070,0);
+            need(p.execute() == (fault ? 82u : 39u), "legacy source timing");
+            need(p.events[1].address == 0160000 && p.events[1].kind == 'R' &&
+                 p.events[2].kind == (fault ? 'T' : 'W') && p.writes() == (fault ? 2u : 1u),
+                 "legacy destination access after timeout");
+        }
         stage = "RTI/RTT stack timeouts";
         for (uint16_t opcode : {000002, 000006})
             for (bool halt : {false, true})

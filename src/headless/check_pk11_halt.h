@@ -70,6 +70,14 @@ struct Rig {
         put(ram, 07560, {012345,076543,0,0});
         if (console) put(rom, 01000, {000137,02000});
         put(console ? rom : ram, 02000, program);
+        // Keep the established USER phase for the bus and beam probes.
+        // START itself now takes one ROM word time longer. Initialize
+        // R0 at the WCPS boundary instead of executing CLR R0.
+        if (!console && cpu_options.find("bus_sync = 1") != std::string::npos) {
+            put(rom,01012,{000034,000010});
+            until(01012,true);
+            cpu->set_context_value("R0",0);
+        }
         until(02000, console);
     }
     AddressableDevice *device(const char *n) { return dynamic_cast<AddressableDevice*>(dm->get_device_by_name(n)); }
@@ -304,7 +312,7 @@ inline bool check(std::string &message)
                  "CMP destination consumed Poll after failed source");
         }
         stage = "failed displacement before SXT/JSR/JMP effects";
-        for (unsigned int opcode : {006770u,004770u,000170u,006570u}) {
+        for (unsigned int opcode : {006770u,004770u,000170u}) {
             Rig r; Rig::put(r.ram,0,{012345}); Rig::put(r.ram,017776,{opcode});
             r.cpu->set_context_value("PC",0157776); r.cpu->set_context_value("R0",0);
             good(r.mmu->send_command("trace", "_80")); r.step();

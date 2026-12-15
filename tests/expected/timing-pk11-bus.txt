@@ -1,23 +1,23 @@
 [cpu.bus_clocks] 41 0 41 0
-[cpu.bus_clocks] 63 0 62 0
-[cpu.bus_clocks] 103 0 102 0
-[cpu.bus_clocks] 131 0 127 0
+[cpu.bus_clocks] 71 0 70 0
+[cpu.bus_clocks] 111 0 110 0
+[cpu.bus_clocks] 139 0 135 0
 [mmu.reads] 2
 [mmu.writes] 2
 [ram.value16] 2: 2
-[cpu.bus_clocks] 165 0 165 0
-[cpu.bus_clocks] 199 0 199 0
+[cpu.bus_clocks] 173 0 173 0
+[cpu.bus_clocks] 207 0 207 0
 [cpu.registers] R0=000001 R1=040002 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001026 PSW=000205
 [cpu.timeouts] 0
-[cpu.bus_clocks] 231 0 231 0
-[cpu.bus_clocks] 263 0 262 0
-[cpu.bus_clocks] 311 0 310 0
-[cpu.bus_clocks] 347 0 343 0
+[cpu.bus_clocks] 239 0 239 0
+[cpu.bus_clocks] 271 0 270 0
+[cpu.bus_clocks] 319 0 318 0
+[cpu.bus_clocks] 355 0 351 0
 [mmu.reads] 8
 [mmu.writes] 4
 [ram.value16] 2: 2
-[cpu.bus_clocks] 391 0 391 0
-[cpu.bus_clocks] 455 0 455 0
+[cpu.bus_clocks] 399 0 399 0
+[cpu.bus_clocks] 463 0 463 0
 [mmu.hr] 0 0 0 8 0 0 0 0
 [mmu.register_writes] 1
 [cpu.timeouts] 1
@@ -26,9 +26,9 @@
 [cpu.timeouts] &000002
 [cpu.timeout_address] &162000
 [cpu.bus_accesses] 46 6
-[cpu.bus_clocks] 875 0 875 0
+[cpu.bus_clocks] 947 0 947 0
 [cpu.bus_accesses] 685 166
-[cpu.bus_clocks] 12383 0 12375 0
+[cpu.bus_clocks] 11181 0 11175 0
 [cpu.pc] &001026
 [ram.value16] &000004: &000002
 [cpu.registers] R0=005204 R1=040512 R2=040004 R3=000000 R4=000006 R5=000000 SP=000000 PC=040512 PSW=000200
@@ -36,14 +36,14 @@
 [cpu.timeouts] &000002
 [ram.value16] &000200: &000000
 [cpu.halt_mode] &000000
-[cpu.bus_clocks] 12927 0 12927 0
-[cpu.bus_clocks] 13961 0 13961 0
+[cpu.bus_clocks] 11735 0 11735 0
+[cpu.bus_clocks] 12769 0 12769 0
 [pic.irr] 1
-[cpu.bus_clocks] 14072 0 14072 0
-[cpu.bus_clocks] 14136 0 14136 0
+[cpu.bus_clocks] 12880 0 12880 0
+[cpu.bus_clocks] 12944 0 12944 0
 [mmu.virq_req] 1
 [cpu.iako_count] 0
-[cpu.bus_clocks] 14375 0 14375 0
+[cpu.bus_clocks] 13186 0 13186 0
 [cpu.iako_timeouts] 1
 [cpu.pc] &001446
 [cpu.cpc] &004010

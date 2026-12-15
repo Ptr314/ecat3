@@ -389,12 +389,13 @@ HFBUF=177130 (HDCBUF в `P16HDC.MAC`), через перехват USER, апп�
 | Путь | Размер | SHA-256 | Назначение |
 |---|---|---|---|
 | `sf001.dsk` | 839680 | `27d4c174057005eb7c922c6a5a3c73c53b1475d827efefdc942e21bdfecabb7e` | 82 дорожки, RT11SJ, DIR, KEY100, FLOP |
-| `SOUZ-NEON_ASPEKT_GAMES_.dsk` | 819200 | `3fc5ad2404cfe5a79f3f0bf64c3f517622b9fbf092342e70f3114cfd998f0417` | RT11SJ, PAL, VD, TETRIS, PCRW |
+| `SOUZ-NEON_ASPEKT_GAMES_.dsk` | 819200 | `3fc5ad2404cfe5a79f3f0bf64c3f517622b9fbf092342e70f3114cfd998f0417` | RT11SJ, MEMSUP, PAL, VD, TETRIS, PCRW |
 | `SOUZ-NEON_DEMO_.dsk` | 819200 | `0d93dc08d71fb1f60d53fa8dc756e2726cbcccd608404066c8115f8669272523` | RT11SJ, DEMO, MSC, SNC, CLK |
 | `disk images/Work.dsk` | 819200 | `6d756dcef268a5ce40eb8a11e16449f8b2286ca5921852f64d174e89f6b1f50a` | обслуживание HD, сценарий HDINIT |
 | `SOUZ-NEON_SYSTEM_0B_IMG.DSK` | 819200 | `0860998310afb34c4645006122ea0081e58898e2a52dc6c329a15ae55d2d8c9a` | HDINIT, установка на HD1 и HD2, дополнительные файлы для FD1 |
+| `NeonIoscan/System-ioscan.dsk` | 839680 | `0dacc267fa634764427610cfbcf41e9e722cc3a4497e590e7bfd7c10850b3dc6` | RT11SJ, IOSCAN для [обязательной проверки S18](souz-neon-checks.md#diagnostics) |
 
-CRC-32 (обычный zlib) первых 512 байт у всех пяти F18EE809 hex. Для sf001 блоки 1,9,10,19,20 дают 6550251B, AD0A4027, 575DAC73, B2AA7578, B2AA7578. Для DEMO — 5904D9BB, A6944C08, A6944C08, 764F1A93, 3F6B1AC0. Проверять и второй блок, поскольку совпадение первого не гарантирует выбор нужного файла. Не считать любой образ АСПЕКТ системным.
+CRC-32 (обычный zlib) первых 512 байт у всех шести F18EE809 hex. Для sf001 блоки 1,9,10,19,20 дают 6550251B, AD0A4027, 575DAC73, B2AA7578, B2AA7578. Для DEMO и System-ioscan — 5904D9BB, A6944C08, A6944C08, 764F1A93, 3F6B1AC0. Эти два образа различать по длине, SHA-256 и каталогу RT-11. Не считать любой образ АСПЕКТ системным.
 
 ### Б9.1. Сквозная проверка MFM
 

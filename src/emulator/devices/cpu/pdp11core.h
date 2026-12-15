@@ -255,6 +255,8 @@ public:
     // На плате никто не отвечает на безадресное подтверждение VIRQ.
     // У отвеченного вектора значение 0 допустимо и отдельно от этого флага.
     bool virq_no_reply = false;
+    // Synchronous VM2 bus semantics for operand writes and JSR SP.
+    bool vm2_bus_sync = false;
 
     // Что отдаёт процессору безадресное чтение - регистр начального пуска
     // платы. Пультовая команда 000020 кладёт его в R0: у ДВК-3 это 140000 и
@@ -393,6 +395,8 @@ public:
     bool m_last_taken = false;          // a branch or SOB whose condition held
     bool m_last_iako = false;           // LAST_INTERRUPT: a vectored one, with IAKO
     bool m_last_iako_timeout = false;
+    // Synchronous VM2 only. Bits 0..2 as in m_irq_seen, 3 HALT, 4 valid, 5 RESET refill.
+    uint8_t m_bus_poll = 0;
     unsigned int m_iako_count = 0;
     unsigned int m_iako_timeouts = 0;
     // ВМ2: ASH/ASHC - сколько шагов сдвига сделал кристалл (влево n - n,

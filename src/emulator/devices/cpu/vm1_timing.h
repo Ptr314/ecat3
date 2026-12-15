@@ -93,7 +93,7 @@ public:
     // (Alex_K's BR tests: TR4+RTI against BPT+RTI, 116-125 on both УК-НЦ
     // processors and both machines, in the clocks of each processor)
     static const int VM2_BUS_TIMEOUT = 118;
-    // Initial VM2 model: the entire unanswered IAKO window, in CLC clocks.
+    // Batch VM2 model: the entire unanswered IAKO window, in CLC clocks.
     // 64 f1 periods; independent of the ordinary bus-error template's extra.
     static const int VM2_IAKO_TIMEOUT = 128;
 
@@ -127,13 +127,16 @@ public:
         bool data_read = false, data_free = true, prefetched = false;
         bool refetch = false, reread = false, after_src = false;
         bool pc_dest = false, pc_src = false, pc_dread = false;
+        bool live_jump = false, live_overlap = false, after_write = false;
+        uint8_t pc_restart = 0; // source data step after -(PC) or @-(PC)
         unsigned last_read = 0;
         Step step() const {
             Step s = steps[i];
+            if (pc_restart && !i) s.role = R_PREFETCH; // discarded A+2
             if (form == F2_MARK && i == 1) s.role = R_DATA;
             return s;
         }
-        void begin(const Vm1BusTiming &bus, unsigned f);
+        void begin(const Vm1BusTiming &bus, unsigned f, bool live = false);
         void issue(const Vm1BusTiming &bus);
         // Caller sets t to the actual release (both halves for DATIO).
         // Returns the gap to a compulsory extra read, or zero.
@@ -253,7 +256,8 @@ public:
     uint8_t m_flags2 = 0;       // ВМ2: F2_* of the last form
     // F2_REFETCH: the last form wrote the word it had already fetched as the
     // next opcode, and the next instruction fetches it again
-    enum { F2_LAST_DATA_READ = 1, F2_PREV_DATA_FREE = 2, F2_REFETCH = 4 };
+    enum { F2_LAST_DATA_READ = 1, F2_PREV_DATA_FREE = 2, F2_REFETCH = 4,
+           F2_DECODED = 8, F2_BUFFER_FULL = 16 };
 
 private:
     enum { MAX_ACCESSES = 16 };

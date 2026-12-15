@@ -218,6 +218,7 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
     m_bus_sync = read_confg_value(cd, "bus_sync", false, false);
     if (m_bus_sync && (!m_timing_vm2 || m_family != PDP11_FAMILY_1801VM2))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "bus_sync requires 1801vm2 timing = vm2");
+    core->vm2_bus_sync = m_bus_sync;
     m_timing_vm3 = (timing == "vm3");
     // Через сколько тактов CLC память отвечает на DIN/DOUT (timing = vm3).
     // Ответ ДОЗУ МС1201.04 даёт КР1801ВП1-119 (D14, ERPLY через D38/D40),
@@ -261,6 +262,7 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
 
 void k1801vm1::reset(bool cold)
 {
+    m_reset_fall = 0;
     i_init.change(0); // INIT is inactive before the first RESET pulse.
     CPU::reset(cold);
     // Сам режим выставит ядро в core->reset(), на первом же execute(): пуск
@@ -330,13 +332,21 @@ void k1801vm1::save_state(StateWriter &w)
             w.u("timing_kind", m_timing->m_kind2);
             w.u("timing_flags", m_timing->m_flags2);
             if (m_bus_sync) {
+                if (core->m_bus_poll) w.u("bus_poll", core->m_bus_poll);
+                if (!m_evnt_armed) w.b("evnt_armed", false);
+                if (m_opcode.valid && m_opcode.early_poll) w.u("fetch_poll", m_opcode.early_poll);
                 w.u("bus_reads", m_bus_reads);
                 w.u("bus_writes", m_bus_writes);
                 w.b("fetch_valid", m_opcode.valid);
                 w.b("fetch_halt", m_opcode.halt);
                 w.b("fetch_timeout", m_opcode.timeout);
+                if (m_opcode.valid && m_opcode.abort_sel) w.b("fetch_abort", true);
+                if (m_opcode.valid && m_opcode.hold_cpc) w.b("fetch_hold_cpc", true);
                 w.u("fetch_address", m_opcode.address);
                 w.u("fetch_word", m_opcode.word);
+                if (m_opcode.valid && m_opcode.buffered) w.u("fetch_buffered", m_opcode.buffered);
+                if (m_opcode.valid && m_opcode.init_delay) w.u("fetch_init_delay", m_opcode.init_delay);
+                if (m_reset_fall) w.n64("reset_fall", m_reset_fall);
             }
         }
     }
@@ -409,16 +419,29 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
             m_timing->m_kind2 = (uint8_t)(kind < 3 ? kind : 0);
             unsigned int flags = Vm1BusTiming::F2_PREV_DATA_FREE;
             r.u("timing_flags", flags);
-            m_timing->m_flags2 = (uint8_t)(flags & 7);
+            m_timing->m_flags2 = (uint8_t)(flags & (m_bus_sync ? 31 : 7));
             if (m_bus_sync) {
                 m_opcode = Fetch();
+                core->m_bus_poll = 0;
+                r.u("bus_poll", core->m_bus_poll);
+                m_evnt_armed = true;
+                r.b("evnt_armed", m_evnt_armed);
+                r.u("fetch_poll", m_opcode.early_poll);
+                m_opcode.early_poll &= 31;
                 r.u("bus_reads", m_bus_reads);
                 r.u("bus_writes", m_bus_writes);
                 r.b("fetch_valid", m_opcode.valid);
                 r.b("fetch_halt", m_opcode.halt);
                 r.b("fetch_timeout", m_opcode.timeout);
+                r.b("fetch_abort", m_opcode.abort_sel);
+                r.b("fetch_hold_cpc", m_opcode.hold_cpc);
                 r.u("fetch_address", m_opcode.address);
                 r.u("fetch_word", m_opcode.word);
+                r.u("fetch_buffered", m_opcode.buffered);
+                m_opcode.buffered &= 0x1ffff;
+                r.u("fetch_init_delay", m_opcode.init_delay);
+                m_reset_fall = 0;
+                r.n64("reset_fall", m_reset_fall);
                 m_opcode.address &= 0xffff;
                 m_opcode.word &= 0xffff;
             }
@@ -489,6 +512,9 @@ void k1801vm1::bus_init()
 void k1801vm1::set_halt_mode(bool state)
 {
     if (m_bus_sync && !reset_mode) {
+        if (state && live.hold_cpc && !live.fault && !m_halt_before &&
+            (!core->m_last_command || (core->m_last_command & 0177740) == 0075000))
+            core->get_context()->console_pc = (uint16_t)live.pc;
         // MFUS/MTUS select USER for data alone. START/STEP discard a
         // console stream word before the target in the restored map.
         if (!state && live.decoded && !live.fault)
@@ -513,8 +539,16 @@ void k1801vm1::note_timeout(unsigned int address)
 std::vector<DeviceFieldInfo> k1801vm1::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = CPU::get_device_fields();
-    if (m_bus_sync)
+    if (m_bus_sync) {
+        r.push_back({"fetch_buffered", "VM2 second ready word, bit 16 valid", false});
+        r.push_back({"fetch_poll", "VM2 priority sample during preceding DOUT", false});
+        r.push_back({"fetch_abort", "VM2 required fetch pending timeout SEL", false});
+        r.push_back({"fetch_hold_cpc", "VM2 target DIN inhibited the CPC update", false});
+        r.push_back({"evnt_armed", "VM2 EVNT latch ready for the next edge", false});
+        r.push_back({"bus_poll", "VM2 sampled IRQ2/IRQ3/VIRQ/HALT, bit 4 valid, bit 5 RESET refill", false});
         r.push_back({"bus_accesses", "VM2 answered reads and writes including prefetch", false});
+        r.push_back({"fetch_init_delay", "Pending INIT after PC source reread (CLC from release)", false});
+    }
     if (m_timing_vm2)
         r.push_back({"bus_clocks", "VM2 elapsed CLC and bus anchor CLC (low, high 32 bits each)", false});
     r.push_back({"timeouts",        "Number of bus timeouts since start",       false});
@@ -554,6 +588,35 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
 {
     out.numeric = true;
     out.width = 16;
+    if (field == "fetch_buffered" && m_bus_sync) {
+        out.width = 32;
+        out.values = {m_opcode.valid ? m_opcode.buffered : 0u};
+        return true;
+    }
+    if (field == "fetch_poll" && m_bus_sync) {
+        out.values = {m_opcode.valid ? unsigned(m_opcode.early_poll) : 0u};
+        return true;
+    }
+    if (field == "fetch_abort" && m_bus_sync) {
+        out.values = {unsigned(m_opcode.valid && m_opcode.abort_sel)};
+        return true;
+    }
+    if (field == "fetch_hold_cpc" && m_bus_sync) {
+        out.values = {unsigned(m_opcode.valid && m_opcode.hold_cpc)};
+        return true;
+    }
+    if (field == "evnt_armed" && m_bus_sync) {
+        out.values = {unsigned(m_evnt_armed)};
+        return true;
+    }
+    if (field == "bus_poll" && m_bus_sync) {
+        out.values = {unsigned(core->m_bus_poll)};
+        return true;
+    }
+    if (field == "fetch_init_delay" && m_bus_sync) {
+        out.values = {m_opcode.valid ? unsigned(m_opcode.init_delay) : 0u};
+        return true;
+    }
     if (field == "bus_accesses" && m_bus_sync) {
         out.width = 32;
         out.values = {m_bus_reads, m_bus_writes};
@@ -695,9 +758,18 @@ void k1801vm1::set_context_value(const std::string &name, unsigned int value)
     pdp11context * c = core->get_context();
 
     if (name == "PC") {
+        if (m_reset_fall) {
+            m_reset_fall = 0;
+            i_init.change(0);
+            core->cancel_reset();
+        }
         c->R[PDP11::REG_PC] = (uint16_t)value;
         m_opcode.valid = false;
-        if (m_bus_sync) m_timing->drop_refetch();
+        if (m_bus_sync) {
+            m_timing->drop_refetch();
+            m_timing->m_flags2 &= ~(Vm1BusTiming::F2_DECODED | Vm1BusTiming::F2_BUFFER_FULL);
+            core->m_bus_poll = 0;
+        }
     }
     else if (name == "SP")
         c->R[PDP11::REG_SP] = (uint16_t)value;
@@ -820,7 +892,7 @@ void k1801vm1::interface_callback(unsigned int callback_id, unsigned int new_val
         break;
     case CALLBACK_IRQ2:
         if (active && (old_value & 1) != 0) m_irq2_edges++;
-        core->set_irq2(active);
+        if (!m_bus_sync) core->set_irq2(active);
         break;
     case CALLBACK_IRQ3:
         core->set_irq3(active);
@@ -890,6 +962,8 @@ unsigned int k1801vm1::execute()
             m_timing->restart_vm2((clc | 1) * Vm1BusTiming::TICKS_PER_CLOCK);
         }
         core->reset();
+        m_evnt_armed = true;
+        core->m_bus_poll = 0;
         // A board with no IAKO responder holds VIRQ as a level, including
         // across DCLO. Reset must not consume it without an acknowledge.
         if (core->virq_no_reply) core->set_virq((i_virq.value & 1) == 0, (uint16_t)i_vector.value);
@@ -919,6 +993,7 @@ unsigned int k1801vm1::execute()
     if (m_bus_sync) {
         live = Live();
         live.origin = m_timing->m_now;
+        if (m_timing->m_flags2 & Vm1BusTiming::F2_REFETCH) live_refetch();
     }
     unsigned int cycles = core->execute();
     if (vm1_timed) {
@@ -939,7 +1014,17 @@ unsigned int k1801vm1::execute()
             m_timing->wait_begun();
         }
     }
-    if (m_bus_sync) cycles = finish_live(cycles);
+    if (m_bus_sync) {
+        cycles = finish_live(cycles);
+        if (i_irq2.linked) live_clock_to(cycles);
+        // PC1 advances on the opcode fetch. The console freezes these
+        // copies on HALT entry, before fetching the monitor's first word.
+        auto *ctx = core->get_context();
+        if (!ctx->halt_mode) {
+            ctx->console_pc = (uint16_t)(core->get_pc() + (m_opcode.valid && !m_opcode.timeout && !m_opcode.hold_cpc ? 2 : 0));
+            ctx->console_psw = ctx->PSW & 0377;
+        }
+    }
     else if (m_timing) cycles = timed_cycles(cycles);
     else if (m_timing_vm3) cycles = vm3_cycles(cycles);
     else if (core->bus_extra != 0) {

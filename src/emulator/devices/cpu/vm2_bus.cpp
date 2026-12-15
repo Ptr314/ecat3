@@ -8,13 +8,129 @@
 namespace {
 using Timing = Vm1BusTiming;
 const unsigned CLC = Timing::TICKS_PER_CLOCK;
+
+// cpu11 priority test, relative to the current instruction's bus epoch.
+// Zero means no test at this step. DIN itself is a valid sampling edge.
+unsigned priority_edge(const Timing::Vm2Plan &p, uint16_t op, unsigned shift)
+{
+    const unsigned f = p.form;
+    const auto step = p.step();
+    const bool first = !p.i;
+    const bool last = p.i+1 == p.n;
+    const bool mtps = f >= Timing::F2_SINGLE + 26*16 && f < Timing::F2_SINGLE + 27*16;
+    if (first && (f == Timing::F2_BR_TAKEN || f == Timing::F2_BR_NOT))
+        return p.strobe;
+    // MARK tests priority at IA46, one address cycle later than SOB.
+    if (first && f == Timing::F2_MARK)
+        return p.strobe + (p.after_write ? 14 : 16)*CLC;
+    if (first && (f == Timing::F2_SOB_TAKEN || f == Timing::F2_SOB_NOT ||
+                  f == Timing::F2_RTS))
+        return p.strobe + (p.after_write ? 6 : 8)*CLC;
+
+    if (step.role == Timing::R_PREFETCH) {
+        unsigned delay;
+        if (first && ((last && (f < Timing::F2_JMP ||
+            f == Timing::F2_CC_CLEAR || f == Timing::F2_CC_SET)) ||
+            ((f < Timing::F2_EIS || f == Timing::F2_XOR+1) && (f & 15) == 1 &&
+             (f >= Timing::F2_SINGLE || ((f >> 4) & 15) < 2)))) {
+            delay = Timing::tail2_of(f);
+            if ((op & 0176000) == 0072000) delay += shift * Timing::VM2_SHIFT_CLOCKS;
+        } else if (!first && f < Timing::F2_SINGLE && (f & 15) < 2 && (last || p.i+2 == p.n)) {
+            // The source extension or DATI precedes the sequential fetch.
+            return p.strobe;
+        } else if ((p.i+2 == p.n || (p.i+3 == p.n && p.steps[p.i+2].role == Timing::R_PREFETCH)) &&
+                   f < Timing::F2_JMP && !mtps &&
+                   p.steps[p.i+1].role == Timing::R_DATA && !p.pc_src &&
+                   !p.pc_restart && !(f >= Timing::F2_EIS && f < Timing::F2_XOR)) {
+            const bool reg_src = f < Timing::F2_SINGLE && ((f >> 4) & 15) < 2;
+            // Only the first prefetch overlaps the previous DOUT.
+            delay = reg_src || f >= Timing::F2_XOR || (first && p.after_write) ? 8 : 6;
+        } else return 0;
+        if (first && p.after_write && delay >= 2) delay -= 2;
+        return p.strobe + delay * CLC;
+    }
+    if (step.role != Timing::R_DATA) return 0;
+    if (f >= Timing::F2_JSR && f < Timing::F2_RTS && step.kind == Timing::K_WRITE)
+        return p.strobe + 2*CLC;
+    if (p.i && (f < Timing::F2_EIS || (f >= Timing::F2_XOR && f < Timing::F2_JMP)) &&
+        !mtps && (last || (p.i+2 == p.n && p.steps[p.i+1].role == Timing::R_PREFETCH))) {
+        if (p.steps[p.i-1].role == Timing::R_PREFETCH ||
+            (f < Timing::F2_SINGLE && (f & 15) < 2 && !last)) return 0;
+        // IA14/54 after pointer or index, or IA14 after a source read.
+        const bool source = f < Timing::F2_SINGLE && ((f >> 4) & 15) >= 2 &&
+            p.steps[p.i-1].role == Timing::R_DATA && (f & 15) >= 2 &&
+            ((f & 15) < 6 || (f & 15) == 7 || (f & 15)/2 == 4 || (f & 15)/2 == 6);
+        return p.t + (source ? 8 : 4)*CLC;
+    }
+    return 0;
+}
+}
+
+// Poll once at the point where the VM2 commits the prefetched RESET.
+// An accepted interrupt must go through normal entry instead. A request
+// raised by INIT itself cannot retroactively cancel the instruction.
+bool K1801VM1Core::accept_reset()
+{
+    if (m_abort || m_step_pending || (context.PSW & PDP11::F_T)) return false;
+    const uint8_t now = (is_irq2 ? 1 : 0) | (is_irq3 ? 2 : 0) | (is_virq ? 4 : 0);
+    const bool masked = (context.PSW & PDP11::F_MASK) != 0;
+    if ((is_aclo && !(masked && context.halt_mode)) ||
+        (vm2_sel() ? (m_bus_poll ? (m_bus_poll & 8) != 0 : halt_pin) && !context.halt_mode : is_halt_req) ||
+        (!masked && (m_bus_poll ? (m_bus_poll & 7) : (now & m_irq_seen)))) return false;
+    m_irq_seen = now;
+    m_no_poll = true;
+    return true;
 }
 
 void k1801vm1::live_advance(unsigned offset)
 {
+    while (live.poll_at) {
+        // EVNT goes through an extra f1 latch. It is not wired on PK-11.
+        if (i_irq2.linked && !live.evnt_sampled && offset + 2*CLC >= live.poll_at) {
+            live_clock(live.poll_at > 2*CLC ? live.poll_at - 2*CLC : 0);
+            live.evnt = core->evnt();
+            live.evnt_sampled = true;
+        }
+        if (live.poll_at > offset) break;
+        live_clock(live.poll_at);
+        core->sample_pins(live.evnt);
+        live.evnt_sampled = false;
+        if (live.plan.form != Timing::F2_WAIT) {
+            live.poll_at = 0;
+            break;
+        }
+        live.poll_at += 4*CLC;
+        m_timing->m_wait_poll = m_timing->m_start + live.poll_at;
+        if (core->waiting_request()) live.poll_at = 0;
+    }
+    live_clock(offset);
+}
+
+void k1801vm1::live_clock(unsigned offset)
+{
     const uint64_t at = m_timing->m_start + offset;
     if (at <= live.origin) return;
     const unsigned offset_clc = (unsigned)((at - live.origin) / CLC);
+    live_clock_to(offset_clc);
+}
+
+void k1801vm1::live_clock_to(unsigned offset_clc)
+{
+    // EVNT is an edge detector clocked by f1, unlike HALT and VIRQ.
+    // Only split at f1 when a board actually connects the pin.
+    if (i_irq2.linked) {
+        unsigned edge = live.clocked + 1;
+        if (!((live.origin / CLC + edge) & 1)) ++edge;
+        for (; edge <= offset_clc; edge += 2) {
+            im->dm->clock_to(this, edge);
+            live.clocked = edge;
+            if (i_irq2.value & 1) m_evnt_armed = true;
+            else if (m_evnt_armed && !(i_init.value & 1)) {
+                core->set_irq2(true);
+                m_evnt_armed = false;
+            }
+        }
+    }
     if (offset_clc > live.clocked) {
         im->dm->clock_to(this, offset_clc);
         live.clocked = offset_clc;
@@ -28,6 +144,9 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
 {
     auto &p = live.plan;
     const bool halt = i_halt_mode.value != 0;
+    if (live.decoded && !speculative && !continuation && p.i < p.n && !core->m_bus_poll &&
+        p.step().role == role && !live.poll_at)
+        live.poll_at = priority_edge(p, core->m_last_command, core->m_last_shift);
     live_advance(continuation ? p.strobe : p.sync);
     const auto sel = mm->select_bus(address, write);
     AddressableDevice *d = sel.device;
@@ -36,8 +155,9 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
     // to an odd register index (e.g. 161036 -> PPI[3]).
     const unsigned offset = byte ? sel.offset : sel.offset - (address & 1);
     // A later prefetch in the same form replaces this one (e.g. taken
-    // branch). Only such discarded words can release early without RPLY.
+    // branch). The bus still waits for the timer's false reply.
     if (sel.timeout && role == Timing::R_PREFETCH) {
+        if (p.pc_src) live.init_edge = 0; // the failed reread cannot commit RESET
         for (unsigned j = p.i + 1; j < p.n; ++j)
             if (p.steps[j].role == Timing::R_PREFETCH) speculative = true;
     }
@@ -46,7 +166,18 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
 
     Timing::Vm2Cycle cycle;
     if (sel.timeout) {
-        const unsigned end = p.strobe + (speculative ? 4 : Timing::VM2_BUS_TIMEOUT) * CLC;
+        // cpu11: qtim reaches 065 octal, then abort and DIN release.
+        // A discarded word needs no subsequent fault processing.
+        const bool target = role == Timing::R_PREFETCH && !speculative && p.i &&
+            p.i+1 == p.n && (p.prefetched || p.form >= Timing::F2_JMP);
+        const bool frame = p.form == Timing::F2_TRAP || p.form == Timing::F2_INTERRUPT ||
+                           p.form == Timing::F2_INTERRUPT_VIRQ;
+        const bool operand = (live.decoded || frame) &&
+            (role != Timing::R_PREFETCH || target);
+        live.abort_sel = operand;
+        if (write && operand && !frame) core->get_context()->PSW = live.old_psw;
+        const unsigned end = p.strobe + (speculative ? 112 : operand ? (write ? 109 : 110) :
+                                          Timing::VM2_BUS_TIMEOUT) * CLC;
         cycle = {p.strobe, end, end, end};
     } else {
         const unsigned flags = (width == 8 ? WaitSource::WAIT_BYTE : 0)
@@ -57,7 +188,41 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
         // Initial static fetch is already releasing at the epoch of A+2.
         if (!p.strobe && !live.origin && !cycle.data) cycle.release = 0;
     }
+    // A final DOUT can overlap RESET only with an intact next opcode.
+    // A collision on either byte forces a reread before decode.
+    if (write && p.prefetched && p.i+1 == p.n && m_opcode.valid &&
+        m_opcode.word == 5 && !m_opcode.timeout && m_opcode.halt == halt &&
+        m_opcode.address == core->get_pc() && ((address ^ m_opcode.address) & 0xfffe)) {
+        live.init_edge = p.strobe + 4 * CLC;
+        live.init_width = 102 * CLC;
+    }
     if (live.init_edge) live_init_to(cycle.data);
+    if (sel.timeout && write && m_reset_fall) {
+        // cpu11 holds the unanswered DOUT for an extra 1024 CLC.
+        // The last 9 clocks of the timeout precede SEL with DOUT off.
+        cycle.release = cycle.poll = cycle.data += 1024 * CLC;
+        core->cancel_reset();
+        m_reset_fall = 0;
+        live.reset_fault = true;
+    }
+    // IA04 and IA73 for the prefetched word can run before the
+    // current write releases. Retain that sample with the word.
+    unsigned overlap = 0, event = 0;
+    if (write && !sel.timeout && m_opcode.valid && p.i+1 == p.n &&
+        p.prefetched && ((address ^ m_opcode.address) & 0xfffe)) {
+        const unsigned next = Timing::form2_of((uint16_t)m_opcode.word, false, false);
+        if (next == Timing::F2_BR_NOT || (next < Timing::F2_EIS &&
+            (next & 15) < 2 && (next >= Timing::F2_SINGLE || ((next >> 4) & 15) < 2) &&
+            !Timing::tail2_of(next))) {
+            live_advance(p.strobe);
+            event = core->evnt();
+            overlap = p.strobe + 2*CLC;
+            if (overlap <= cycle.data) {
+                live_advance(overlap);
+                m_opcode.early_poll = core->pins(event);
+            }
+        }
+    }
     live_advance(cycle.data);
     p.t = cycle.release;
     if (write) {
@@ -77,14 +242,16 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
         bus_sink->event({t+p.sync, t+p.strobe, t+cycle.data, t+cycle.poll, t+cycle.release,
                          address, width, value, role, write, continuation, halt, sel.timeout});
     }
+    if (overlap > cycle.data) {
+        live_advance(overlap);
+        m_opcode.early_poll = core->pins(event);
+    }
+    // With a static reply INIT rises in the one-CLC tail after release.
+    if (write && live.init_edge) live_init_to(cycle.release + Timing::tail2_of(p.form)*CLC);
     mm->last_device = d;
     mm->no_device = sel.timeout;
-    // A remaining PC push after a failed PSW is outside any template.
-    // Drain it even on success: the next entry (004 or 174) needs the
-    // actual release and the bus gap after DOUT.
-    const bool residual_push = live.fault && !p.n && write;
-    if (residual_push || (sel.timeout && role != Timing::R_PREFETCH)) {
-        if (sel.timeout) note_timeout(address);
+    if (sel.timeout && role != Timing::R_PREFETCH) {
+        note_timeout(address);
         live_fault();
         if (write) m_timing->m_kind2 = Timing::K_WRITE;
     }
@@ -99,13 +266,37 @@ k1801vm1::Fetch k1801vm1::live_fetch(unsigned address, unsigned role)
     f.halt = i_halt_mode.value != 0;
     f.word = live_cycle(address, 16, false, 0, false, role);
     f.timeout = mm->no_device;
+    f.abort_sel = live.abort_sel;
     if (role == Timing::R_PREFETCH) mm->no_device = false;
     return f;
 }
 
 void k1801vm1::live_begin(unsigned form)
 {
-    live.plan.begin(*m_timing, form);
+    live.plan.begin(*m_timing, form, true);
+    live.plan.live_jump = form >= Timing::F2_JMP && form < Timing::F2_RTS;
+    const unsigned dst = form & 15;
+    const bool decrement = dst >= 8 && dst < 12;
+    if (form >= Timing::F2_EIS && form < Timing::F2_JMP)
+        live.plan.live_overlap = decrement || (form >= Timing::F2_XOR && dst == 5);
+    if (form == Timing::F2_SINGLE + 26*16 + 3)
+        live.plan.pc_dread = false; // MTPS (PC) refills after the PSW update
+    if (form < Timing::F2_SINGLE) {
+        const unsigned src = (form >> 4) & 15;
+        // Some PC,PC templates omit the target. Byte writes to PC
+        // inherit word templates without the repeated immediate DIN.
+        // Borrow only the stream shape, retaining the decoded form.
+        if (dst == 1 && src == 1 && live.plan.n == 1)
+            live.plan.n = Timing::steps2_of(form - 16, &live.plan.steps); // Rn,PC
+        if (dst == 1 && src == 5 && form >= 6*256 && form < 11*256)
+            live.plan.n = Timing::steps2_of(Timing::form2_of(0122707, false, false),
+                                             &live.plan.steps); // CMPB #n,PC
+        const bool literal = dst == 5 && form/256 != 1 && form/256 != 2; // except CMP/BIT
+        live.plan.live_overlap = src < 2 && (decrement || literal);
+        // The table substitutes Rn for PC. Restart the instruction
+        // stream only after the operand, not after the indirect pointer.
+        if (src == 9 || src == 11) live.plan.pc_restart = src == 9 ? 1 : 2;
+    }
     live.count = live.repeat = 0;
     // In the byte forms the microprogram reads the immediate twice.
     // These are two real strobes at the same VA, not two extension words.
@@ -156,9 +347,20 @@ void k1801vm1::live_init_to(unsigned offset)
 {
     while (live.init_edge && live.init_edge <= offset) {
         live_advance(live.init_edge);
-        const bool active = !i_init.value;
+        const bool active = !(i_init.value & 1);
+        if (active && live.plan.form != Timing::F2_RESET) {
+            if (!core->accept_reset()) {
+                live.init_edge = 0;
+                return;
+            }
+            m_reset_fall = m_timing->m_start + live.init_edge + live.init_width;
+        }
+        if (active) {
+            core->clear_evnt();
+            m_evnt_armed = true;
+        }
         i_init.change(active);
-        live.init_edge = active ? live.init_edge + 104 * CLC : 0;
+        live.init_edge = active ? live.init_edge + live.init_width : 0;
     }
 }
 
@@ -170,16 +372,40 @@ void k1801vm1::live_discard_fetch()
     p.sync = p.t ? p.t + Timing::VM2_REFETCH_GAP2 * CLC : m_timing->serial_sync_vm2();
     p.strobe = p.sync + CLC;
     const bool reset = p.form == Timing::F2_RESET;
-    if (reset) live.init_edge = p.strobe + 2 * CLC;
+    uint64_t fall = m_reset_fall;
+    if (reset) {
+        if (!fall) {
+            if (!live.init_edge) {
+                live.init_edge = p.strobe + 2 * CLC;
+                live.init_width = 104 * CLC;
+            }
+            fall = m_timing->m_start + live.init_edge + live.init_width;
+        } else if (fall > m_timing->m_start)
+            live.init_edge = unsigned(fall - m_timing->m_start);
+        live_init_to(p.sync);
+    }
     // No target fetch supersedes this DIN. Wait out the whole reply
     // window, but never consume the word or its timeout.
-    live_fetch(live.next, Timing::R_PREFETCH);
+    if (p.form == Timing::F2_WAIT) {
+        live.poll_at = p.strobe + 4*CLC;
+        m_timing->m_wait_poll = m_timing->m_start + live.poll_at;
+    }
+    live_cycle(live.next, 16, false, 0, false, Timing::R_PREFETCH, true);
+    mm->no_device = false;
     if (reset) {
-        // cpu11: 1034 CLC between the early and refill SYNCs.
+        // Refill follows INIT release by 927 CLC.
         // Leave the usual 3 CLC setup to the next instruction.
-        const unsigned ready = p.sync + (1034 - 3) * CLC;
-        if (p.t < ready) p.t = ready;
+        const uint64_t ready = fall + (927 - 3)*CLC;
+        if (m_timing->m_start + p.t < ready) p.t = unsigned(ready - m_timing->m_start);
         live_init_to(p.t);
+        // RESET samples again after INIT, four clocks before the
+        // microprogram finishes. An IRQ replaces the refill with SEL.
+        if (p.t >= 4*CLC) {
+            live.poll_at = p.t - 4*CLC;
+            live_advance(live.poll_at);
+            core->m_bus_poll |= 32; // refill pending, bus already free
+        }
+        m_reset_fall = 0;
     }
 }
 
@@ -195,12 +421,29 @@ void k1801vm1::live_console_entry(bool fis)
 void k1801vm1::live_trap(unsigned vector)
 {
     if (live.fault) {
-        // The decoder completes the old pair even if its first word
-        // timed out. Only the trap notification starts the new frame.
-        if (vector == PDP11::V_BUS_ERROR && !i_halt_mode.value) {
+        core->m_bus_poll = 0;
+        // Timeout has priority over pending pin requests. The second
+        // failed frame takes the unstacked console vector.
+        if ((vector == 0174 || (vector == PDP11::V_BUS_ERROR && i_halt_mode.value)) && live.abort_sel) {
+            live_read_sel(m_timing->m_kind2 == Timing::K_WRITE ? 9 : 8, 4);
+            live.console_entry = true;
+            live.abort_sel = false;
+            live.standalone = live.fault = false;
+        } else if (vector == PDP11::V_BUS_ERROR && !i_halt_mode.value) {
             live.standalone = false;
-            live_begin(Timing::F2_INTERRUPT);
+            if (live.reset_fault) {
+                live.reset_fault = false;
+                live_trace_sel(9, 4);
+            } else if (live.abort_sel) {
+                live.abort_sel = false;
+                live_trace_sel(m_timing->m_kind2 == Timing::K_WRITE ? 9 : 8, 4);
+            } else live_begin(Timing::F2_INTERRUPT);
         }
+        return;
+    }
+    if (!live.decoded && vector == pdp11core::TRAP_HALT && (core->sel_present || core->halt_sel)) {
+        live_irq_sel();
+        live.console_entry = true;
         return;
     }
     if (!live.decoded || live.plan.form == Timing::F2_TRAP) return;
@@ -246,12 +489,35 @@ void k1801vm1::live_stream(const Fetch &f)
     live.next = (f.address + 2) & 0xffff;
 }
 
+// The unaddressed SEL read for an external request competes with
+// the last bus release. A late ALU starts it one CLC before SYNC.
+void k1801vm1::live_irq_sel()
+{
+    auto &b = *m_timing;
+    const unsigned gap = (core->m_bus_poll & 32) ? 0 : b.m_kind2 == Timing::K_READ ? 3 : 4;
+    const uint64_t ready = b.m_wait_poll ? b.m_wait_poll + 2*CLC : b.m_s0 + 2*CLC;
+    if (ready > b.m_start + gap*CLC)
+        live_read_sel(unsigned((ready - b.m_start) / CLC), 4);
+    else live_read_sel(gap, 3);
+    b.m_wait_poll = 0;
+}
+
 void k1801vm1::live_internal()
 {
     auto &p = live.plan;
     p.issue(*m_timing);
-    p.internal(core->m_last_iako_timeout);
+    if (!p.i && !live.decoded && !live.fault && (core->m_bus_poll & 7))
+        live_irq_sel();
+    else if (p.form == Timing::F2_TRAP)
+        live_read_sel((p.strobe - p.t) / CLC, p.step().r2w);
+    else
+        p.internal(core->m_last_iako_timeout);
     if (p.form == Timing::F2_INTERRUPT_VIRQ && p.i != 0) {
+        if (core->m_last_iako_timeout) {
+            // cpu11: IAKO two clocks after DIN, DIN off 121 later.
+            p.strobe = p.sync + 2*CLC;
+            p.t = p.strobe + 121*CLC;
+        }
         live_advance(p.t);
         if (bus_sink) {
             const uint64_t t = m_timing->m_start;
@@ -269,13 +535,46 @@ void k1801vm1::live_retire(unsigned address)
     if (gap) {
         p.sync = p.t + gap * CLC;
         p.strobe = p.sync + CLC;
+        if (p.pc_restart && p.i == p.pc_restart + 1u && (p.form & 15) != 0) {
+            // PC has moved back to A. An extension now comes from A
+            // instead of A+2, even when the source DATI was indirect.
+            if (p.steps[0].role == Timing::R_STREAM) {
+                p.prefetched = false;
+                live.next = live.pc; // repeated byte literals also start here
+                Fetch f = live_fetch(live.next, Timing::R_STREAM);
+                if (!mm->no_device) live_stream(f);
+            } else m_opcode = live_fetch(live.pc, Timing::R_PREFETCH);
+            return;
+        }
         // Defer a (PC) destination reread until the trace decision.
         // A source reread is mandatory even for MOV (PC),Rn.
         if (p.pc_dread && p.i == p.n) {
             p.reread = true;
             m_opcode.address = address;
         }
-        if (!p.reread) m_opcode = live_fetch(address, Timing::R_PREFETCH);
+        if (p.reread) return;
+        // cpu11: with (PC),Rn the first opcode is already in decode
+        // when the final DIN misses its first sampling edge. Still do
+        // the read. A zero-wait reply can replace the decoded word.
+        if ((p.pc_src || p.pc_restart) && p.i == p.n && (p.form & 15) == 0 && p.prefetched &&
+            m_opcode.valid && !m_opcode.timeout) {
+            p.pc_src = true;
+            m_opcode.address = core->get_pc();
+            live.poll_at = p.strobe;
+            const unsigned rise = p.strobe + 10 * CLC;
+            if (m_opcode.word == 5) {
+                // If DIN is still busy at INIT, the Q-bus timer is
+                // already counting. The pulse then spans 96 CLC.
+                live.init_edge = rise;
+                live.init_width = 96 * CLC;
+            }
+            const Fetch f = live_fetch(m_opcode.address, Timing::R_PREFETCH);
+            if (p.t == p.strobe + 4 * CLC || f.timeout) m_opcode = f;
+            else if (live.init_edge && p.t < rise)
+                m_opcode.init_delay = uint8_t((rise - p.t) / CLC);
+            else if (live.init_edge) live_init_to(p.t);
+            live.init_edge = 0;
+        } else m_opcode = live_fetch(address, Timing::R_PREFETCH);
     }
 }
 
@@ -294,10 +593,60 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
         }
         // A terminal prefetch needs the final PC (branch, RTI, START...).
         if (!finish && s.role == Timing::R_PREFETCH && p.i + 1 == p.n) break;
-        const unsigned a = s.role == Timing::R_PREFETCH && p.i + 1 == p.n
+        // A register EIS can change PC (including the low half of a
+        // pair) after A+2. Only a fetch following the operand is a target.
+        const bool early_eis = p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR && !p.i;
+        const unsigned a = s.role == Timing::R_PREFETCH && p.i + 1 == p.n && !early_eis
                          ? core->get_pc() : live.next;
+        const unsigned previous_strobe = p.strobe;
         p.issue(*m_timing);
+        if (p.i && p.i+1 == p.n && s.role == Timing::R_PREFETCH) {
+            const unsigned form = p.form;
+            const bool start = m_halt_before && live.decoded && core->m_last_command >= 010 &&
+                               core->m_last_command <= 017;
+            if (start) {
+                p.sync = p.t + (core->m_last_command < 014 ? 15 : 11)*CLC;
+                p.strobe = p.sync + CLC;
+            }
+            // IA32 after loading PSW, IA47 on JMP and the final ALU
+            // microcycle of MTPS/EIS poll seven clocks before target SYNC.
+            const bool vector = form == Timing::F2_RTI || form == Timing::F2_RTT ||
+                form == Timing::F2_TRAP || form == Timing::F2_INTERRUPT ||
+                form == Timing::F2_INTERRUPT_VIRQ || start;
+            const bool literal = form < Timing::F2_EIS && (form & 15) == 5 &&
+                (p.steps[p.i-1].role == Timing::R_STREAM ||
+                 (form < Timing::F2_SINGLE && (form/256 == 1 || form/256 == 2)));
+            const bool late = vector || literal || (form >= Timing::F2_JMP && form < Timing::F2_JSR) ||
+                (form >= Timing::F2_EIS && form < Timing::F2_XOR) ||
+                (form >= Timing::F2_SINGLE + 26*16 && form < Timing::F2_SINGLE + 27*16);
+            if (core->m_trace_cycles && !vector) core->m_bus_poll = 0;
+            if (late && p.sync >= p.t + 7*CLC && !(start && core->m_last_command >= 014)) {
+                live.poll_at = p.sync - 7*CLC;
+            }
+            // A short DIN can return data before the scheduled priority
+            // test (SOB, MARK). Resolve it before issuing the target SYNC.
+            if (live.poll_at && live.poll_at < p.sync)
+                live_advance(live.poll_at);
+            // Only a pending target may be replaced. A sequential
+            // prefetch in progress when the priority test runs stays.
+            if (core->sampled_request() && (late || p.prefetched ||
+                p.steps[p.i-1].role == Timing::R_DATA)) {
+                const unsigned gap = (p.sync - p.t)/CLC;
+                if (gap > 4) live.sel_ready = gap - 3;
+                // JSR has already pushed its link. Keep the callee PC for
+                // both stacked and console interrupts so RTS consumes it.
+                p.strobe = previous_strobe;
+                p.n = p.i;
+                m_opcode.valid = false;
+                break;
+            }
+        }
+        // cpu11 sync_clw can suppress the PC1 -> CPC copy on the
+        // target DIN. A software HALT/FIS then sees the target itself.
+        const bool hold = p.form >= Timing::F2_JSR && p.form < Timing::F2_RTS &&
+            s.role == Timing::R_PREFETCH && p.i && p.t - previous_strobe == 9*CLC;
         Fetch f = live_fetch(a, s.role);
+        f.hold_cpc = hold;
         if (mm->no_device) return; // live_fault discarded this form
         if (s.role == Timing::R_STREAM) live_stream(f);
         else m_opcode = f;
@@ -320,23 +669,48 @@ void k1801vm1::live_repeat_fetch()
     live_retire(f.address);
 }
 
+// A late write collision discards A+2. IA76 polls again before
+// rereading the opcode. Let the normal interrupt arbiter handle it
+// before the decoder advances PC or appends to instruction history.
+void k1801vm1::live_refetch()
+{
+    if (core->sampled_request()) return;
+    auto &b = *m_timing;
+    auto &p = live.plan;
+    p.begin(b, Timing::F2_DOUBLE);
+    p.issue(b);
+    live_cycle((core->get_pc() + 2) & 0xffff, 16, false, 0, false, Timing::R_PREFETCH, true);
+    live.poll_at = p.t + 6*CLC;
+    live_advance(live.poll_at);
+    if (core->sampled_request()) {
+        b.restart_vm2(b.m_start + p.t);
+        // The discarded stream cycle has already advanced PC1.
+        core->get_context()->R[PDP11::REG_PC] += 2;
+        b.m_s0 += 10*CLC;
+        live_begin(Timing::F2_COUNT);
+        m_opcode.valid = false;
+    }
+}
+
 unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, unsigned value,
                               bool stream, bool continuation)
 {
     auto &b = *m_timing;
     auto &p = live.plan;
     mm->no_device = false;
+    // push() still decrements SP for the PC after a failed PSW, but
+    // abort prevents that second stack transfer from reaching SYNC.
+    if (write && live.fault && !p.n) return 0;
     if (stream && !live.decoded) {
+        core->m_bus_poll = 0; // consume the previous decision, including STEP/RTT
         live.decoded = true;
         live.pc = address;
+        live.old_psw = core->get_context()->PSW;
         Fetch op = m_opcode;
         const bool refetch = (b.m_flags2 & Timing::F2_REFETCH) != 0;
         if (refetch) {
             // The late collision is detected after the first A+2. Read
             // the new opcode before choosing its form, then repeat A+2.
-            p.begin(b, Timing::F2_DOUBLE);
-            p.issue(b);
-            live_cycle((address + 2) & 0xffff, 16, false, 0, false, Timing::R_PREFETCH, true);
             p.sync = p.t + Timing::VM2_REFETCH_GAP * CLC;
             p.strobe = p.sync + CLC;
             op = live_fetch(address, Timing::R_STREAM);
@@ -356,14 +730,22 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
             p.t = (unsigned)(b.m_now - b.m_start);
             mm->no_device = true;
             note_timeout(address);
+            live.abort_sel = op.abort_sel;
             live_fault();
             return 0xffff;
         }
+        if (op.early_poll) core->m_bus_poll = op.early_poll;
+        live.hold_cpc = op.hold_cpc;
+        live.buffered = op.buffered;
         const unsigned release = p.t;
         // In USER the console codes are reserved. Leave their form empty
         // until live_trap selects F2_TRAP, before any repeated A+2.
         const uint16_t w = op.halt ? vm2_console_form((uint16_t)op.word) : (uint16_t)op.word;
         live_begin(w == 0 ? (unsigned)Timing::F2_COUNT : Timing::form2_of(w, false, false));
+        if (w == 5 && op.init_delay && !m_reset_fall) {
+            live.init_edge = op.init_delay * CLC;
+            live.init_width = 106 * CLC;
+        }
         if (refetch) {
             p.t = release;
             // BR/SOB have no operands. Only live_tail knows whether
@@ -389,7 +771,7 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
     // stream read and a real DATIO. Only its DIN supplies the operand.
     if (stream && (p.form & 15) == 5 && p.n >= 2 && p.steps[p.n-2].kind == Timing::K_RMW) {
         const unsigned src = p.form < Timing::F2_SINGLE ? (p.form >> 4) & 15 : 0;
-        const unsigned bytes = (src == 5 || src == 7 || src >= 12) ? 4 : 2;
+        const unsigned bytes = p.pc_restart ? 0 : ((src == 5 || src == 7 || src >= 12) ? 4 : 2);
         if (address == ((live.pc + bytes) & 0xffff)) {
             stream = false;
             if ((core->m_last_command & 0100000) && (core->m_last_command >> 12) != 016) width = 8;
@@ -425,7 +807,16 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
 
     const auto s = p.step();
     if (continuation && s.kind == Timing::K_RMW) p.strobe = p.t + s.r2w * CLC;
-    else p.issue(b);
+    else {
+        p.issue(b);
+        if (core->m_last_iako_timeout && p.form == Timing::F2_INTERRUPT_VIRQ &&
+            p.i && p.steps[p.i-1].role == Timing::R_NONE && !write) {
+            p.sync = p.t + 13*CLC;
+            p.strobe = p.sync + CLC;
+        }
+    }
+    if (write && m_halt_before && core->m_last_command == 031 && !continuation)
+        p.strobe = p.sync + 5*CLC;
     const unsigned data = live_cycle(address, width, write, value, continuation, Timing::R_DATA);
     if (!mm->no_device && (s.kind != Timing::K_RMW || write)) live_retire(address);
     return data;
@@ -551,28 +942,93 @@ bool k1801vm1::live_tail()
         if (branch && (m_timing->m_flags2 & Timing::F2_REFETCH)) live_repeat_fetch();
     }
     if (core->m_trace_cycles && live_trace_transfer()) return false; // already in F2_INTERRUPT
+    if (p.reread && core->sampled_request()) {
+        if (p.pc_dread) live.sel_ready = 4;
+        p.reread = false;
+        m_opcode.valid = false;
+    }
     if (p.reread)
         m_opcode = live_fetch(m_opcode.address, Timing::R_PREFETCH);
+    unsigned extra = p.form < Timing::F2_INTERRUPT && live.decoded && (w & 0176000) == 0072000
+                   ? core->m_last_shift * Timing::VM2_SHIFT_CLOCKS : 0;
+    if (extra && p.i && p.i + 1 == p.n && p.step().role == Timing::R_PREFETCH) {
+        // The shift precedes the final SYNC. Only early A+2 forms
+        // carry the variable cost in their ALU tail.
+        p.t += extra * CLC;
+        extra = 0;
+    }
     live_prefix(true);
     // HALT RSEL borrows MOV (R0),R0. The core takes SEL directly from
     // the board, so no operand callback retires the final read. Use the
     // batch path's zero-wait reply, keeping A+2 (including a timeout).
     if (w == 000020 && m_halt_before && p.form < Timing::F2_SINGLE && p.i < p.n) {
         p.issue(*m_timing);
-        const auto sel = m_timing->cycle_vm2(p.strobe, Timing::K_READ, nullptr, nullptr, 0);
-        live_advance(sel.data);
-        p.t = sel.release;
+        p.strobe = p.sync;
+        live_advance(p.strobe);
+        p.t = p.strobe + 3*CLC;
         if (bus_sink) {
             const uint64_t t = m_timing->m_start;
-            bus_sink->event({t+p.sync, t+p.strobe, t+sel.data, t+sel.poll, t+p.t,
+            bus_sink->event({t+p.sync, t+p.strobe, t+p.strobe, t+p.strobe, t+p.t,
                              0, 0, core->una_value, Timing::R_NONE, false, false, true, false});
         }
         p.retire(0, 0);
     }
     if (!p.n || p.i != p.n) return false;
-    const unsigned extra = p.form < Timing::F2_INTERRUPT && live.decoded && (w & 0176000) == 0072000
-                         ? core->m_last_shift * Timing::VM2_SHIFT_CLOCKS : 0;
-    p.finish(*m_timing, extra);
+    // EIS and MTPS discard the early opcode when PC participates as
+    // a register or (PC). A failed DIV does not write the result pair.
+    if (p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR && p.steps[0].role == Timing::R_PREFETCH) {
+        const unsigned r = (w >> 6) & 7;
+        const unsigned group = (w >> 9) & 3;
+        const bool writes_pc = (r == 7 || (r == 6 && group != 2)) && !(group == 1 && core->m_last_div_v);
+        if (writes_pc || (w & 067) == 7) m_opcode.valid = false;
+    }
+    if (p.form == Timing::F2_SINGLE + 26*16 + 1 || p.form == Timing::F2_SINGLE + 26*16 + 3)
+        m_opcode.valid = false;
+    // A late (PC) reply can leave BREG ready a second time. If the
+    // next register instruction reaches decode before its A+2 arrives,
+    // cpu11 reloads the stale word into IR. PC still advanced normally.
+    auto &b = *m_timing;
+    if (((b.m_flags2 & Timing::F2_BUFFER_FULL) || live.buffered) && p.data_free && p.n == 1 &&
+        m_opcode.valid && !m_opcode.timeout && p.steps[0].role == Timing::R_PREFETCH &&
+        (p.form < Timing::F2_JMP || p.form == Timing::F2_CC_CLEAR || p.form == Timing::F2_CC_SET) &&
+        p.t - p.strobe >= (Timing::tail2_of(p.form) + extra + (live.buffered ? 8 : 6)) * CLC) {
+        m_opcode.buffered = 0x10000 | m_opcode.word;
+        m_opcode.word = live.buffered ? live.buffered & 0xffff : w;
+    }
+    // With a register-indirect operand MTPS and EIS already have
+    // A+2. Poll during the ALU tail, not on the preceding DATI.
+    if (p.steps[p.n-1].role == Timing::R_DATA &&
+        ((p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR) ||
+         (p.form >= Timing::F2_SINGLE+26*16 && p.form < Timing::F2_SINGLE+27*16))) {
+        const unsigned tail = Timing::tail2_of(p.form) + extra;
+        if (tail >= 4) {
+            live.poll_at = p.t + (tail-4)*CLC;
+            live_advance(live.poll_at);
+        }
+    }
+    if (live.poll_at) {
+        const unsigned end = p.data_free ? p.strobe + (4 + Timing::tail2_of(p.form) + extra)*CLC : p.t;
+        if (live.poll_at <= end) live_advance(live.poll_at);
+    }
+    p.finish(b, extra);
+    if (live.sel_ready) {
+        b.m_s0 = b.m_start + live.sel_ready*CLC;
+        b.m_now = b.m_s0;
+    }
+    if (m_opcode.valid && m_opcode.abort_sel) core->m_bus_poll = 16;
+    if (m_opcode.valid && m_opcode.buffered) b.m_flags2 |= Timing::F2_DECODED;
+    // A (PC) destination read, or a source with immediate RPLY,
+    // starts decode on release of the replacement word. A delayed
+    // source has already started the next microprogram, just as
+    // during a final DOUT, but retains the DIN bus turnaround.
+    if (!live.sel_ready && p.after_src && (p.pc_dread || (p.pc_src && !(p.form & 15)))) {
+        const unsigned duration = (p.t - p.strobe) / CLC;
+        if (p.pc_dread || duration == 4) b.m_s0 = b.m_start;
+        else {
+            b.m_flags2 |= Timing::F2_DECODED;
+            if (duration >= 10) b.m_flags2 |= Timing::F2_BUFFER_FULL;
+        }
+    }
     return true;
 }
 
@@ -582,10 +1038,31 @@ unsigned k1801vm1::finish_live(unsigned legacy)
     auto &p = live.plan;
     if (live_tail()) return (unsigned)((b.m_now - live.origin) / CLC);
 
-    if (live.decoded && !m_halt_before && i_halt_mode.value != 0) {
-        const uint16_t w = core->m_last_command;
-        if (!w) legacy = VM2_HALT_ENTRY;
-        else if ((w & 0177740) == 0075000) legacy = VM2_FIS_ENTRY;
+    if (live.console_entry && !live.fault) {
+        // A console vector can also restore USER (including 174).
+        // Leave three clocks of the 15 CLC refill to serial_sync_vm2.
+        core->m_bus_poll = 0;
+        if (!i_halt_mode.value) {
+            live.poll_at = p.t + 8*CLC;
+            live_advance(live.poll_at);
+        }
+        b.restart_vm2(b.m_start + p.t + 12*CLC);
+        b.m_now = b.m_start;
+        if (core->sampled_request()) b.m_start -= 12*CLC;
+        m_opcode.valid = false;
+        return unsigned((b.m_now - live.origin) / CLC);
+    }
+    if (m_halt_before && live.decoded && core->m_last_command == 030 && !live.fault) {
+        p.sync = b.serial_sync_vm2();
+        p.strobe = p.sync + CLC;
+        m_opcode = live_fetch(live.next, Timing::R_PREFETCH);
+        b.restart_vm2(b.m_start + p.t);
+        // IA16 (counter exhausted) omits the final normalization
+        // test at IA12. Both paths perform the initial A+2 read.
+        const unsigned shifts = core->get_context()->R[0];
+        b.m_s0 += (12 + 24*shifts - (shifts == 0200 ? 16 : 0))*CLC;
+        b.m_now = b.m_s0;
+        return unsigned((b.m_now - live.origin)/CLC);
     }
     if (p.form == Timing::F2_WAIT) {
         // Keep the WAIT entry estimate as a floor, including one DATI.
@@ -598,6 +1075,38 @@ unsigned k1801vm1::finish_live(unsigned legacy)
         if (end > live.origin + legacy * CLC) legacy = (unsigned)((end - live.origin) / CLC);
     }
     m_opcode.valid = false;
+    if (b.m_wait_poll && core->get_context()->halted) {
+        // WAIT repeats the priority test every two f1 periods. Split
+        // idle steps at those edges, retaining the DIN release as the
+        // earliest bus anchor even if a request is already present.
+        if (p.form != Timing::F2_WAIT) {
+            p.form = Timing::F2_WAIT;
+            // idle() rounds the bus anchor up to an f1 edge. A poll
+            // exactly there is still pending (zero means no poll).
+            if (b.m_wait_poll <= live.origin)
+                b.m_wait_poll += ((live.origin - b.m_wait_poll) / (4*CLC) + 1) * (4*CLC);
+            if (b.m_wait_poll <= b.m_start) {
+                live_clock(0);
+                core->sample_pins(core->evnt());
+                b.m_wait_poll += 4*CLC;
+            } else core->m_bus_poll = 0;
+            if (!core->waiting_request()) live.poll_at = unsigned(b.m_wait_poll - b.m_start);
+        }
+        const uint64_t end = live.origin + legacy*CLC;
+        while (live.poll_at && b.m_start + live.poll_at <= end)
+            live_advance(live.poll_at);
+        if (core->waiting_request()) {
+            const uint64_t release = b.m_start + p.t;
+            const uint64_t sampled = b.m_wait_poll - 4*CLC;
+            const uint64_t done = sampled > release ? sampled : release;
+            b.m_now = done;
+            b.restart_vm2(release);
+            return unsigned((done - live.origin) / CLC);
+        }
+        b.idle(legacy);
+        return legacy;
+    }
+    b.m_wait_poll = 0;
     b.discard();
     b.drop_refetch();
     // A fault during trace entry can reach this fallback after the

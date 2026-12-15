@@ -40,9 +40,8 @@ void Vm1BusTiming::align_vm2()
 // microprogram takes the word in before anything else
 static const int VM2_BUS_GAP[3] = { 3, 4, 4 };
 static const int VM2_GAP_AFTER_DATA = 7;
-// The earliest first step a form may have when the previous form had data
-// cycles: only after a form without them (SEC, a branch) does an
-// instruction start sooner, and when it cannot, the whole of it starts later
+// Full first-step setup. The batch and live paths differ on when the
+// preceding instruction lets the microprogram start one f1 period early.
 static const int VM2_EARLY_LIMIT = 3;
 // A write into the word the chip has already fetched as the next opcode.
 // Through (PC) the microprogram knows it: right after the write it fetches
@@ -199,7 +198,7 @@ uint32_t Vm1BusTiming::reply_time(uint32_t strobe, uint8_t kind, bool rmw_write,
     return (seen + TICKS_PER_HALF - 1) / TICKS_PER_HALF * TICKS_PER_HALF;
 }
 
-void Vm1BusTiming::Vm2Plan::begin(const Vm1BusTiming &bus, unsigned f)
+void Vm1BusTiming::Vm2Plan::begin(const Vm1BusTiming &bus, unsigned f, bool live)
 {
     *this = Vm2Plan();
     form = f;
@@ -209,7 +208,13 @@ void Vm1BusTiming::Vm2Plan::begin(const Vm1BusTiming &bus, unsigned f)
     //starts, bus.m_kind2 the kind of the cycle released last. s0 may lie
     //before bus.m_start: its offset is kept signed
     s0 = (int64_t)bus.m_s0 - (int64_t)bus.m_start;
-    if (!(bus.m_flags2 & F2_PREV_DATA_FREE) && steps[0].gap < VM2_EARLY_LIMIT)
+    // In cpu11 pairs a data-free predecessor (even register EIS) still
+    // needs the full setup. A final DOUT or a still busy (PC) DIN
+    // can overlap decode. A late write refetch consumes the overlap.
+    after_write = live && ((bus.m_kind2 != K_READ && !(bus.m_flags2 & F2_REFETCH)) ||
+                           (bus.m_flags2 & F2_DECODED));
+    const bool early = live ? after_write : (bus.m_flags2 & F2_PREV_DATA_FREE) != 0;
+    if (!early && steps[0].gap < VM2_EARLY_LIMIT)
         s0 += (int64_t)(VM2_EARLY_LIMIT - steps[0].gap) * TICKS_PER_CLOCK;
     //The destination is (PC): the lowest four bits of a double or single
     //operand form, and of XOR, are the destination kind, (PC) is mode 1
@@ -246,9 +251,26 @@ void Vm1BusTiming::Vm2Plan::issue(const Vm1BusTiming &bus)
 {
     const Step s = step();
     int64_t sync = (int64_t)t + (int64_t)s.gap * TICKS_PER_CLOCK;
+    // One address microcycle can overlap the previous write or the
+    // wait for A+2. Neither allows starting before the bus is free.
+    if (live_overlap && i == 1 && (after_write || t - this->strobe > VM2_RELEASE_READ * TICKS_PER_CLOCK))
+        sync = t + VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
+    if (live_jump && i) {
+        // cpu11: one microcycle of the static gap overlaps a delayed
+        // link write or a delayed A+2 read on a register-based jump.
+        const unsigned mode = (form - (form >= F2_JSR ? F2_JSR : F2_JMP)) >> 1;
+        const unsigned duration = (t - this->strobe) / TICKS_PER_CLOCK;
+        if (steps[i-1].kind == K_WRITE && duration > VM2_RELEASE_WRITE)
+            sync = t + VM2_BUS_GAP[K_WRITE] * TICKS_PER_CLOCK;
+        else if (i == 1 && (mode == 1 || mode == 2 || mode == 4) && duration > VM2_RELEASE_READ)
+            sync -= 2 * TICKS_PER_CLOCK;
+        else if (i == 1 && mode == 5) // @-(R) reads the pointer as soon as the bus is free
+            sync = t + VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
+    }
     if ((form == F2_SOB_TAKEN || form == F2_MARK) && i == 1) {
         sync = (int64_t)t + (int64_t)VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
-        const int64_t target = (int64_t)this->strobe + (int64_t)VM2_SOB_TARGET * TICKS_PER_CLOCK;
+        const int from_din = VM2_SOB_TARGET - (after_write ? 2 : 0);
+        const int64_t target = (int64_t)this->strobe + from_din * TICKS_PER_CLOCK;
         if (sync < target) sync = target;
     }
     if (i == 0) {
@@ -289,7 +311,8 @@ unsigned Vm1BusTiming::Vm2Plan::retire(unsigned address, unsigned prefetch_addre
 {
     const Step s = step();
     unsigned gap = 0;
-    if (s.role == R_DATA && s.kind == K_READ && ((pc_src && !data_read) || (pc_dread && i == last_read))) {
+    if (s.role == R_DATA && s.kind == K_READ &&
+        ((pc_src && !data_read) || (pc_restart && i == pc_restart) || (pc_dread && i == last_read))) {
         src_release = t;
         gap = VM2_GAP_AFTER_DATA;
         after_src = true;
@@ -325,6 +348,10 @@ int Vm1BusTiming::Vm2Plan::finish(Vm1BusTiming &bus, unsigned extra_tail)
                                                : after_src ? src_release : reread_last ? reread_from : t);
     bus.m_start += t;
     bus.m_s0 = from + tail;
+    // The bus minimum can hide the overlap at A+2. A register-only
+    // microprogram with a tail still finishes one f1 period earlier.
+    if (after_write && data_free && tail)
+        bus.m_s0 -= 2 * TICKS_PER_CLOCK;
     bus.m_kind2 = reread_last ? (uint8_t)K_READ : steps[n - 1].kind;
     bus.m_flags2 = (uint8_t)((data_free ? F2_PREV_DATA_FREE : 0) |
                          ((!reread_last && !after_src && steps[n - 1].role == R_DATA && steps[n - 1].kind == K_READ)

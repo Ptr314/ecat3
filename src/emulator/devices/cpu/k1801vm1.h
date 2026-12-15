@@ -41,6 +41,23 @@ public:
     virtual void on_bus_init() override;
     void on_fis_entry() override;
     bool trace_jsr_link() const override;
+    bool accept_reset();
+    unsigned evnt() const { return is_irq2 ? 1 : 0; }
+    bool waiting_request() const {
+        return ((m_bus_poll & 8) && !context.halt_mode) ||
+               ((m_bus_poll & 7) && !(context.PSW & PDP11::F_MASK));
+    }
+    bool sampled_request() const {
+        if (m_no_poll || m_step_pending) return false;
+        return ((m_bus_poll & 8) && vm2_sel() && !context.halt_mode) ||
+               ((m_bus_poll & 7) && !(context.PSW & PDP11::F_MASK));
+    }
+    uint8_t pins(unsigned event) const {
+        return 16 | (halt_pin ? 8 : 0) | (is_virq ? 4 : 0) | (is_irq3 ? 2 : 0) | event;
+    }
+    void sample_pins(unsigned event) { m_bus_poll = pins(event); }
+    void clear_evnt() { is_irq2 = false; }
+    void cancel_reset() { m_no_poll = false; }
     virtual void on_trap(unsigned int vector, uint16_t pc) override;
 };
 
@@ -106,28 +123,40 @@ private:
     K1801VM1Core * core;
     static const unsigned VM2_HALT_ENTRY = 90, VM2_FIS_ENTRY = 110;
     bool m_bus_sync = false;
+    bool m_evnt_armed = true;
     struct Fetch {
-        unsigned address = 0, word = 0;
-        bool valid = false, halt = false, timeout = false;
+        bool hold_cpc = false;
+        uint8_t early_poll = 0; // next decode overlaps DOUT
+        unsigned address = 0, word = 0, buffered = 0; // bit 16 marks a second ready word
+        bool valid = false, halt = false, timeout = false, abort_sel = false;
+        uint8_t init_delay = 0; // CLC from delayed (PC) reread release to pending INIT
     } m_opcode;
+    uint64_t m_reset_fall = 0; // absolute INIT release when RESET overlaps the preceding transfer
     // Transient between execute() and finish_live(). No callbacks or pointers
     // survive an instruction boundary.
     struct Live {
         Vm1BusTiming::Vm2Plan plan;
         Fetch stream[4];
         unsigned count = 0, next = 0, pc = 0, clocked = 0;
+        unsigned buffered = 0, evnt = 0;
+        unsigned sel_ready = 0, old_psw = 0;
+        bool abort_sel = false, hold_cpc = false;
+        bool evnt_sampled = false;
         unsigned repeat = 0; // stream positions that read the same literal again
         uint64_t origin = 0;
-        unsigned init_edge = 0;
+        unsigned init_edge = 0, init_width = 0, poll_at = 0;
         bool decoded = false, fault = false, standalone = false;
-        bool console_entry = false;
+        bool console_entry = false, reset_fault = false;
     } live;
     unsigned m_bus_reads = 0, m_bus_writes = 0;
     unsigned live_access(unsigned address, unsigned width, bool write, unsigned value,
                          bool stream, bool continuation);
     void live_begin(unsigned form);
+    void live_refetch();
+    void live_clock_to(unsigned clocks);
     void live_stream(const Fetch &f);
     void live_trap(unsigned vector);
+    void live_irq_sel();
     void live_read_sel(unsigned gap, unsigned width);
     void live_discard_fetch();
     void live_init_to(unsigned offset);
@@ -139,6 +168,7 @@ private:
     void live_internal();
     void live_fault();
     void live_advance(unsigned offset);
+    void live_clock(unsigned offset);
     unsigned live_cycle(unsigned address, unsigned width, bool write, unsigned value,
                         bool continuation, unsigned role, bool speculative = false);
     Fetch live_fetch(unsigned address, unsigned role);

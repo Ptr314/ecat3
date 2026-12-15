@@ -704,7 +704,9 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
     // Опрос запоминается до аварии сети и пульта: вход по ним - тоже опрос,
     // и запрос, видный на нём, на следующем уже не новый
     const uint8_t now = (uint8_t)((is_irq2 ? 1 : 0) | (is_irq3 ? 2 : 0) | (is_virq ? 4 : 0));
-    const uint8_t ready = has_console ? (uint8_t)(now & m_irq_seen) : now;
+    const uint8_t ready = m_bus_poll ? (m_bus_poll & 7) :
+                          has_console ? (now & m_irq_seen) : now;
+    const bool halt_ready = m_bus_poll ? (m_bus_poll & 8) != 0 : halt_pin;
     m_irq_seen = now;
 
     // Разряд 10 PSW, который ставит вектор пультового исключения ВМ1,
@@ -755,7 +757,7 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
             return true;
         }
     } else {
-        if (console ? (halt_pin && !context.halt_mode) : is_halt_req) {
+        if (console ? (halt_ready && !context.halt_mode) : is_halt_req) {
             is_halt_req = false;
             enter_halt_mode((uint16_t)(console ? 0170 : (halt_vector & 0377)));
             cycles += C_TRAP;
@@ -833,9 +835,18 @@ bool pdp11core::execute_double(uint16_t command, unsigned int & cycles)
     uint16_t src = read_operand(src_op, is_byte);
     // ВМ2 и ВМ3: при ошибке источника не разбирать приёмник. Даже одно
     // чтение может подтвердить Poll, а адресная фаза — запросить HALT.
-    if (m_abort && (has_console || vm3)) return true;
-    m_dest = true;
-    pdp11operand dst_op = decode_operand(command & 077, is_byte, cycles);
+    if (m_abort && vm3) return true;
+    pdp11operand dst_op;
+    if (m_abort && has_console) {
+        // Preserve the legacy VM2 formula (DVK-3), without touching the
+        // destination register, fetching a pointer or starting a bus cycle.
+        const unsigned mode = (command >> 3) & 7;
+        cycles += MODE_CYCLES[mode];
+        dst_op.is_reg = mode == 0;
+    } else {
+        m_dest = true;
+        dst_op = decode_operand(command & 077, is_byte, cycles);
+    }
     // F-11 берёт регистр-источник после разбора приёмника: MOV R0,(R0)+ пишет
     // уже увеличенный R0, MOV PC,X(R0) - PC+4 (ТО1, приложение 3, пункты 1, 2)
     if (f11 && src_op.is_reg) src = read_operand(src_op, is_byte);
@@ -854,6 +865,7 @@ bool pdp11core::execute_double(uint16_t command, unsigned int & cycles)
     cycles += C_ALU + access_cycles(src_op, OP_READ) + access_cycles(dst_op, dst_access);
     if (!src_op.is_reg) cycles += C_SRC_MEM;
     if (!dst_op.is_reg) cycles += C_DST_MEM;
+    if (m_abort && has_console) return true;
 
     // MOV never reads the destination, which matters for registers with a
     // side effect on read. MOVB into memory does: the ВМ2 writes a byte by a
@@ -981,6 +993,7 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
     // 064..067 mean different things in the two halves of the opcode space
     if (sop >= 064) {
         if (!is_byte) {
+            if (has_console && (sop == 065 || sop == 066)) return false; // VM2: reserved, vector 010
             switch (sop) {
             case 064: {                                 // MARK
                 cycles += C_DATI + C_ALU;
@@ -992,7 +1005,6 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
             }
             case 065: {                                 // MFPI, one address space here
                 pdp11operand op = decode_operand(spec, false, cycles);
-                if (m_abort && has_console) return true;
                 cycles += access_cycles(op, OP_READ) + C_DATO + C_ALU;
                 uint16_t v = op.is_reg? context.R[op.reg] : read_word_checked(op.addr);
                 if (m_abort) return true;
@@ -1003,7 +1015,6 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
             }
             case 066: {                                 // MTPI
                 uint16_t v = pop();
-                if (m_abort && has_console) return true;
                 pdp11operand op = decode_operand(spec, false, cycles);
                 cycles += C_DATI + access_cycles(op, OP_WRITE) + C_ALU;
                 if (m_abort) return true;
@@ -1018,6 +1029,7 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
                 cycles += single_op_cycles(op, f11? OP_WRITE : OP_MODIFY);
                 uint16_t res = get_flag(PDP11::F_N)? 0xFFFF : 0x0000;
                 write_operand(op, false, res);
+                if (m_abort && vm2_bus_sync) return true;
                 set_flag(PDP11::F_Z, !get_flag(PDP11::F_N));
                 set_flag(PDP11::F_V, false);
                 return true;
@@ -1078,6 +1090,8 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
     switch (sop) {
     case 050:                                           // CLR / CLRB
         write_operand(op, is_byte, 0);
+        // As for SXT, a failed DOUT has already restored the pre-instruction PSW.
+        if (m_abort && vm2_bus_sync) return true;
         set_flag(PDP11::F_N, false);
         set_flag(PDP11::F_Z, true);
         set_flag(PDP11::F_V, false);
@@ -1248,7 +1262,9 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         cycles += C_DATO + C_ALU;
         if (op.is_reg) { cycles += C_TRAP; do_trap(PDP11::V_ILLEGAL); return true; }
         uint16_t target = op.addr;
-        push(context.R[r]);
+        // EA side effects have already happened. When SP is also the
+        // link, cpu11 drives the stack address itself on DOUT.
+        push(r == PDP11::REG_SP && vm2_bus_sync ? uint16_t(context.R[r] - 2) : context.R[r]);
         if (m_abort) return true;
         context.R[r] = context.R[PDP11::REG_PC];
         if (!trace || !trace_jsr_link()) context.R[PDP11::REG_PC] = target;
@@ -1258,12 +1274,13 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
     // XOR
     if ((command & 0177000) == 0074000) {
         unsigned int r = (command >> 6) & 7;
+        const uint16_t src = context.R[r]; // VM2 latches before EA side effects
         pdp11operand op = decode_operand(command & 077, false, cycles);
         cycles += C_ALU + access_cycles(op, OP_MODIFY);
         if (!op.is_reg) cycles += C_DST_MEM;
         uint16_t dst = read_operand(op, false);
         if (m_abort) return true;
-        uint16_t res = (uint16_t)(dst ^ context.R[r]);
+        uint16_t res = (uint16_t)(dst ^ (has_console ? src : context.R[r]));
         write_operand(op, false, res);
         set_nz(res, false);
         set_flag(PDP11::F_V, false);
