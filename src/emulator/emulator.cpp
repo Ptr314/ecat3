@@ -139,6 +139,7 @@
 #include "emulator/devices/specific/argo_memory.h"
 #include "emulator/devices/specific/pk11_mmu.h"
 #include "emulator/devices/specific/pk11_ppi.h"
+#include "emulator/devices/specific/pk11_storage.h"
 #include "emulator/devices/specific/pk11_display.h"
 #include "emulator/devices/specific/zx_keyboard.h"
 #include "emulator/devices/specific/oric_ula.h"
@@ -2922,6 +2923,7 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("argo-keyboard", create_argo_keyboard);
     dm->register_device("argo-memory", create_argo_memory);
     dm->register_device("pk11-ppi", create_pk11_ppi);
+    dm->register_device("pk11-storage", create_pk11_storage);
     dm->register_device("pk11-mmu", create_pk11_mmu);
     dm->register_device("pk11-display", create_pk11_display);
     dm->register_device("zx-keyboard", create_zx_keyboard);

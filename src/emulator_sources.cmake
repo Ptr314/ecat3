@@ -161,6 +161,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/argo_memory.h emulator/devices/specific/argo_memory.cpp
     emulator/devices/specific/pk11_display.h emulator/devices/specific/pk11_display.cpp
     emulator/devices/specific/pk11_ppi.h emulator/devices/specific/pk11_ppi.cpp
+    emulator/devices/specific/pk11_storage.h emulator/devices/specific/pk11_storage.cpp
     emulator/devices/specific/pk11_mmu.h emulator/devices/specific/pk11_mmu.cpp
     emulator/devices/specific/zx_keyboard.h emulator/devices/specific/zx_keyboard.cpp
     emulator/devices/specific/oric_ula.h emulator/devices/specific/oric_ula.cpp

@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https:#github.com/Ptr314/ecat3
+# Description: PK-11/16 D61 word and odd byte transfers through the VM2 bus.
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# FD1, side 1, low density and motor. Reset D59, release on page 3.
+COMMAND rom.set16(001000,012737,027,161054,012737,023,161076,012737,003,161076)
+# MOV #123456,@#BUF, MOVB #123,@#BUF+1, wrong direction read.
+COMMAND rom.set16(001022,012737,123456,161040,112737,123,161041,013700,161040,000777)
+# Reset counter, read CSR, try a wrong direction write.
+COMMAND rom.set16(001100,012737,003,161077,013701,161057,012737,077,161040,000777)
+# One word read then odd MOVB. Read SDH to select writing again.
+COMMAND rom.set16(001200,013702,161040,113703,161041,013704,161054,012737,321,161040,000777)
+# HD head 5, 1024 bytes, ECC. Write CSR to select reading.
+COMMAND rom.set16(001300,012737,315,161055,012737,003,161076,012737,000,161056,013705,161040,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001042)
+LOG storage.selection
+LOG storage.buffer_pos
+LOG storage.buffer_dir
+LOG storage.transfers
+LOG storage.sram(_1536,_1538)
+LOG mapper.value16(161056)
+LOG storage.buffer_dir
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.until(001120)
+LOG mapper.value(161040,161041)
+LOG mapper.value16(161040)
+LOG storage.value16(0)
+LOG mapper.value16(161054)
+LOG storage.buffer_pos
+LOG storage.buffer_dir
+LOG storage.transfers
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001222)
+LOG cpu.registers
+LOG storage.sram(_1536,_1538)
+LOG storage.buffer_pos
+LOG storage.buffer_dir
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.until(001326)
+LOG storage.selection
+LOG cpu.registers
+LOG storage.buffer_pos
+LOG storage.buffer_dir
+LOG storage.transfers
+LOG storage.tc
+LOG storage.ir1
+# Read SDH. Preset FD.CNT from R0, store the descending count via MOV R1,@#BUF.
+# Stop before and after the last byte, which wraps D60/D65 without FD TC.
+COMMAND rom.set16(001400,013702,161054,010037,161076,010137,161040,077103,000777)
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.setreg(R0,3)
+COMMAND cpu.setreg(R1,_512)
+COMMAND cpu.tstep(_1024)
+LOG storage.buffer_pos
+LOG storage.hdbufa
+COMMAND cpu.tstep(2)
+LOG storage.buffer_pos
+LOG storage.hdbufa
+LOG storage.transfers
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.setreg(R0,2)
+COMMAND cpu.setreg(R1,_1024)
+COMMAND cpu.tstep(_2048)
+LOG storage.buffer_pos
+COMMAND cpu.tstep(2)
+LOG storage.buffer_pos
+LOG storage.transfers
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.setreg(R0,1)
+COMMAND cpu.setreg(R1,_1536)
+COMMAND cpu.tstep(_3072)
+LOG storage.buffer_pos
+COMMAND cpu.tstep(2)
+LOG storage.buffer_pos
+LOG storage.transfers
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.setreg(R0,0)
+COMMAND cpu.setreg(R1,_2048)
+COMMAND cpu.tstep(_512)
+LOG storage.buffer_pos
+COMMAND cpu.tstep(2)
+LOG storage.buffer_pos
+COMMAND cpu.tstep(_3582)
+LOG storage.buffer_pos
+COMMAND cpu.tstep(2)
+LOG storage.buffer_pos
+LOG storage.transfers
+LOG storage.sram(_254,_257)
+LOG storage.sram(_2046,_2047)
+LOG storage.tc
+# The single CSR write tests direction. No HD command engine yet.
+LOG storage.unsupported
+LOG cpu.timeouts
+EXIT

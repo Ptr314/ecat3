@@ -1128,7 +1128,7 @@ bool AddressableDevice::get_field(const std::string &field, unsigned int from, u
         out.width = 16;
 
         if (size <= 2) {
-            out.values.push_back(get_value_word(0));
+            out.values.push_back(get_direct_word(0));
             return true;
         }
 
@@ -1140,8 +1140,8 @@ bool AddressableDevice::get_field(const std::string &field, unsigned int from, u
         out.has_start = true;
         out.start = from;
         for (unsigned int a = from; a + 1 <= to; a += 2)
-            out.values.push_back(get_value_word(a));
-        if (out.values.empty()) out.values.push_back(get_value_word(from));
+            out.values.push_back(get_direct_word(a));
+        if (out.values.empty()) out.values.push_back(get_direct_word(from));
         return true;
     }
 
@@ -3481,15 +3481,25 @@ unsigned int MemoryMapper::get_value(unsigned int address)
 
 unsigned MemoryMapper::get_direct(unsigned address)
 {
+    return inspect(address, false);
+}
+
+unsigned MemoryMapper::get_direct_word(unsigned address)
+{
+    return inspect(address, true);
+}
+
+unsigned MemoryMapper::inspect(unsigned address, bool word)
+{
     unsigned int address_on_device, range_index;
     unsigned int route = ROUTE_ANSWER;
     AddressableDevice * d = this->map(&(this->ranges), this->first_range, this->ranges_count, this->i_config.value, address, MODE_R, &address_on_device, &range_index, &route);
     if (d == nullptr) return _FFFF;
-    unsigned int v = d->get_direct(address_on_device);
+    unsigned int v = word ? d->get_direct_word(address_on_device) : d->get_direct(address_on_device);
     while (reads_on(range_index, route)) {
         d = this->map(&(this->ranges), range_index + 1, this->ranges_count, this->i_config.value, address, MODE_R, &address_on_device, &range_index, &route);
         if (d == nullptr) break;
-        v |= d->get_direct(address_on_device);
+        v |= word ? d->get_direct_word(address_on_device) : d->get_direct(address_on_device);
     }
     return v;
 }

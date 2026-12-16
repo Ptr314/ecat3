@@ -543,6 +543,9 @@ public:
 
     virtual unsigned get_value(unsigned address) = 0;
     virtual unsigned get_direct(unsigned address);
+    // LOG value16 historically performs a word cycle (e.g. UKNC HDD).
+    // Devices with a separate word peek may opt in without changing that API.
+    virtual unsigned get_direct_word(unsigned address) { return get_value_word(address); }
     virtual void set_value(unsigned int address, unsigned int value, bool force=false) = 0;
     //Not virtual: no device has ever answered anything but its own size, and
     //Memory::get_value() asks on every byte the CPU reads
@@ -1240,6 +1243,7 @@ public:
     bool responds(unsigned int address, unsigned int mode = MODE_RW);
     bool goes_through(unsigned int range_index, unsigned int route) const;
     bool reads_on(unsigned int range_index, unsigned int route) const;
+    unsigned inspect(unsigned address, bool word);
 
     //A routed device (AddressableDevice::route()) whose answers have changed -
     //the СМК-512 switching its mode - drops the resolved pages, which are then
@@ -1280,6 +1284,7 @@ public:
     //What the debugger and LOG see: the mapped device's own get_direct, with
     //no bus side effects (a register that clears on read, cancelinit)
     unsigned get_direct(unsigned address) override;
+    unsigned get_direct_word(unsigned address) override;
     virtual void set_value(unsigned int address, unsigned int value, bool force=false) override;
     virtual unsigned int get_value_word(unsigned int address) override;
     virtual void set_value_word(unsigned int address, unsigned int value, bool force=false) override;

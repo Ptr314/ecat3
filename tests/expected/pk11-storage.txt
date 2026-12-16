@@ -1,0 +1,46 @@
+[storage.selection] &000001 &000001 &000001 &000001 &000000 &000000
+[storage.buffer_pos] &003002
+[storage.buffer_dir] &000000
+[storage.transfers] &00000000000 &00000000002 &00000000000 &00000000000
+[storage.sram] &003000: &056 &123 &000
+[mapper.value16] &161056: &000000
+[storage.buffer_dir] &000000
+[mapper.value] &161040: &000056 &000056
+[mapper.value16] &161040: &000056
+[storage.value16] &000000: &000056
+[mapper.value16] &161054: &000027
+[storage.buffer_pos] &003000
+[storage.buffer_dir] &000001
+[storage.transfers] &00000000000 &00000000002 &00000000000 &00000000000
+[cpu.registers] R0=000000 R1=000000 R2=000056 R3=000123 R4=000027 R5=000000 SP=000000 PC=001222 PSW=000200
+[storage.sram] &003000: &056 &123 &321
+[storage.buffer_pos] &003003
+[storage.buffer_dir] &000000
+[storage.selection] &000002 &000005 &000000 &000000 &002000 &000001
+[cpu.registers] R0=000000 R1=000000 R2=000056 R3=000123 R4=000027 R5=000056 SP=000000 PC=001326 PSW=000200
+[storage.buffer_pos] &003001
+[storage.buffer_dir] &000001
+[storage.transfers] &00000000003 &00000000003 &00000000000 &00000000000
+[storage.tc] &00000000000
+[storage.ir1] &000000
+[storage.buffer_pos] &003777
+[storage.hdbufa] &001777
+[storage.buffer_pos] &000000
+[storage.hdbufa] &002000
+[storage.transfers] &00000000003 &00000001003 &00000000000 &00000000000
+[storage.buffer_pos] &003777
+[storage.buffer_pos] &000000
+[storage.transfers] &00000000003 &00000003003 &00000000000 &00000000000
+[storage.buffer_pos] &003777
+[storage.buffer_pos] &000000
+[storage.transfers] &00000000003 &00000006003 &00000000000 &00000000000
+[storage.buffer_pos] &000377
+[storage.buffer_pos] &000400
+[storage.buffer_pos] &003777
+[storage.buffer_pos] &000000
+[storage.transfers] &00000000003 &00000012003 &00000000000 &00000000000
+[storage.sram] &000376: &002 &001 &000 &377
+[storage.sram] &003776: &002 &001
+[storage.tc] &00000000000
+[storage.unsupported] &00000000001
+[cpu.timeouts] &000000
