@@ -459,3 +459,28 @@ python tools/pk11-logic/probe_hd.py --exe build-pk11-local/headless/eCat3-headle
 и результат проверки подписи самим ВПО. При подписи 123456
 слово 147130 равно 1, при 0 и 123457 равно 010. Остановка на
 001324 после передачи D62, до запроса FD. Разделы не загружаются.
+
+## S18
+
+Из корня репозитория с копиями шести дискет Б9 в `library/souz-neon/`
+запустите первую команду до и после работы. Она проверяет размеры,
+SHA-256, каталог RT-11 и контрольные файлы, выводит CRC блоков
+0, 1, 9, 10, 19, 20 и последнего. Для остальных команд нужен результат
+установки по Б9.1 до первой загрузки. На новом временном MFM выполните
+`@HDINIT` с Work.dsk, затем `@HD1` и `@HD2` с отдельными копиями
+SYSTEM_0B в FD0 и FD1. В примере файл установки называется installed.p11hd.
+
+```powershell
+python tools/pk11-logic/rt11.py
+$disk = "library/souz-neon/s18/installed.p11hd"
+python tools/pk11-logic/rt11.py --installed $disk
+python tools/pk11-logic/boot_hd.py --exe build-pk11-local/headless/eCat3-headless.exe --installed $disk --output build-pk11-local/s18/hdtest
+```
+
+`--installed` проверяет подпись, восемь записей, ID всех дорожек,
+состав каталогов и содержимое файлов HD1 и HD2, включая переименование
+START1.COM и START2.COM. Для `boot_hd.py` нужно также ПЗУ серии 1.
+Он загружает временную копию без дискет, сверяет выбор HD1 в P16BOT,
+CRC до исполнения и чтение HD2 после явного `BOOT HD2:`. Учитывайте,
+что START1.COM сам вызывает `bo hd2:` ещё до ввода команд. Для просмотра
+остаются boot.log, dir.png и show.png в каталоге `--output`.

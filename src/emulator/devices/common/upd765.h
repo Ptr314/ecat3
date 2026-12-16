@@ -67,6 +67,7 @@ private:
     FDD *disk[2] = {};
     Drive d[2];
     unsigned us = 8, spinup = 2400000, turn = 1600000;
+    bool fixed_ready = false;
     unsigned selected = 0, side = 0;
     bool running = false, slow_rate = false, held = false;
 

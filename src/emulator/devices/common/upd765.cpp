@@ -48,6 +48,7 @@ emulator::Result UPD765::load_config(SystemData *sd)
     disk[0] = drives[0];
     disk[1] = drives[1];
     spinup = us * 1000 * motor_ms;
+    fixed_ready = read_confg_value(cd, "fixed_ready", false, false);
     return res;
 }
 
@@ -113,8 +114,9 @@ void UPD765::set_reset(bool asserted)
 {
     held = asserted;
     if (!asserted) {
-        // NEC RESET: only a high RDY input generates the post-reset
-        // interrupt. Do not manufacture changes for offline drives.
+        // A strapped input stays high across RESET. The mechanical
+        // state below is independent of the level at pin 35.
+        if (fixed_ready) return;
         for (unsigned i = 0; i < 2; ++i)
             if (d[i].ready) enqueue(0xc0 | i, d[i].cylinder);
         return;
@@ -178,7 +180,7 @@ void UPD765::ready(unsigned i)
     const bool level = running && selected == i && !v.spin && disk[i]->is_ready();
     if (level != v.ready) {
         v.ready = level;
-        if (!held && !(phase == Execute && active == i))
+        if (!fixed_ready && !held && !(phase == Execute && active == i))
             enqueue(0xc0 | i | (level ? 0 : 8), v.cylinder);
     }
 }
@@ -277,7 +279,7 @@ void UPD765::accept()
         mode = cmd[2];
         return result(0);
     case Sense:
-        res[0] = unit | 8 | (v.cylinder ? 0 : 16) | (v.ready ? 32 : 0) |
+        res[0] = unit | 8 | (v.cylinder ? 0 : 16) | (fixed_ready || v.ready ? 32 : 0) |
                  (disk[i]->is_protected() ? 64 : 0);
         return result(1);
     case SIS:

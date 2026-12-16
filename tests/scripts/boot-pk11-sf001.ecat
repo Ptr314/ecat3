@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: boot-pk11-sf001 on RT-11SJ, series 1.
+# Requires "../library/souz-neon/rom.bin"
+# @timeout 240
+MACHINE "souz-neon/pk11-16.cfg"
+LOGDEFS _16,_8
+COMMAND fdd0.load("../library/souz-neon/sf001.dsk")
+COMMAND fdd0.protect(1)
+LOG fdd0.protected
+WAITFOR storage.tc == 1, _48000
+COMMAND cpu.pause()
+LOG storage.fd_cmd
+COMMAND cpu.until(001356)
+LOG mmu.ur
+LOG mapper.crc32(60000,60777)
+COMMAND cpu.until(0)
+LOG cpu.registers
+LOG mmu.ur
+LOG mapper.crc32(0,777)
+COMMAND cpu.go()
+WAITFOR storage.tc == 2, _4000
+COMMAND cpu.pause()
+LOG storage.fd_cmd
+LOG storage.transfers
+COMMAND cpu.go()
+WAIT _40000
+COMMAND cpu.pause()
+LOG storage.tc
+LOG storage.fd_counts
+LOG storage.unsupported
+LOG storage.fd_unsupported
+LOG hdc.unsupported
+LOG d25.unsupported
+LOG snd.unsupported
+LOG snl.unsupported
+LOG pic.unsupported
+LOG ppi.unsupported
+LOG rtc.unsupported
+LOG serial.unsupported
+LOG display.unsupported
+LOG cpu.timeouts
+LOG display.frame_crc
+COMMAND cpu.go()
+KEY _55,_55,D
+KEY _55,_55,I
+KEY _55,_55,R
+KEY _55,_55,ret
+WAIT _18000
+COMMAND cpu.pause()
+LOG storage.tc
+LOG storage.fd_counts
+LOG storage.unsupported
+LOG storage.fd_unsupported
+LOG hdc.unsupported
+LOG d25.unsupported
+LOG snd.unsupported
+LOG snl.unsupported
+LOG pic.unsupported
+LOG ppi.unsupported
+LOG rtc.unsupported
+LOG serial.unsupported
+LOG display.unsupported
+LOG cpu.timeouts
+LOG display.frame_crc
+COMMAND cpu.go()
+KEY _55,_55,R
+KEY _55,_55,space
+KEY _55,_55,K
+KEY _55,_55,E
+KEY _55,_55,Y
+KEY _55,_55,1
+KEY _55,_55,0
+KEY _55,_55,0
+KEY _55,_55,ret
+WAIT _5000
+COMMAND cpu.pause()
+LOG storage.tc
+LOG storage.fd_counts
+LOG storage.unsupported
+LOG storage.fd_unsupported
+LOG hdc.unsupported
+LOG d25.unsupported
+LOG snd.unsupported
+LOG snl.unsupported
+LOG pic.unsupported
+LOG ppi.unsupported
+LOG rtc.unsupported
+LOG serial.unsupported
+LOG display.unsupported
+LOG cpu.timeouts
+LOG display.frame_crc
+COMMAND cpu.go()
+EXIT
