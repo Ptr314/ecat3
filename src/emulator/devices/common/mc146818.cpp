@@ -39,13 +39,13 @@
 #define C_UF        0020
 
 #define TICKS_HZ        32768u
-#define UIP_TICKS       8u          // 244 us before the update
+#define UIP_TICKS       (8u + 65u)  // 244 us lead + 1984 us update at 32768 Hz
 
 MC146818::MC146818(InterfaceManager *im, EmulatorConfigDevice *cd):
       AddressableDevice(im, cd)
     , i_irq(this, im, 1, "irq", MODE_W)
     , i_sqw(this, im, 1, "sqw", MODE_W)
-    , i_kick(this, im, 1, "kick", MODE_R, 1)
+    , i_osc_enable(this, im, 1, "osc_enable", MODE_R)
 {
     m_clocked = true;
     can_read = true;
@@ -67,7 +67,6 @@ void MC146818::clear_chip()
     m_valid = false;
     m_fraction = 0;
     m_second_ticks = 0;
-    m_periodic_ticks = 0;
 }
 
 emulator::Result MC146818::load_config(SystemData *sd)
@@ -78,7 +77,6 @@ emulator::Result MC146818::load_config(SystemData *sd)
     if (m_register_step != 1 && m_register_step != 2)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "mc146818: register_step must be 1 or 2");
-    m_continuous_divider = read_confg_value(cd, "continuous_divider", false, false);
     m_battery = read_confg_value(cd, "battery", false, false);
     m_valid = m_battery;
     addresable_size = 64 * m_register_step;
@@ -89,7 +87,6 @@ void MC146818::reset(bool cold)
 {
     AddressableDevice::reset(cold);
     if (cold && !m_battery) clear_chip();
-    if (cold) m_running = m_battery || !i_kick.linked;
     // The reset pin: interrupts off, flags down. Time and RAM stay
     m_regs[REG_B] &= (uint8_t)~(B_PIE | B_AIE | B_UIE | B_SQWE);
     m_regs[REG_C] = 0;
@@ -166,9 +163,8 @@ bool MC146818::alarm_matches() const
 
 void MC146818::tick(unsigned int ticks)
 {
-    // Register A, bits 6-4: the divider runs only on 010 and 11x holds it, the rest
-    // are other crystals. ПРОС changes the field in two commands, BICB #177 and
-    // BISB #52, and passes through 000: only a code that stays is counted
+    // DV=010 selects the 32768 Hz crystal. Count a different time base
+    // only if it persists, not during a read-modify-write sequence.
     if ((m_regs[REG_A] & 0160) != 040) {
         if ((m_regs[REG_A] & 0140) != 0140 && (m_stalled_ticks += ticks) >= TICKS_HZ) {
             m_stalled_ticks = 0;
@@ -177,71 +173,57 @@ void MC146818::tick(unsigned int ticks)
         return;
     }
 
-    const unsigned int rate = m_regs[REG_A] & 017;
-    const uint32_t period = rate == 0 ? 0 :
-        ((rate < 3) ? (1u << (rate + 6)) : (1u << (rate - 1)));
-    // A rate change selects a different divider tap without restarting it.
-    // With a continuous divider RS selects a tap, even after RS=0.
-    // Older profiles freeze at RS=0 and keep only the selected period.
-    if (!m_continuous_divider && period) m_periodic_ticks %= period;
-    // Stop only at observable events. Every SQW edge must reach its consumer,
-    // even if clock() spans several periods. With SQWE clear skip half-periods.
+    // One free-running divider. RS selects a tap even when SQWE is
+    // clear. The 1 Hz carry starts UIP midway between PF events
+    // (Motorola MC146818, fig. 16). UF follows the update, not PF.
+    const unsigned period = period_ticks();
     while (ticks) {
-        unsigned int step = std::min(ticks, TICKS_HZ - m_second_ticks);
+        unsigned step = std::min(ticks, TICKS_HZ - m_second_ticks);
+        if (m_regs[REG_A] & A_UIP)
+            step = std::min(step, UIP_TICKS - m_second_ticks);
         if (period) {
-            const unsigned int unit = (m_regs[REG_B] & B_SQWE) ? period / 2 : period;
-            step = std::min(step, unit - m_periodic_ticks % unit);
-            m_periodic_ticks += step;
-            if (m_periodic_ticks % period == 0) {
-                m_regs[REG_C] |= C_PF;
-                if (!m_continuous_divider) m_periodic_ticks = 0;
-            }
-        } else if (m_continuous_divider) m_periodic_ticks += step;
-        if (m_periodic_ticks >= TICKS_HZ) m_periodic_ticks -= TICKS_HZ;
+            const unsigned half = period / 2;
+            step = std::min(step, half - m_second_ticks % half);
+        }
         m_second_ticks += step;
         ticks -= step;
+        if (period && m_second_ticks % period == period / 2) m_regs[REG_C] |= C_PF;
         if (m_second_ticks == TICKS_HZ) {
             m_second_ticks = 0;
-            if ((m_regs[REG_B] & B_SET) == 0) {
-                advance_second();
-                m_regs[REG_C] |= C_UF;
-                if (alarm_matches()) m_regs[REG_C] |= C_AF;
-            }
-        }
-        if ((m_regs[REG_B] & B_SET) == 0 && m_second_ticks >= TICKS_HZ - UIP_TICKS)
-            m_regs[REG_A] |= A_UIP;
-        else
+            if (!(m_regs[REG_B] & B_SET)) m_regs[REG_A] |= A_UIP;
+        } else if ((m_regs[REG_A] & A_UIP) && m_second_ticks == UIP_TICKS) {
             m_regs[REG_A] &= (uint8_t)~A_UIP;
+            advance_second();
+            m_regs[REG_C] |= C_UF;
+            if (alarm_matches()) m_regs[REG_C] |= C_AF;
+        }
         update_irq();
         update_sqw();
     }
 }
 
+unsigned MC146818::period_ticks() const
+{
+    const unsigned rate = m_regs[REG_A] & 017;
+    return rate == 0 ? 0 : 1u << (rate < 3 ? rate + 6 : rate - 1);
+}
+
 void MC146818::update_sqw()
 {
-    const unsigned int rate = m_regs[REG_A] & 017;
-    const unsigned int period = rate == 0 ? 0 :
-        ((rate < 3) ? (1u << (rate + 6)) : (1u << (rate - 1)));
+    const unsigned period = period_ticks();
     // Initial divider phase is zero, low for the first half-period. This is a
     // deterministic model phase, not a measured power-on phase of a board.
     const unsigned int line = (m_regs[REG_B] & B_SQWE) &&
-        (m_regs[REG_A] & 0160) == 040 && period && (m_periodic_ticks % period) >= period / 2;
+        (m_regs[REG_A] & 0160) == 040 && period && (m_second_ticks % period) >= period / 2;
     if (i_sqw.value != line) {
         if (line) ++m_sqw_edges;
         i_sqw.change(line);
     }
 }
 
-// An optional external start pulse (PK-11 PC0 through C7). A second
-// pulse does not disturb an already running oscillator or its divider.
-void MC146818::interface_callback(unsigned id, unsigned value, unsigned old)
-{
-    if (id == 1 && (value & 1) && !(old & 1)) m_running = true;
-}
-
 void MC146818::clock(unsigned int counter)
 {
-    if (!m_running) return;
+    if (!running()) return;
     m_fraction += (uint64_t)counter * TICKS_HZ;
     if (m_fraction < m_system_clock) return;
     const unsigned int ticks = (unsigned int)(m_fraction / m_system_clock);
@@ -289,10 +271,20 @@ void MC146818::write_register(unsigned int index, unsigned int value)
     case REG_A:
         m_stalled_ticks = 0;
         m_regs[REG_A] = (uint8_t)((m_regs[REG_A] & A_UIP) | (value & ~A_UIP));
+        if ((value & 0140) == 0140) {
+            // Divider held reset. The first update starts half a second
+            // after release. The quartz itself keeps its fractional phase.
+            m_second_ticks = TICKS_HZ / 2;
+            m_regs[REG_A] &= (uint8_t)~A_UIP;
+        }
         update_sqw();
         break;
     case REG_B:
         if (value & B_DSE) note_unsupported("mc146818: daylight saving");
+        if (value & B_SET) {
+            m_regs[REG_A] &= (uint8_t)~A_UIP;
+            value &= ~B_UIE;
+        }
         m_regs[REG_B] = (uint8_t)value;
         update_irq();
         update_sqw();
@@ -354,7 +346,7 @@ bool MC146818::get_field(const std::string &field, unsigned int from, unsigned i
 {
     out.numeric = true;
     out.width = 32;
-    if (field == "running") { out.values.push_back(m_running); return true; }
+    if (field == "running") { out.values.push_back(running()); return true; }
     if (field == "sqw") { out.values.push_back(i_sqw.value); return true; }
     if (field == "sqw_edges") { out.values.push_back(m_sqw_edges); return true; }
     if (field == "reads") { out.values.push_back(m_reads); return true; }
@@ -382,11 +374,9 @@ void MC146818::save_state(StateWriter &w)
 {
     AddressableDevice::save_state(w);
     w.array("regs", m_regs, sizeof(m_regs));
-    w.b("running", m_running);
     w.b("valid", m_valid);
     w.n64("fraction", m_fraction);
     w.n("second_ticks", m_second_ticks);
-    w.n("periodic_ticks", m_periodic_ticks);
     w.n("stalled_ticks", m_stalled_ticks);
     w.n("sqw_edges", m_sqw_edges);
     w.n("reads", m_reads);
@@ -399,12 +389,12 @@ emulator::Result MC146818::load_state(const StateReader &r)
     emulator::Result res = AddressableDevice::load_state(r);
     if (!res) return res;
     r.array("regs", m_regs, sizeof(m_regs));
-    r.b("running", m_running);
     r.b("valid", m_valid);
     r.n64("fraction", m_fraction);
     r.u("second_ticks", m_second_ticks);
-    r.u("periodic_ticks", m_periodic_ticks);
-    if (m_second_ticks >= TICKS_HZ || m_periodic_ticks >= TICKS_HZ || m_fraction >= m_system_clock)
+    // Old states raised UIP before carry. Do not resume a stale update.
+    if (m_second_ticks >= UIP_TICKS) m_regs[REG_A] &= (uint8_t)~A_UIP;
+    if (m_second_ticks >= TICKS_HZ || m_fraction >= m_system_clock)
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid RTC phase");
     r.u("stalled_ticks", m_stalled_ticks);
     r.u("sqw_edges", m_sqw_edges);

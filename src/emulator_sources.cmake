@@ -85,6 +85,7 @@ set(ECAT_CORE_SOURCES
     emulator/host_serial.h emulator/host_serial.cpp
     emulator/devices/common/serial_line.h emulator/devices/common/serial_line.cpp
     emulator/devices/common/clock_feed.h emulator/devices/common/i8253_clock.cpp
+    emulator/devices/common/i8279.h emulator/devices/common/i8279.cpp
     emulator/devices/common/i8253.h emulator/devices/common/i8253.cpp
     emulator/devices/common/i8259.h emulator/devices/common/i8259.cpp
     emulator/devices/common/am9519.h emulator/devices/common/am9519.cpp
@@ -156,7 +157,6 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/uknc_sound.h emulator/devices/specific/uknc_sound.cpp
     emulator/devices/specific/argo_keyboard.h emulator/devices/specific/argo_keyboard.cpp
     emulator/devices/specific/argo_memory.h emulator/devices/specific/argo_memory.cpp
-    emulator/devices/specific/pk11_d25.h emulator/devices/specific/pk11_d25.cpp
     emulator/devices/specific/pk11_display.h emulator/devices/specific/pk11_display.cpp
     emulator/devices/specific/pk11_mmu.h emulator/devices/specific/pk11_mmu.cpp
     emulator/devices/specific/zx_keyboard.h emulator/devices/specific/zx_keyboard.cpp

@@ -24,7 +24,10 @@ I8255::I8255(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_cl_output(this, im, 1, "CL_output", MODE_W)
     , m_control_default(0)
     , m_has_control_default(false)
-{}
+{
+    // A whole input literal uses PC4..7. Output links still use bits 0..3.
+    i_port_ch.mask = 0xf0;
+}
 
 emulator::Result I8255::load_config(SystemData *sd)
 {

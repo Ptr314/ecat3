@@ -5,7 +5,7 @@
 [knmd.err] &000000
 [knmd.refused] &00000000000
 [knmd.unsupported] &00000000000
-[knmd.reads] &00000334272
+[knmd.reads] &00000334271
 [knmd.writes] &00000344275
 [knmd.err] &000000
 [cpu.timeouts] &000020

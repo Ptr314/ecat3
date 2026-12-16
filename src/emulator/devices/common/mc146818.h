@@ -17,11 +17,10 @@ class MC146818: public AddressableDevice
 private:
     Interface i_irq;
     Interface i_sqw;
-    Interface i_kick;
-    bool m_running = true;
-    void interface_callback(unsigned id, unsigned value, unsigned old) override;
+    Interface i_osc_enable;       // presence of the 32768 Hz reference
+    bool running() const { return (i_osc_enable.value & 1) != 0; }
+    unsigned period_ticks() const;
     unsigned int m_register_step = 2;
-    bool m_continuous_divider = false;
     unsigned int m_sqw_edges = 0;
     unsigned int m_reads = 0, m_writes = 0;
 
@@ -31,7 +30,6 @@ private:
 
     uint64_t m_fraction = 0;        // of a 32768 Hz tick, in clocks * 32768
     uint32_t m_second_ticks = 0;    // ticks of the second under way
-    uint32_t m_periodic_ticks = 0;
     uint32_t m_stalled_ticks = 0;   // since register A got a time base we do not run on
 
     unsigned int m_interrupts = 0;

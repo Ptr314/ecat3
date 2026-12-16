@@ -139,7 +139,7 @@ private:
         Fetch stream[4];
         unsigned count = 0, next = 0, pc = 0, clocked = 0;
         unsigned buffered = 0, evnt = 0;
-        unsigned sel_ready = 0, old_psw = 0;
+        unsigned sel_ready = 0;
         bool abort_sel = false, hold_cpc = false;
         bool evnt_sampled = false;
         unsigned repeat = 0; // stream positions that read the same literal again

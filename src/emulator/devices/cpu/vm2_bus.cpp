@@ -150,10 +150,6 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
     live_advance(continuation ? p.strobe : p.sync);
     const auto sel = mm->select_bus(address, write);
     AddressableDevice *d = sel.device;
-    const bool byte = width == 8 || ((address & 1) && d && d->byte_wide());
-    // Only VA bit zero is ignored by word memory. An even VA can map
-    // to an odd register index (e.g. 161036 -> PPI[3]).
-    const unsigned offset = byte ? sel.offset : sel.offset - (address & 1);
     // A later prefetch in the same form replaces this one (e.g. taken
     // branch). The bus still waits for the timer's false reply.
     if (sel.timeout && role == Timing::R_PREFETCH) {
@@ -175,7 +171,6 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
         const bool operand = (live.decoded || frame) &&
             (role != Timing::R_PREFETCH || target);
         live.abort_sel = operand;
-        if (write && operand && !frame) core->get_context()->PSW = live.old_psw;
         const unsigned end = p.strobe + (speculative ? 112 : operand ? (write ? 109 : 110) :
                                           Timing::VM2_BUS_TIMEOUT) * CLC;
         cycle = {p.strobe, end, end, end};
@@ -226,13 +221,10 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
     live_advance(cycle.data);
     p.t = cycle.release;
     if (write) {
-        if (d) {
-            if (byte) d->set_value(offset, value & 255);
-            else d->set_value_word(offset, value);
-            ++m_bus_writes;
-        }
+        sel.write(address, width, value);
+        if (d) ++m_bus_writes;
     } else {
-        value = !d ? 0xffff : byte ? d->get_value(offset) & 255 : d->get_value_word(offset) & 0xffff;
+        value = sel.read(address, width);
         if (d) ++m_bus_reads;
     }
     if (m_bus_observer && !(speculative && sel.timeout))
@@ -705,7 +697,6 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
         core->m_bus_poll = 0; // consume the previous decision, including STEP/RTT
         live.decoded = true;
         live.pc = address;
-        live.old_psw = core->get_context()->PSW;
         Fetch op = m_opcode;
         const bool refetch = (b.m_flags2 & Timing::F2_REFETCH) != 0;
         if (refetch) {

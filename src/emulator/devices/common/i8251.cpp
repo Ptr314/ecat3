@@ -51,7 +51,6 @@ I8251::I8251(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_txc(this, im, 1, "txc", MODE_R, CALLBACK_TXC)
     , i_rxc(this, im, 1, "rxc", MODE_R, CALLBACK_RXC)
     , i_c(this, im, 1, "c", MODE_R, CALLBACK_C)
-    , ext_clock(false)
 {
     m_clocked = true;   //clock() is overridden here
     init();
@@ -62,14 +61,8 @@ I8251::I8251(InterfaceManager *im, EmulatorConfigDevice *cd):
 //восьми битовых интервалов
 emulator::Result I8251::load_config(SystemData *sd)
 {
-    buffered_tx = read_confg_value(cd, "buffered_tx", false, false);
     m_low_byte = read_confg_value(cd, "low_byte", false, false);
-    emulator::Result res = AddressableDevice::load_config(sd);
-    if (!res) return res;
-
-    ext_clock = (i_txc.linked > 0) || (i_c.linked > 0);
-
-    return emulator::Result::ok();
+    return AddressableDevice::load_config(sd);
 }
 
 void I8251::reset(const bool cold)
@@ -101,7 +94,8 @@ void I8251::init()
     send_break = false;
     hunt_mode = false;
 
-    status = STATUS_TXE;
+    status = STATUS_TXE | STATUS_TXRDY;
+    if (!(i_dsr.value & 1)) status |= STATUS_DSR;
     control_state = STATE_MODE;
     sync_chars_remaining = 0;
 
@@ -134,6 +128,7 @@ void I8251::set_char_clocks()
     unsigned int bits = char_length + (parity_enable?1u:0u);
     if (!sync_mode) bits += 1 + ((stop_bits >= 3)?2u:1u);
     tx_clock_divider = bits * baud_factor;
+    if (!sync_mode && stop_bits == 2) tx_clock_divider += (baud_factor + 1) / 2;
     if (tx_clock_divider < 1) tx_clock_divider = 1;
     rx_clock_divider = tx_clock_divider;
 }
@@ -222,9 +217,9 @@ void I8251::update_command(uint8_t value)
 void I8251::update_status()
 {
     // TxRDY: transmitter is ready to accept data
-    if (tx_enable && !tx_buffer_full) {
+    if (!tx_buffer_full) {
         status |= STATUS_TXRDY;
-        i_txrdy.change(!buffered_tx || clear_to_send());
+        i_txrdy.change(tx_enable && clear_to_send());
     } else {
         status &= ~STATUS_TXRDY;
         i_txrdy.change(0);
@@ -338,28 +333,25 @@ void I8251::shift_clock()
     }
 }
 
-void I8251::do_clock(const unsigned counter)
+void I8251::clock(unsigned counter)
 {
-    if (buffered_tx) {
-        for (unsigned i = 0; i < counter && (shifting || tx_buffer_full); ++i) shift_clock();
-        return;
-    }
-    if (tx_enable && tx_buffer_full) {
-        tx_clock_count += counter;
-        if (tx_clock_count >= tx_clock_divider) {
-            tx_clock_count -= tx_clock_divider;
-            i_txd.change(tx_buffer);
-            m_tx_count++;
-            tx_buffer_full = false;
-            update_status();
+    if (i_txc.connected_bits() || i_c.connected_bits()) return;
+    // Skip the body of a character, but deliver its completion before
+    // deciding whether the next character can start (CTS may change).
+    while (counter) {
+        if (shifting) {
+            unsigned remaining = tx_clock_divider - tx_clock_count;
+            if (counter < remaining) {
+                tx_clock_count += counter;
+                return;
+            }
+            tx_clock_count += remaining - 1;
+            counter -= remaining - 1;
         }
+        shift_clock();
+        if (!shifting) return;
+        --counter;
     }
-}
-
-void I8251::clock(const unsigned counter)
-{
-    if (!ext_clock)
-        do_clock(counter);
 }
 
 void I8251::interface_callback(MAYBE_UNUSED unsigned callback_id, const unsigned new_value, const unsigned old_value)
@@ -412,45 +404,23 @@ void I8251::interface_callback(MAYBE_UNUSED unsigned callback_id, const unsigned
         update_status();
     } else if (callback_id == CALLBACK_CTS) {
         update_status();
-    } else if (callback_id == CALLBACK_TXC) {
-        // Transmitter clock edge (rising)
-        if ((new_value & 1) && !(old_value & 1)) {
-            if (buffered_tx) shift_clock();
-            else if (tx_enable && tx_buffer_full) {
-                tx_clock_count++;
-                if (tx_clock_count >= tx_clock_divider) {
-                    tx_clock_count = 0;
-                    i_txd.change(tx_buffer);
-                    m_tx_count++;
-                    tx_buffer_full = false;
-                    update_status();
-                }
-            }
-        }
-    } else if (callback_id == CALLBACK_RXC) {
-        // Receiver clock edge (rising)
-        if ((new_value & 1) && !(old_value & 1)) {
-            // Receiver clocking handled via rxd callback for simplicity
-        }
-    } else if (callback_id == CALLBACK_C) {
-        ext_clock = true;
-        // Rising edge on external clock
-        if ((new_value & 1) && !(old_value & 1)) {
-            do_clock(1);
-        }
+    } else if (callback_id == CALLBACK_TXC || callback_id == CALLBACK_C) {
+        // The byte link emits completed characters on falling TxC.
+        if ((old_value & 1) && !(new_value & 1)) shift_clock();
     }
 }
 
 void I8251::save_state(StateWriter &w)
 {
     AddressableDevice::save_state(w);
-    if (buffered_tx) {
-        w.b("shifting", shifting);
-        w.u("tx_shift", tx_shift, 8);
-        w.n("tx_count", m_tx_count);
-        w.n("rx_count", m_rx_count);
-        w.n("overruns", m_overruns);
-    }
+    w.b("shifting", shifting);
+    w.u("tx_shift", tx_shift, 8);
+    w.n("tx_count", m_tx_count);
+    w.n("rx_count", m_rx_count);
+    w.n("overruns", m_overruns);
+    w.n("hunts", m_hunt_count);
+    w.n("sync_count", m_sync_count);
+    w.n("hunt_dropped", m_hunt_dropped);
     w.u("mode_word", mode_word, 8);
     w.u("command_word", command_word, 8);
     w.n("control_state", static_cast<uint32_t>(control_state));
@@ -466,10 +436,6 @@ void I8251::save_state(StateWriter &w)
     w.b("send_break", send_break);
     w.b("hunt_mode", hunt_mode);
     w.b("sync_second_seen", sync_second_seen);
-    //Whether anything is driving the C line. Not derivable from the line's
-    //value - it is set by the first edge that ever arrives - so it has to
-    //travel with the state, or a restored chip clocks itself instead
-    w.b("ext_clock", ext_clock);
     //Where the shift clocks stand: a character takes a number of them
     w.n("tx_clock_count", tx_clock_count);
     w.n("rx_clock_count", rx_clock_count);
@@ -501,25 +467,32 @@ emulator::Result I8251::load_state(const StateReader &r)
     r.b("send_break", send_break);
     r.b("hunt_mode", hunt_mode);
     r.b("sync_second_seen", sync_second_seen);
-    r.b("ext_clock", ext_clock);
     r.u("tx_clock_count", tx_clock_count);
     r.u("rx_clock_count", rx_clock_count);
-    if (buffered_tx) {
-        r.b("shifting", shifting);
-        r.u("tx_shift", tx_shift);
-        r.u("tx_count", m_tx_count);
-        r.u("rx_count", m_rx_count);
-        r.u("overruns", m_overruns);
-        if (tx_clock_count >= tx_clock_divider || state > STATE_COMMAND || sync_chars_remaining > 2)
-            return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid USART state");
+    if (!r.b("shifting", shifting)) {
+        // In older snapshots a partly transmitted character still
+        // occupied the only data register.
+        shifting = tx_buffer_full && tx_clock_count != 0;
+        if (shifting) { tx_shift = tx_buffer; tx_buffer_full = false; }
+        else tx_clock_count = 0;
+        if (!tx_buffer_full) status |= STATUS_TXRDY;
     }
+    r.u("tx_shift", tx_shift);
+    r.u("tx_count", m_tx_count);
+    r.u("rx_count", m_rx_count);
+    r.u("overruns", m_overruns);
+    r.u("hunts", m_hunt_count);
+    r.u("sync_count", m_sync_count);
+    r.u("hunt_dropped", m_hunt_dropped);
+    if (tx_clock_count >= tx_clock_divider || state > STATE_COMMAND || sync_chars_remaining > 2)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid USART state");
     return emulator::Result::ok();
 }
 
 std::vector<DeviceFieldInfo> I8251::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = AddressableDevice::get_device_fields();
-    if (buffered_tx) r.push_back({"shift", "Busy, byte, elapsed clocks, clocks per character", false});
+    r.push_back({"shift", "Busy, byte, elapsed clocks, clocks per character", false});
     r.push_back({"status",  "Status register, raw",                         false});
     r.push_back({"flags",   "Status register decoded as name=value pairs",  false});
     r.push_back({"mode",    "Mode word, raw",                               false});
@@ -536,7 +509,7 @@ std::vector<DeviceFieldInfo> I8251::get_device_fields()
 
 bool I8251::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
-    if (buffered_tx && field == "shift") {
+    if (field == "shift") {
         out.numeric = true;
         out.width = 16;
         out.values = {unsigned(shifting), tx_shift, tx_clock_count, tx_clock_divider};

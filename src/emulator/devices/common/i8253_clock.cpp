@@ -17,18 +17,14 @@ class I8253Clock : public ClockFeed
 public:
     I8253Clock(InterfaceManager *im, EmulatorConfigDevice *cd) : ClockFeed(im, cd) {}
 
-    emulator::Result load_config(SystemData *sd) override {
-        auto result = ClockFeed::load_config(sd);
-        if (!result) return result;
+    emulator::Result wiring_complete() override {
         const auto names = split_string(cd->get_parameter("timers", false).value, '|', true);
         for (const auto &name : names) {
             auto pit = dynamic_cast<I8253*>(im->dm->get_device_by_name(str_trim(name), false));
-            if (!pit || !pit->is_clocked() || pit->get_clock_source() != cpu ||
-                pit->per_channel_clock || pit->ext_clock_mask || pit->clock_miltiplier != 1 ||
-                !pit->clock_divider || (period && period != pit->clock_divider))
+            const unsigned divider = pit ? pit->attach_clock(cpu, period) : 0;
+            if (!divider)
                 return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8253-clock member " + name);
-            period = pit->clock_divider;
-            pit->m_clocked = false;
+            period = divider;
             timers.push_back(pit);
         }
         first = read_confg_value(cd, "first_edge", false, period);
@@ -40,6 +36,12 @@ public:
     void clock(unsigned clocks) override {
         while (clocks) {
             const unsigned left = phase < first ? first - phase : period - phase + first;
+            // Sample even when this slice ends on the rise, before
+            // any guest write at that boundary. Within a batch the
+            // intervening rises see unchanged pins and no new triggers.
+            const unsigned high = period / 2;
+            if (left > high && clocks >= left - high)
+                for (auto pit : timers) pit->sample_gates();
             if (clocks < left) {
                 elapsed(clocks);
                 phase = unsigned((uint64_t(phase) + clocks) % period);
@@ -51,7 +53,7 @@ public:
             elapsed(span);
             phase = first == period ? 0 : first;
             clocks -= span;
-            // All chips sample the old GATEs. Settle downstream outputs
+            // All chips use the latched GATEs. Settle downstream outputs
             // before propagating asynchronous gate changes from upstream.
             for (auto pit : timers) pit->advance(ticks);
             for (auto it = timers.rbegin(); it != timers.rend(); ++it) (*it)->publish();

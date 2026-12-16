@@ -30,7 +30,7 @@ class PK11MMU : public AddressableDevice, public BusObserver
     unsigned int m_trace_left = 0;
     std::vector<unsigned int> m_trace;
 
-    bool halted() const { return i_mode.linked != 0 && (i_mode.value & 1) != 0; }
+    bool halted() const { return i_mode.connected_bits() != 0 && (i_mode.value & 1) != 0; }
     static bool is_register(unsigned int address);
     static bool is_ram(unsigned int address);
     uint16_t reg(unsigned int address) const;

@@ -27,7 +27,7 @@ struct Rig {
     AddressableDevice *ram, *rom, *ppi, *pic, *stim;
     explicit Rig(const std::string &cpu_options = "", CreateDeviceFunc probe = nullptr,
                  std::initializer_list<unsigned> program = {}, bool console = false, bool video = false,
-                 unsigned sel = 0) {
+                 unsigned sel = 0, const std::string &extra_ranges = "") {
         std::string text = "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n sel = _" + std::to_string(sel) + "\n virq_no_reply = 1\n"
             "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n" + cpu_options + "}\n"
@@ -37,7 +37,7 @@ struct Rig {
             "stim : port { size = _8\n default = 0 }\n"
             "mmu : pk11-mmu { ram = ram\n ~mode = cpu.halt_mode\n ~ioint = pic.int\n"
             "~pc = ppi.CL\n ~pc_enable = ppi.CL_output }\n"
-            "mapper : memory-mapper { ~config[0] = cpu.halt_mode\n"
+            "mapper : memory-mapper { ~config[0] = cpu.halt_mode\n" + extra_ranges +
             "@memory[1:1][&000000-&037777] = rom {mode = r, strict = 1}\n"
             "@memory[&000000-&157777] = mmu {routed = 1}\n"
             "@memory[&161200-&161277] = mmu[&161200]\n"

@@ -43,6 +43,7 @@ void I8259::init()
     initialized = false;
     read_isr = false;
     poll = false;
+    poll_result = 0;
     poll_reads = 0;
 }
 
@@ -62,9 +63,8 @@ int I8259::pending_level()
 }
 
 // Poll and INTA accept the same request; only INTA drives a CPU vector.
-int I8259::accept_request()
+int I8259::accept_request(int level)
 {
-    const int level = pending_level();
     if (level >= 0) {
         IRR &= ~(1 << level);
         ISR |= 1 << level;
@@ -75,7 +75,7 @@ int I8259::accept_request()
 
 void I8259::evaluate_interrupt()
 {
-    i_int.change(pending_level() >= 0 ? 1 : 0);
+    if (!poll) i_int.change(pending_level() >= 0 ? 1 : 0);
 }
 
 unsigned int I8259::poll_value()
@@ -87,7 +87,7 @@ unsigned int I8259::poll_value()
 unsigned int I8259::get_direct(unsigned int address)
 {
     if (address & 1) return IMR;
-    return poll ? poll_value() : (read_isr ? ISR : IRR);
+    return poll ? poll_result : (read_isr ? ISR : IRR);
 }
 
 unsigned int I8259::get_value(unsigned int address)
@@ -95,8 +95,10 @@ unsigned int I8259::get_value(unsigned int address)
     if (!(address & 1) && poll) {
         poll = false;
         ++poll_reads;
-        const int level = accept_request();
-        return level < 0 ? 0 : (0x80 | level);
+        const uint8_t result = poll_result;
+        poll_result = 0;
+        accept_request(result ? result & 7 : -1);
+        return result;
     }
     return get_direct(address);
 }
@@ -115,11 +117,17 @@ void I8259::set_value(const unsigned address, const unsigned value, bool force)
             IRR = 0;
             read_isr = false;
             poll = false;
+            poll_result = 0;
             i_int.change(0);
         } else if (value & 0x08) {
             // OCW3
             OCW[2] = value;
-            if (value & 0x04) poll = true;
+            if (value & 0x04) {
+                // Freeze the priority decision, including an empty result.
+                // New edges still latch in IRR for the following poll.
+                poll_result = uint8_t(poll_value());
+                poll = true;
+            }
             if (value & 0x02) {
                 read_isr = (value & 0x01) != 0;
             }
@@ -176,7 +184,7 @@ void I8259::interface_callback(MAYBE_UNUSED unsigned callback_id, const unsigned
     } else if (callback_id == CALLBACK_INTA) {
         // Interrupt acknowledge: rising edge
         if ((new_value & 1) && !(old_value & 1)) {
-            const int highest = accept_request();
+            const int highest = accept_request(pending_level());
             //Nobody asking any more (the request went away before the
             //acknowledge): the 8259 answers with its lowest level
             acknowledge(highest >= 0 ? highest : 7);
@@ -215,6 +223,7 @@ void I8259::save_state(StateWriter &w)
     w.b("initialized", initialized);
     w.b("read_isr", read_isr);
     w.b("poll", poll);
+    w.u("poll_result", poll_result, 8);
     w.n("poll_reads", poll_reads);
 }
 
@@ -231,6 +240,9 @@ emulator::Result I8259::load_state(const StateReader &r)
     r.b("initialized", initialized);
     r.b("read_isr", read_isr);
     r.b("poll", poll);
+    if (!r.u("poll_result", poll_result)) poll_result = poll ? uint8_t(poll_value()) : 0;
+    if (poll_result && (!poll || (poll_result & 0370) != 0200))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid PIC poll state");
     r.u("poll_reads", poll_reads);
     return emulator::Result::ok();
 }

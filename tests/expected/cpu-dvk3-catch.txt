@@ -1,6 +1,6 @@
 === тумблер «Пульт» ===
 [cpu.caught] halt
-[cpu.caught_pc] &001002
+[cpu.caught_pc] &001000
 [cpu.pc] &144120
 === HALT ===
 [cpu.caught] halt

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: PK-11/16 D25 sensor keyboard controller, startup and sensor RAM.
+// Description: Intel 8279 keyboard/display controller, sensor RAM subset.
 
-#include "pk11_d25.h"
+#include "i8279.h"
 #include "emulator/state.h"
 
 namespace {
-// The board uses the 8279 in sensor mode. No host key matrix yet.
-class PK11D25 : public AddressableDevice
+// Sensor mode only. No key matrix or display RAM yet.
+class I8279 : public AddressableDevice
 {
     Interface irq;
     unsigned mode = 0, divider = 0, cursor = 0, clear_ticks = 0;
@@ -21,7 +21,7 @@ class PK11D25 : public AddressableDevice
     }
 
 public:
-    PK11D25(InterfaceManager *im, EmulatorConfigDevice *cd)
+    I8279(InterfaceManager *im, EmulatorConfigDevice *cd)
         : AddressableDevice(im, cd), irq(this, im, 1, "irq", MODE_W)
     {
         m_clocked = can_read = can_write = true;
@@ -57,17 +57,17 @@ public:
     void set_value(unsigned a, unsigned v, bool force=false) override {
         if (force) return;
         if (!(a & 1)) {
-            note_unsupported("D25 display data");
+            note_unsupported("i8279 display data");
             return;
         }
         switch (v & 0340) {
         case 0000:
             mode = v & 037;
-            if ((mode & 7) != 4) note_unsupported("D25 non-sensor mode");
+            if ((mode & 7) != 4) note_unsupported("i8279 non-sensor mode");
             break;
         case 0040:
             divider = v & 037;
-            if (!divider) note_unsupported("D25 zero divider");
+            if (!divider) note_unsupported("i8279 zero divider");
             break;
         case 0100:
             cursor = v & 7;
@@ -75,7 +75,7 @@ public:
             break;
         case 0300:
             if (v & 3) {
-                for (auto &row : rows) row = 0;
+                cursor = 0; // CF or CA resets the sensor address, not the data.
                 release();
             }
             // Model a display clear as one internal cycle per RAM cell.
@@ -85,7 +85,7 @@ public:
             release();
             break;
         default:
-            note_unsupported("D25 display command");
+            note_unsupported("i8279 display command");
         }
     }
 
@@ -123,13 +123,13 @@ public:
         r.b("locked", locked);
         r.array("rows", rows, 8);
         if (mode > 037 || divider > 037 || cursor > 7 || clear_ticks > 16 * 31)
-            return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid D25 state");
+            return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8279 state");
         return emulator::Result::ok();
     }
 };
 }
 
-ComputerDevice *create_pk11_d25(InterfaceManager *im, EmulatorConfigDevice *cd)
+ComputerDevice *create_i8279(InterfaceManager *im, EmulatorConfigDevice *cd)
 {
-    return new PK11D25(im, cd);
+    return new I8279(im, cd);
 }

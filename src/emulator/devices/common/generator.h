@@ -31,6 +31,7 @@ private:
 public:
     Generator(InterfaceManager *im, EmulatorConfigDevice *cd);
     virtual emulator::Result load_config(SystemData *sd) override;
+    emulator::Result wiring_complete() override;
     virtual void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;
     virtual void system_clock(unsigned int counter) override;
     bool own_system_clock() const override { return true; }

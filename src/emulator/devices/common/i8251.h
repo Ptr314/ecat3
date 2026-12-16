@@ -11,10 +11,9 @@ class I8251:public AddressableDevice
 {
 private:
     bool m_low_byte = false;
-    bool buffered_tx = false;
     bool shifting = false;
     uint8_t tx_shift = 0;
-    bool clear_to_send() const { return !i_cts.linked || !(i_cts.value & 1); }
+    bool clear_to_send() const { return !i_cts.connected_bits() || !(i_cts.value & 1); }
     void shift_clock();
     Interface i_address;
     Interface i_data;
@@ -87,10 +86,7 @@ private:
     unsigned int tx_clock_divider;
     unsigned int rx_clock_divider;
 
-    bool ext_clock;             // true if txc or c is connected, or once an edge arrives on c
-
     void init();
-    void do_clock(unsigned int counter);
     void update_status();
     void update_command(uint8_t value);
     void parse_mode_word(uint8_t value);

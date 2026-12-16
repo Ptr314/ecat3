@@ -15,8 +15,6 @@ private:
     Interface i_data;
     Interface i_output;
     Interface i_gate;
-    //Внешнее тактирование канала: у Юниора звуковой канал считает строчные
-    //импульсы ВГ75, а не такты процессора
     Interface i_clk;
 
     uint8_t Modes[3];           //Режим работы счетчиков
@@ -38,27 +36,35 @@ private:
     unsigned int ch_clock_divider[3];
     unsigned int ch_clock_stored[3];
     bool per_channel_clock;
-    unsigned int ext_clock_mask;    //Каналы, у которых подведена своя линия такта
-
-    friend class I8253Clock;
+    // CLK rises latch GATE. The pin can change again before CE advances.
+    unsigned gate_sample = 7, trigger_pending = 0;
+    unsigned external_clocks() const { return i_clk.connected_bits() & 7; }
+    unsigned pending_samples() const { return trigger_pending | (gate_sample ^ (i_gate.value & 7)); }
+    bool enabled(unsigned ch) const { return (gate_sample & (1u << ch)) != 0; }
+    void sample_gate(unsigned ch);
     unsigned next_output = 7;
-    void publish();
     unsigned next_event(unsigned ch) const;
-    unsigned ticks_to_edge(unsigned limit) const;
-    void advance(unsigned ticks);
     uint8_t write_high[3] = {};
     uint8_t strobe[3] = {};
     uint32_t rises[3] = {};
     unsigned count_value(unsigned ch) const;
     void store_count(unsigned ch, unsigned n);
     void drive(unsigned ch, bool high);
-    void gated(unsigned ch, bool high);
+    void sample_device_clock();
+    void clock_channels(uint64_t units, unsigned scale);
     void advance_channel(unsigned ch, unsigned ticks);
     void init();
     void Reload(unsigned int A);
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;
 
 public:
+    // Shared clock source. Advance all counters before exposing any OUT.
+    unsigned attach_clock(CPU *source, unsigned period);
+    void sample_gates();
+    unsigned ticks_to_edge(unsigned limit) const;
+    void advance(unsigned ticks);
+    void publish();
+
     I8253(InterfaceManager *im, EmulatorConfigDevice *cd);
 
     emulator::Result load_config(SystemData *sd) override;
@@ -74,6 +80,7 @@ public:
     }
     unsigned get_direct(unsigned address) override;
     void set_value(unsigned int address, unsigned int value, bool force=false) override;
+    void system_clock(unsigned counter) override;
     void clock(unsigned int counter) override;
     void state_restored() override;
 

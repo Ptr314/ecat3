@@ -1029,7 +1029,6 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
                 cycles += single_op_cycles(op, f11? OP_WRITE : OP_MODIFY);
                 uint16_t res = get_flag(PDP11::F_N)? 0xFFFF : 0x0000;
                 write_operand(op, false, res);
-                if (m_abort && vm2_bus_sync) return true;
                 set_flag(PDP11::F_Z, !get_flag(PDP11::F_N));
                 set_flag(PDP11::F_V, false);
                 return true;
@@ -1091,7 +1090,6 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
     case 050:                                           // CLR / CLRB
         write_operand(op, is_byte, 0);
         // As for SXT, a failed DOUT has already restored the pre-instruction PSW.
-        if (m_abort && vm2_bus_sync) return true;
         set_flag(PDP11::F_N, false);
         set_flag(PDP11::F_Z, true);
         set_flag(PDP11::F_V, false);
@@ -1264,7 +1262,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         uint16_t target = op.addr;
         // EA side effects have already happened. When SP is also the
         // link, cpu11 drives the stack address itself on DOUT.
-        push(r == PDP11::REG_SP && vm2_bus_sync ? uint16_t(context.R[r] - 2) : context.R[r]);
+        push(r == PDP11::REG_SP && has_console ? uint16_t(context.R[r] - 2) : context.R[r]);
         if (m_abort) return true;
         context.R[r] = context.R[PDP11::REG_PC];
         if (!trace || !trace_jsr_link()) context.R[PDP11::REG_PC] = target;
@@ -1696,6 +1694,7 @@ unsigned int pdp11core::execute()
 
     bool trace = get_flag(PDP11::F_T) && !m_no_trace;
     const unsigned int traps_before = m_trap_count;
+    const uint16_t psw_before = context.PSW;
     m_no_trace = false;
 
     m_abort = false;
@@ -1768,6 +1767,9 @@ unsigned int pdp11core::execute()
     if ((has_console || f11) && context.halted) trace = false;
 
     if (m_abort) {
+        // VM2 commits condition codes only after the operand cycle has
+        // succeeded. Keep addressing side effects and any trap frame.
+        if (has_console && m_trap_count == traps_before) context.PSW = psw_before;
         cycles += C_TRAP;
         if (vm3)
             while (m_inc_count > 0) {

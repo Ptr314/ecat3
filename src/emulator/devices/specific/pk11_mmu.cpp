@@ -113,12 +113,12 @@ void PK11MMU::interface_callback(unsigned int id, unsigned int value, unsigned i
 unsigned int PK11MMU::pc_pins() const
 {
     // Undriven C pins are pulled high, even after an output latch held zero.
-    if (i_pc.linked == 0 || (i_pc_enable.linked != 0 && (i_pc_enable.value & 1) == 0)) return 15;
-    return i_pc.value & 15;
+    if (i_pc_enable.connected_bits() && !(i_pc_enable.value & 1)) return 15;
+    return (i_pc.value | ~i_pc.connected_bits()) & 15;
 }
 unsigned int PK11MMU::pb_pins() const
 {
-    const unsigned int io = i_ioint.linked != 0 ? i_ioint.value & 1 : 0;
+    const unsigned int io = i_ioint.connected_bits() != 0 ? i_ioint.value & 1 : 0;
     return m_ef | (io << 2) | ((pc_pins() & 4) << 1);
 }
 void PK11MMU::update_signals()

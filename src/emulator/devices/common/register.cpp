@@ -39,9 +39,26 @@ Register::Register(InterfaceManager *im, EmulatorConfigDevice *cd):
     i_out.change(register_value);
 }
 
+bool Register::transparent() const
+{
+    if (store_type == REGISTER_BUFFER) return true;
+    if (store_type == REGISTER_LATCH_POS) return !(i_c.input_level(1) & 1);
+    if (store_type == REGISTER_LATCH_NEG) return (i_c.input_level(0) & 1) != 0;
+    return false;
+}
+
+bool Register::reset_ready() const
+{
+    if ((store_type == REGISTER_LATCH_POS || store_type == REGISTER_LATCH_NEG) &&
+        i_c.pending_driver()) return false;
+    return !transparent() || !i_in.pending_driver();
+}
+
 void Register::reset(bool cold)
 {
-    register_value = default_value;
+    // Until a driver actually drives the wire, keep the reset value
+    // (e.g. Irisha's ROM bank while the PPI is still an input).
+    register_value = transparent() ? i_in.input_level(default_value) : default_value;
     i_out.change(register_value);
 }
 
@@ -50,7 +67,6 @@ emulator::Result Register::load_config(SystemData *sd)
     emulator::Result res = ComputerDevice::load_config(sd);
     if (!res) return res;
 
-    //TODO: Register - add other types
     std::string type_string = str_tolower(cd->get_parameter("type", false).value);
 
     if (type_string.empty() || type_string == "flip-flop-pos")
@@ -66,45 +82,32 @@ emulator::Result Register::load_config(SystemData *sd)
     else
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "{Register|" + std::string(QT_TRANSLATE_NOOP("Register", "Unknown register type")) + "} " + type_string);
 
-    if (i_in.linked_bits)
-        mask = i_in.linked_bits;
-    else
-        mask = _FFFF;
+    return emulator::Result::ok();
+}
 
+emulator::Result Register::wiring_complete()
+{
+    mask = i_in.connected_bits() ? i_in.connected_bits() : _FFFF;
     return emulator::Result::ok();
 }
 
 void Register::interface_callback(unsigned callback_id, unsigned new_value, unsigned old_value)
 {
-    if (callback_id == CHANGED_C)
-    {
-        switch (store_type) {
-        case REGISTER_FLIPFLOP_POS:
-        case REGISTER_LATCH_POS:
-            if (i_c.pos_edge()){
-                register_value = i_in.value & mask;
-                i_out.change(register_value);
-            }
-            break;
-        case REGISTER_FLIPFLOP_NEG:
-        case REGISTER_LATCH_NEG:
-            if (i_c.neg_edge()){
-                register_value = i_in.value & mask;
-                i_out.change(register_value);
-            }
-            break;
-        }
-    } else
-    if (callback_id == CHANGED_IN) {
-        if (
-            (store_type == REGISTER_BUFFER)
-            || (store_type == REGISTER_LATCH_POS && i_c.value == 0 )
-            || (store_type == REGISTER_LATCH_NEG && i_c.value == 1 )
-            )
-        {
+    if (callback_id == CHANGED_C || callback_id == CHANGED_IN) {
+        if (store_type == REGISTER_FLIPFLOP_POS || store_type == REGISTER_FLIPFLOP_NEG) {
+            if (callback_id != CHANGED_C) return;
+            if (!(store_type == REGISTER_FLIPFLOP_POS ? i_c.pos_edge() : i_c.neg_edge())) return;
             register_value = i_in.value & mask;
-            i_out.change(register_value);
+        } else {
+            // Cold reset publishes the settled inputs once, even if several
+            // drivers notify us while waiting for the last one.
+            if (reset_pending) return;
+            // Opening a latch also passes data that changed while closed.
+            if (!transparent()) return;
+            if (callback_id == CHANGED_C && store_type == REGISTER_BUFFER) return;
+            register_value = i_in.input_level(register_value);
         }
+        i_out.change(register_value);
     } else
     if (callback_id == CHANGED_R) {
         if (i_r.neg_edge()){

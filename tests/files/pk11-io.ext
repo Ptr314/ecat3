@@ -11,7 +11,6 @@ pic : i8259 {
 }
 rtc : mc146818 {
     register_step = 1
-    continuous_divider = 1
 }
 ppi : i8255 {}
 stimulus : port {

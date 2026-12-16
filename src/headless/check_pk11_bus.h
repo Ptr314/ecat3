@@ -1442,7 +1442,7 @@ inline void reset_after_write(const BusReply &dram)
     for (unsigned op : {010011u,005211u,0110011u}) {
         const bool rmw = op != 010011;
         const unsigned rise = rmw ? 594 : 566, poll = rmw ? 2716 : 2684;
-        for (unsigned edge : {poll, poll+16}) {
+        for (bool armed : {false,true}) for (unsigned edge : {poll, poll+16}) {
             Rig r(sync_options, IR4Pulse::create,
                   {012700,0161000,012701,040500,012706,040100,6,op,5,0111001,0240,0240},false,true);
             r.mmu->bus_reply = &dram;
@@ -1454,7 +1454,7 @@ inline void reset_after_write(const BusReply &dram)
             auto &s = *static_cast<IR4Pulse*>(r.device("sampler"));
             s.trigger = edge/2;
             s.stim = r.stim;
-            r.pic->set_value(0,014);
+            if (armed) r.pic->set_value(0,014);
             Trace trace(r);
             r.step();
             need((s.init.value & 1) && 2*(s.now-s.init_ticks) == rise, "INIT during final DOUT");
@@ -1473,13 +1473,13 @@ inline void reset_after_write(const BusReply &dram)
                 trace.verify(now*CLC,r.cpu->timing()->m_now,false);
                 if (s.now < s.trigger) s.clock(s.trigger-s.now);
                 const auto &v = trace.events;
-                const bool ack = edge == poll;
+                const unsigned data = armed ? 0 : (edge == poll ? 021 : 1);
                 need(!(s.init.value & 1) && s.init_ticks == 102 && 2*s.init_end == rise+204 &&
                      v.size() == 4 && v[0].address == 02022 && v[0].sync == (rmw ? 612 : 580)*T &&
                      v[1].address == 02022 && v[1].sync == (rmw ? 2652 : 2624)*T &&
-                     v[3].address == 0161000 && v[3].data == poll*T && v[3].value == (ack ? 0204u : 0u) &&
-                     r.field(r.pic,"poll_reads") == 1 && r.field(r.pic,"irr") == (ack ? 1u : 021u) &&
-                     r.field(r.pic,"isr") == (ack ? 020u : 0u), "RESET refill or Poll after DOUT");
+                     v[3].address == 0161000 && v[3].data == poll*T && v[3].value == data &&
+                     r.field(r.pic,"poll_reads") == unsigned(armed) && r.field(r.pic,"irr") == 021 &&
+                     r.field(r.pic,"isr") == 0, "RESET refill or Poll after DOUT");
             }
         }
     }
@@ -1519,7 +1519,8 @@ inline void reset_after_write(const BusReply &dram)
 }
 
 // cpu11 pairs, relative to the RTT target release (USER) or the release
-// of 002010 (HALT). Test both sides of Poll, including a coincident edge.
+// of 002010 (HALT). IRR probes the instant of DIN, including
+// a coincident edge. Poll instead returns the decision at the earlier WR.
 inline void instruction_pairs(const BusReply &dram)
 {
     BusReply io;
@@ -1527,7 +1528,7 @@ inline void instruction_pairs(const BusReply &dram)
     io.reply_ns = 375;
     for (bool rom : {false,true}) {
         const unsigned read = rom ? 256 : 604;
-        for (unsigned edge : {read-8, read, read+2}) {
+        for (bool armed : {false,true}) for (unsigned edge : {read-8, read, read+2}) {
             Rig r(sync_options, IR4Pulse::create,
                   {012700,040300,012701,0161000,012706,040100,
                    rom ? 0240u : 6u, rom ? 0240u : 072001u,0110011,0120,0140,0240}, rom);
@@ -1538,19 +1539,19 @@ inline void instruction_pairs(const BusReply &dram)
             auto &pulse = *static_cast<IR4Pulse*>(r.device("sampler"));
             pulse.trigger = edge/2;
             pulse.stim = r.stim;
-            r.pic->set_value(0,014);
+            if (armed) r.pic->set_value(0,014);
             Trace trace(r);
             const auto start = r.cpu->timing()->m_now;
             r.step();
             r.step();
             trace.verify(start,r.cpu->timing()->m_now,rom);
             const auto &v = trace.events;
-            const bool ack = edge <= read;
+            const unsigned data = !armed && edge <= read ? 020 : 0;
             need(v.size() == 4 && v[1].address == 02022 && v[1].sync == (rom ? 232 : 564)*T &&
-                 v[2].address == 0161000 && v[2].data == read*T && v[2].value == (ack ? 0204u : 0u) &&
+                 v[2].address == 0161000 && v[2].data == read*T && v[2].value == data &&
                  v[3].continuation && v[3].data == (read+28)*T && v[3].value == 0300 &&
-                 r.field(r.pic,"poll_reads") == 1 && r.field(r.pic,"irr") == (ack ? 0u : 020u) &&
-                 r.field(r.pic,"isr") == (ack ? 020u : 0u), "early A+2 changed MOVB Poll");
+                 r.field(r.pic,"poll_reads") == unsigned(armed) && r.field(r.pic,"irr") == 020 &&
+                 r.field(r.pic,"isr") == 0, "early A+2 changed MOVB Poll");
         }
     }
 
@@ -1664,8 +1665,8 @@ inline void predecrement_cycles(const BusReply &dram)
          v[1].data == 500*T && v[1].release == 508*T && Rig::field(r.pic,"poll"),
          "MOV PC,-(R1) OCW3 timing");
 
-    // XOR SP,-(R1). Poll samples IR4 before the write half of DATIO.
-    for (unsigned edge : {492u,494u,496u}) {
+    // XOR SP,-(R1). IRR samples IR4 before the write half of DATIO.
+    for (bool armed : {false,true}) for (unsigned edge : {492u,494u,496u}) {
         Rig x(sync_options, IR4Pulse::create, {012701,0161002,012706,040100,6,074641,040120}, false, true);
         x.mmu->bus_reply = &dram;
         x.pic->bus_reply = &io;
@@ -1674,15 +1675,15 @@ inline void predecrement_cycles(const BusReply &dram)
         auto &pulse = *static_cast<IR4Pulse*>(x.device("sampler"));
         pulse.trigger = edge/2;
         pulse.stim = x.stim;
-        x.pic->set_value(0,014);
+        if (armed) x.pic->set_value(0,014);
         Trace poll(x);
         x.step();
         const auto &e = poll.events;
-        const bool ack = edge <= 492;
+        const unsigned data = !armed && edge <= 492 ? 020 : 0;
         need(e.size() == 3 && e[1].address == 0161000 && e[1].sync == 484*T &&
-             e[1].data == 492*T && e[1].value == (ack ? 0204u : 0u) &&
-             e[2].continuation && e[2].data == 520*T && e[2].value == (ack ? 040300u : 040104u) &&
-             Rig::field(x.pic,"poll_reads") == 1 && Rig::field(x.pic,"irr") == (ack ? 0u : 020u),
+             e[1].data == 492*T && e[1].value == data &&
+             e[2].continuation && e[2].data == 520*T && e[2].value == (040104u ^ data) &&
+             Rig::field(x.pic,"poll_reads") == unsigned(armed) && Rig::field(x.pic,"irr") == (data ? 0u : 020u),
              "XOR Poll acknowledged a late IR4");
     }
 }
@@ -1738,7 +1739,7 @@ inline void jump_cycles(const BusReply &dram)
     BusReply io;
     io.window_ns = 125;
     io.reply_ns = 375;
-    for (unsigned edge : {474u,476u,478u,480u,482u}) {
+    for (bool armed : {false,true}) for (unsigned edge : {474u,476u,478u,480u,482u}) {
         Rig r(sync_options, IR4Pulse::create, {012706,040100,000006,004737,0161000}, false, true);
         r.mmu->bus_reply = &dram;
         r.pic->bus_reply = &io;
@@ -1747,16 +1748,16 @@ inline void jump_cycles(const BusReply &dram)
         auto &s = *static_cast<IR4Pulse*>(r.device("sampler"));
         s.trigger = edge/2;
         s.stim = r.stim;
-        r.pic->set_value(0,014);
+        if (armed) r.pic->set_value(0,014);
         Trace trace(r);
         r.step();
         const auto &v = trace.events;
-        const bool ack = edge <= 476;
+        const unsigned data = !armed && edge <= 476 ? 020 : 0;
         need(v.size() == 3 && v[1].value == 02012 && v[1].release == 460*T &&
              v[2].address == 0161000 && v[2].sync == 468*T && v[2].strobe == 470*T &&
              v[2].data == 476*T && v[2].release == 486*T && s.now*CLC == v[2].release &&
-             v[2].value == (ack ? 0204 : 0) && r.field(r.pic,"poll_reads") == 1 &&
-             r.field(r.pic,"irr") == (ack ? 0 : 020) && r.field(r.pic,"isr") == (ack ? 020 : 0),
+             v[2].value == data && r.field(r.pic,"poll_reads") == unsigned(armed) &&
+             r.field(r.pic,"irr") == 020 && r.field(r.pic,"isr") == 0,
              "JSR Poll sampled IR4 at wrong edge");
         trace.verify(382*T,r.cpu->timing()->m_now,false);
     }
@@ -1765,7 +1766,7 @@ inline void jump_cycles(const BusReply &dram)
 inline void stack_faults(const BusReply &dram)
 {
     // cpu11: a PSW timeout suppresses the PC DOUT but consumes its SP
-    // decrement. IR4 during the abort replaces the 004 target (PIC Poll).
+    // decrement. IR4 during the abort replaces the 004 target (PIC IRR).
     for (unsigned op : {000003u,000240u}) {
         Rig r(sync_options, IR4Pulse::create, {op,000240});
         BusReply io; io.window_ns = 125; io.reply_ns = 375;
@@ -1773,7 +1774,6 @@ inline void stack_faults(const BusReply &dram)
         r.pic->bus_reply = &io;
         Rig::put(r.ram,4,{0161000,0});
         r.cpu->set_context_value("SP",0160002);
-        r.pic->set_value(0,014);
         if (op == 000240) { r.ppi->set_value(2,004); r.step(); }
         auto &s = *static_cast<IR4Pulse*>(r.device("sampler"));
         s.stim = r.stim;
@@ -1798,8 +1798,9 @@ inline void stack_faults(const BusReply &dram)
             need(!v[j].write && !v[j].halt && v[j].strobe == v[j].sync+CLC &&
                  v[j].sync > v[j-1].release, "004 DIN timing");
         r.step();
+        for (const auto &e : v) need(e.address != 0161000, "IR4 did not cancel target DIN");
         need(r.c("halt_mode") && r.c("cpc") == 0161000 && !r.field(r.pic,"poll_reads") &&
-             r.field(r.pic,"irr") == 020, "IR4 failed to cancel Poll after 004");
+             r.field(r.pic,"irr") == 020, "IR4 failed to cancel DIN after 004");
     }
 
     // Fail either PC or PSW, then the first push of 004.
@@ -1828,7 +1829,6 @@ inline void missing_words(const BusReply &dram)
         Rig::put(r.ram,017776,{op});
         r.step();
         r.cpu->set_context_value("R0",0161000);
-        r.pic->set_value(0,014);
         static_cast<IR4Pulse*>(r.device("sampler"))->stim = r.stim;
         static_cast<IR4Pulse*>(r.device("sampler"))->trigger = edge;
         Trace trace(r);
@@ -1845,16 +1845,17 @@ inline void missing_words(const BusReply &dram)
             need(v[1].sync == 476*T && (v[1].role == Timing::R_NONE) == early &&
                  r.c("halt_mode") == early, "BR SEL after unanswered A+2");
         } else {
-            // MOV (R0),X(R1) needs X before Poll. MOVB #n,R0 must not repeat a failed DIN.
+            // MOV (R0),X(R1) needs X before IRR. MOVB #n,R0 must not repeat a failed DIN.
             need(v[0].role == Timing::R_STREAM && v[0].release == 466*T &&
                  v.size() == 6 && !v[1].width && v[1].sync == 482*T &&
                  v[2].address == 07776 && v[2].sync == 508*T &&
                  r.c("timeouts") == 1 && r.c("timeout_address") == 0160000 &&
                  r.cpu->get_pc() == 06000, "missing extension did not abort at DIN+110");
         }
-        need(r.field(r.pic,"poll") && !r.field(r.pic,"poll_reads") &&
+        for (const auto &e : v) need(e.address != 0161000, "missing extension read IRR");
+        need(!r.field(r.pic,"poll_reads") &&
              r.field(r.pic,"irr") == 020 && !r.field(r.pic,"isr") && r.m("halt_req"),
-             "missing extension acknowledged Poll");
+             "missing extension acknowledged IR4");
     }
 
     // Empty queue, NOP, ASH and ASHC. A literal shift defers the
@@ -2416,12 +2417,148 @@ inline void boundaries(const BusReply &dram)
     }
 }
 
+// The timing backend must not choose VM2 instruction semantics.
+inline void bus_semantics()
+{
+    for (const char *options : {"timing = vm2\n", sync_options}) {
+        Rig jsr(options, nullptr, {004610,000240});
+        jsr.cpu->set_context_value("R0", 03000);
+        jsr.cpu->set_context_value("SP", 04000);
+        jsr.step();
+        need(jsr.ram->get_value_word(03776) == 03776 && jsr.sp() == 02002 &&
+             jsr.cpu->get_pc() == 03000, "VM2 JSR SP link");
+        for (unsigned op : {005037u,006737u,010037u}) {
+            Rig r(options, nullptr, {op,0160000,000777});
+            r.cpu->set_context_value("R0", 0);
+            r.cpu->set_context_value("PSW", 3);
+            r.cpu->set_context_value("SP", 04000);
+            r.step();
+            need(r.c("timeouts") == 1 && r.cpu->get_pc() == 06000 &&
+                 r.ram->get_value_word(03774) == 02004 && r.ram->get_value_word(03776) == 3,
+                 "VM2 failed DOUT committed PSW");
+        }
+        Rig r(options, nullptr, {012737,012345,04000,013700,04000,000777}, false, false, 0,
+              "@memory[&004000-&004001] = ram[&100000] {through = 1, or_read = 1}\n");
+        r.step();
+        need(r.ram->get_value_word(0100000) == 012345 && r.ram->get_value_word(04000) == 012345,
+             "DOUT lost through range");
+        Rig::put(r.ram, 0100000, {0100000});
+        r.step();
+        unsigned result = 0;
+        for (auto v : r.cpu->get_register_values()) if (v.name == "R0") result = v.value;
+        need(result == 0112345, "DIN lost or_read range");
+
+        // Independently decoded byte addresses can map to the same
+        // low lane or to successive lanes. A dense range may be biased.
+        for (unsigned base : {0u, 2u, 3u}) {
+            const std::string map =
+                "@memory[&004000-&004000] = ram[" + std::to_string(base & ~1u) + "]\n"
+                "@memory[&004001-&004001] = ram[" + std::to_string(base) + "]\n";
+            Rig m(options, nullptr, {012737,012345,04001,013700,04001,000777}, false, false, 0, map);
+            const unsigned low = base & ~1u;
+            m.step();
+            need(m.ram->get_value(low) == 0345 && m.ram->get_value(low+1) == 024,
+                 "mirrored word DOUT");
+            Rig::put(m.ram, low, {065432});
+            m.step();
+            result = 0;
+            for (auto v : m.cpu->get_register_values()) if (v.name == "R0") result = v.value;
+            need(result == 065432 && !m.c("timeouts"), "mirrored word DIN");
+        }
+        for (const char *end : {"004001", "004777"}) {
+            Rig m(options, nullptr, {012737,012345,04001,013700,04000,000777}, false, false, 0,
+                  std::string("@memory[&004000-&") + end + "] = ram[&100001]\n");
+            m.step();
+            need(m.ram->get_value_word(0100001) == 012345, "odd base DOUT");
+            m.step();
+            result = 0;
+            for (auto v : m.cpu->get_register_values()) if (v.name == "R0") result = v.value;
+            need(result == 012345 && !m.c("timeouts"), "odd base DIN");
+        }
+
+        // An odd MOV uses AD0..7 at the odd register and all 16 bits
+        // at the aligned RAM word, regardless of which device is first.
+        struct ByteTap : Sampler {
+            unsigned writes = 0;
+            ByteTap(InterfaceManager *im, EmulatorConfigDevice *cd) : Sampler(im, cd) {
+                can_write = true;
+                addresable_size = 01000;
+            }
+            static ComputerDevice *create(InterfaceManager *im, EmulatorConfigDevice *cd) {
+                return new ByteTap(im, cd);
+            }
+            bool byte_wide() const override { return true; }
+            void set_value(unsigned a, unsigned v, bool) override {
+                ++writes;
+                at = a;
+                last = v;
+            }
+            unsigned get_value(unsigned a) override {
+                ++reads;
+                at = a;
+                return last;
+            }
+        };
+        for (bool ram_first : {false, true}) {
+            const std::string range = "@memory[&004000-&004001] = ";
+            const std::string both = " {through = 1, or_read = 1}\n";
+            const std::string mem = "ram[&100000]", port = "sampler[&20]";
+            Rig m(options, ByteTap::create, {012737,012345,04001,013700,04001,000777},
+                  false, false, 0, range + (ram_first ? mem : port) + both +
+                  range + (ram_first ? port : mem) + "\n");
+            auto &tap = *static_cast<ByteTap*>(m.device("sampler"));
+            m.step();
+            need(tap.writes == 1 && tap.at == 021 && tap.last == 0345 &&
+                 m.ram->get_value_word(0100000) == 012345, "odd MOV mixed DOUT");
+            Rig::put(m.ram, 0100000, {012000});
+            m.step();
+            result = 0;
+            for (auto v : m.cpu->get_register_values()) if (v.name == "R0") result = v.value;
+            need(tap.reads == 1 && tap.at == 021 && result == 012345 && !m.c("timeouts"),
+                 "odd MOV mixed DIN");
+        }
+
+        struct Listener : Sampler {
+            Listener(InterfaceManager *im, EmulatorConfigDevice *cd) : Sampler(im,cd) {
+                can_write = true;
+                addresable_size = 01000;
+            }
+            static ComputerDevice *create(InterfaceManager *im, EmulatorConfigDevice *cd) {
+                return new Listener(im,cd);
+            }
+            bool byte_wide() const override { return true; }
+            unsigned route(unsigned, unsigned mode) override {
+                return mode == MODE_W ? ROUTE_SNOOP : ROUTE_PASS;
+            }
+            void set_value(unsigned a, unsigned v, bool) override {
+                ++writes;
+                at = a;
+                last = v;
+            }
+            unsigned writes = 0;
+        };
+        for (const char *listener : {"@memory[&004000-&004777] = sampler {routed = 1}\n",
+                                      "@memory[&004000-&004017] = sampler {routed = 1}\n"}) {
+            Rig w(options, Listener::create, {0112737,0123,04003,012737,012345,04003,000777}, false, false, 0,
+                  std::string(listener) + "@memory[&004000-&004777] = ram[&100000]\n");
+            auto &tap = *static_cast<Listener*>(w.device("sampler"));
+            w.step();
+            need(tap.writes == 1 && tap.at == 3 && tap.last == 0123 &&
+                 w.ram->get_value(0100003) == 0123 && !w.c("timeouts"), "DOUT lost snoop");
+            w.step();
+            need(tap.writes == 2 && tap.at == 3 && tap.last == 0345 &&
+                 w.ram->get_value_word(0100002) == 012345 && !w.c("timeouts"), "odd MOV snoop");
+        }
+    }
+}
+
 inline bool check(std::string &message)
 {
     try {
         BusReply dram;
         dram.window_ns = 1000;
         dram.phase_ns = dram.reply_ns = 188;
+        bus_semantics();
         slots(dram);
         guest(dram);
         phases(dram);

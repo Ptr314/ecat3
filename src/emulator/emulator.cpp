@@ -55,6 +55,7 @@
 #include "emulator/devices/common/dl11.h"
 #include "emulator/devices/common/k1801vp1_033.h"
 #include "emulator/devices/common/printer.h"
+#include "emulator/devices/common/i8279.h"
 #include "emulator/devices/common/i8253.h"
 #include "emulator/devices/common/i8259.h"
 #include "emulator/devices/common/am9519.h"
@@ -135,7 +136,6 @@
 #include "emulator/devices/specific/argo_keyboard.h"
 #include "emulator/devices/specific/argo_memory.h"
 #include "emulator/devices/specific/pk11_mmu.h"
-#include "emulator/devices/specific/pk11_d25.h"
 #include "emulator/devices/specific/pk11_display.h"
 #include "emulator/devices/specific/zx_keyboard.h"
 #include "emulator/devices/specific/oric_ula.h"
@@ -2818,6 +2818,8 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("dl11", create_dl11);
     dm->register_device("1801vp1-033", create_k1801vp1_033);
     dm->register_device("printer", create_printer);
+    dm->register_device("i8279", create_i8279);
+    dm->register_device("pk11-d25", create_i8279); // earlier embedded configurations
     dm->register_device("i8253", create_i8253);
     dm->register_device("i8253-clock", create_i8253_clock);
     dm->register_device("i8259", create_i8259);
@@ -2915,7 +2917,6 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("argo-keyboard", create_argo_keyboard);
     dm->register_device("argo-memory", create_argo_memory);
     dm->register_device("pk11-mmu", create_pk11_mmu);
-    dm->register_device("pk11-d25", create_pk11_d25);
     dm->register_device("pk11-display", create_pk11_display);
     dm->register_device("zx-keyboard", create_zx_keyboard);
     dm->register_device("via6522", create_via6522);

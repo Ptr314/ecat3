@@ -19,10 +19,13 @@ private:
     unsigned register_value;
     unsigned store_type;
     unsigned default_value;
-    unsigned mask;
+    unsigned mask = 0xffff;
+    bool transparent() const;
 
 public:
     Register(InterfaceManager *im, EmulatorConfigDevice *cd);
+    emulator::Result wiring_complete() override;
+    bool reset_ready() const override;
     virtual void reset(bool cold) override;
     virtual emulator::Result load_config(SystemData *sd) override;
     virtual void interface_callback(unsigned callback_id, unsigned new_value, unsigned old_value) override;

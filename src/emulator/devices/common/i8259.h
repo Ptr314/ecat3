@@ -20,7 +20,7 @@ private:
 
     void acknowledge(int level);
     int pending_level();
-    int accept_request();
+    int accept_request(int level);
     unsigned int poll_value();
 
     uint8_t ICW[4];             // Initialization Command Words
@@ -31,6 +31,7 @@ private:
     uint8_t icw_step;           // Current ICW initialization step
     bool    initialized;        // Initialization complete flag
     bool    poll = false;
+    uint8_t poll_result = 0;
     unsigned int poll_reads = 0;
     bool    read_isr;           // Read ISR (true) or IRR (false) on A0=0
 

@@ -45,7 +45,7 @@ struct Rig {
     Edges *edges;
     AddressableDevice *snd, *snl, *serial;
     ComputerDevice *sound;
-    explicit Rig(unsigned int step = 1, bool kick = false, bool speaker = true) {
+    explicit Rig(unsigned int step = 1, bool quartz = false, bool speaker = true, const std::string &extra = "") {
         // Per-register ranges can express A1 decoding without a new adapter.
         // Both byte addresses alias the same physical low-byte register.
         std::string text = "system { radix = 8 }\n"
@@ -58,13 +58,15 @@ struct Rig {
             "pitclk : i8253-clock { timers = snd|snl\n first_edge = 2 }\n";
         if (speaker) text += "sound : speaker { clock_feed = pitclk\n ~mixer[0-2] = snl.output[0-2] }\n";
         text +=
-            "serial : i8251 { buffered_tx = 1\n low_byte = 1\n ~c = snd.output[1]\n"
+            "serial : i8251 { low_byte = 1\n ~c = snd.output[1]\n"
             " ~rxd = serial.txd\n ~cts = stim.value[6] }\n"
             "pic : i8259 { ~ir[0-1] = stim.value[0-1]\n ~ir[4] = stim.value[4]\n"
             " ~ir[2] = serial.rxrdy\n ~ir[3] = serial.txrdy\n ~ir[5] = rtc.sqw\n ~inta = ack.value[0] }\n"
-            "ppi : i8255 {}\nrtc : mc146818 {" +
-            (kick ? std::string(" ~kick = ppi.CL[0]\n") : std::string()) +
-            (step == 2 ? std::string() : " continuous_divider = 1\n register_step = _" + std::to_string(step)) + " }\n"
+            "ppi : i8255 {}\n";
+        if (quartz) text += "quartz : register { soft_reset = 0\n ~in = 1\n ~c = ppi.CL[0] }\n";
+        text += "rtc : mc146818 {" +
+            (quartz ? std::string(" ~osc_enable = quartz.out[0]\n") : std::string()) +
+            (step == 2 ? std::string() : " register_step = _" + std::to_string(step)) + " }\n"
             "edges : edge-probe { ~in = rtc.sqw }\nmapper : memory-mapper {\n";
         for (unsigned int a = 0; a < 8; ++a)
             text += "@memory[&" + std::to_string(161000 + a) + "-&" + std::to_string(161000 + a) +
@@ -73,7 +75,7 @@ struct Rig {
             text += "@memory[&" + std::to_string(161030 + a) + "-&" + std::to_string(161030 + a) +
                 "] = ppi[_" + std::to_string(a / 2) + "]\n";
         text += "@memory[&161400-&161577] = rtc\n@memory[&000000-&177777] = ram\n}\n";
-        good(config.load_from_text(text));
+        good(config.load_from_text(text + extra));
         dm.reset(new DeviceManager()); im.reset(new InterfaceManager(dm.get()));
         register_all_devices(dm.get()); dm->register_device("edge-probe", create_edges);
         for (unsigned int i = 0; i < config.get_devices_count(); ++i)
@@ -111,7 +113,8 @@ struct Rig {
             // owners under test, not the CPU's as-yet-uninitialised context.
             if (d != pic && d != rtc && d != ppi && d != stim &&
                 d != snd && d != snl && d != serial && d != sound && d->name != "pitclk" &&
-                d->name != "solo") continue;
+                d->name != "quartz" && d->name != "solo" && d->name != "pins" &&
+                d->name != "pit" && d->name != "osc") continue;
             w.begin_device(d->name, d->type); d->save_state(w); w.end_device();
         }
         return w.text();
@@ -148,17 +151,175 @@ inline void test_independent_clocks()
     need(bulk.at(pit, "counters", 2) == 0, "external channel counted CPU clocks");
     bulk.dm->clock(0, 1);
     need(bulk.at(pit, "outputs") == 1, "BCD terminal count");
-    // As on the Junior, only rising edges on CLK2 advance this channel.
+    // CLK2 samples GATE on the rise and counts on the fall.
     for (unsigned i = 0; i < 7500; ++i) {
         bulk.stim->set_value(0, 0200);
+        if (!i) need(!bulk.at(pit, "counters", 2), "CLK rise loaded CE");
         bulk.stim->set_value(0, 0);
     }
     for (const char *field : {"counters", "outputs", "rises"})
         need(bulk.at(pit, field, 1) == bulk.at(pit, field, 2), "external vs divided clock");
 }
 
+inline void test_gate_phase()
+{
+    // At first_edge=2 the first rise is at reset, before any guest write.
+    for (bool first : {false,true}) for (bool invert : {false,true}) {
+        const std::string source = invert ? "pins : port { default = 1 }\n" : "pins : port { default = 0 }\n";
+        const std::string timers = std::string("pit : i8253 { clock = 1/4\n ~gate[0] = ") +
+            (invert ? "!" : "") + "pins.value[0] }\nosc : i8253-clock { timers = pit\n first_edge = 2 }\n";
+        Rig r(1,false,false,first ? source + timers : timers + source);
+        auto pit = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pit"));
+        auto pins = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pins"));
+        pit->set_value(3,024); pit->set_value(0,5);
+        need(!r.at(pit,"gates"), "initial GATE pin");
+        pins->set_value(0,!invert);
+        const auto start = r.save();
+        r.dm->clock(0,2);
+        need(!r.at(pit,"counters"), "first fall used unsettled or live GATE");
+        r.dm->clock(0,4);
+        need(r.at(pit,"counters") == 5, "next rise missed trigger");
+        const auto end = r.save();
+        r.restore(start);
+        r.dm->clock(0,6);
+        need(r.save() == end, "initial GATE split and restore");
+    }
+
+    // For 2/7, rises are at 1.75, 5.25, ... and falls at 3.5, 7, ...
+    // The guest can write only at integer CLC, after any coincident edge.
+    for (const char *key : {"clock", "clock0"}) for (bool fractional : {false,true})
+    for (unsigned mode : {0u,2u,3u,4u}) for (bool late : {false,true}) {
+        Rig r(1,false,false,std::string("pins : port { default = 1 }\npit : i8253 { ") +
+            key + (fractional ? " = 2/7" : " = 1/_10") + "\n ~gate[0] = pins.value[0] }\n");
+        auto pit = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pit"));
+        auto pins = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pins"));
+        pit->set_value(3,020 + 2*mode); pit->set_value(0,6);
+        const unsigned drop = (fractional ? 5 : 14) + late;
+        const unsigned finish = fractional ? 14 : 40;
+        r.dm->clock(0,drop);
+        pins->set_value(0,0);
+        const auto mid = r.save();
+        r.dm->clock(0,finish-drop);
+        need(r.at(pit,"counters") == 6 - (late ? (mode == 3 ? 2 : 1) : 0), "divided CLK sample");
+        const auto end = r.save();
+        r.restore(mid);
+        for (unsigned t = drop; t < finish; ++t) r.dm->clock(0,1);
+        need(r.save() == end, "divided CLK split and restore");
+    }
+    // A reset at CLC 9 clears the PIT registers but the input CLK
+    // still rises at 12 and falls at 24, however the divider is split.
+    for (const char *clocks : {"clock0 = 1/_24", "clock = 1/_8\n clock0 = 1/3"})
+    for (bool cold : {false,true}) for (unsigned drop : {11u,12u}) {
+        Rig r(1,false,false,std::string("pins : port { default = 1 }\npit : i8253 { ") +
+            clocks + "\n ~gate[0] = pins.value[0] }\n");
+        auto pit = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pit"));
+        auto pins = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pins"));
+        r.dm->clock(0,9);
+        r.dm->reset_devices(cold);
+        pit->set_value(3,024); pit->set_value(0,5);
+        r.dm->clock(0,drop-9);
+        pins->set_value(0,0);
+        const auto mid = r.save();
+        r.dm->clock(0,24-drop);
+        need(r.at(pit,"counters") == (drop == 12 ? 5u : 0u), "CLK phase after PIT reset");
+        const auto end = r.save();
+        r.restore(mid);
+        for (unsigned t = drop; t < 24; ++t) r.dm->clock(0,1);
+        need(r.save() == end, "CLK split and restore after PIT reset");
+    }
+    // The second rise is at 1.5 periods, even between device ticks.
+    // Drop GATE just before / at the first integer CLC reaching it.
+    struct Ratio { const char *device, *channel; unsigned rise, finish; };
+    const Ratio ratios[] = {
+        {"1/_8", "1/3", 36, 72}, {"1/3", "1/5", 23, 45},
+        {"1/7", "2/1", 6, 11}, {"3/2", "1/7", 7, 14}
+    };
+    for (const auto &ratio : ratios) for (unsigned early : {0u,1u}) {
+        Rig r(1,false,false,std::string("pins : port { default = 1 }\npit : i8253 { clock = ") +
+            ratio.device + "\n clock0 = " + ratio.channel + "\n ~gate[0] = pins.value[0] }\n");
+        auto pit = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pit"));
+        auto pins = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pins"));
+        pit->set_value(3,024); pit->set_value(0,0100);
+        const unsigned drop = ratio.rise - early;
+        r.dm->clock(0,drop);
+        pins->set_value(0,0);
+        const auto mid = r.save();
+        r.dm->clock(0,ratio.finish-drop);
+        need(r.at(pit,"counters") == (early ? 0100u : 077u), "composed CLK sample");
+        const auto end = r.save();
+        r.restore(mid);
+        for (unsigned t = drop; t < ratio.finish; ++t) r.dm->clock(0,1);
+        need(r.save() == end, "composed CLK split and restore");
+    }
+    // At 3/2 the rise at CLC 1 still sees low. CLC 2 contains two
+    // falls separated by a rise that sees the newly enabled counter.
+    for (const char *key : {"clock", "clock0"}) {
+        Rig r(1,false,false,std::string("pit : i8253 { ") +
+            key + " = 3/2\n ~gate[0] = stim.value[0] }\n");
+        auto pit = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pit"));
+        pit->set_value(3,020); pit->set_value(0,5);
+        r.dm->clock(0,1);
+        r.stim->set_value(0,1);
+        r.dm->clock(0,1);
+        need(r.at(pit,"counters") == 4, "multiple falls in one CLC");
+    }
+    for (const char *key : {"clock", "clock0"}) for (unsigned mode : {2u,3u}) {
+        Rig r(1,false,false,std::string("pit : i8253 { ") +
+            key + " = 1/4\n ~gate[0] = !stim.value[0] }\n");
+        auto pit = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pit"));
+        pit->set_value(3,020 + 2*mode); pit->set_value(0,2);
+        r.dm->clock(0,8);
+        need(!r.at(pit,"outputs"), "divided OUT low");
+        r.stim->set_value(0,1);
+        need(r.at(pit,"outputs"), "divided GATE must force OUT immediately");
+    }
+}
+
+inline void test_shared_gate()
+{
+    // Rises at 4,8,..., falls at 2,6,... . The guest writes after
+    // device advancement, so a write at 4 misses that sample.
+    for (unsigned t : {3u,4u,5u}) {
+        Rig r;
+        r.snl->set_value(3,020);
+        r.snl->set_value(0,1);
+        r.dm->clock(0,t);
+        r.snd->set_value(3,020);
+        const auto mid = r.save();
+        r.dm->clock(0,18-t);
+        need(r.at(r.snl,"counters") == (t < 4) && r.at(r.snl,"outputs") == (t >= 4),
+             "shared GATE around CLK rise");
+        const auto end = r.save();
+        r.restore(mid);
+        for (unsigned n = t; n < 18; ++n) r.dm->clock(0,1);
+        need(r.save() == end, "shared GATE restore and split");
+    }
+    for (unsigned mode : {2u,3u}) {
+        Rig r;
+        r.snl->set_value(3,020 + 2*mode);
+        r.snl->set_value(0,4);
+        r.dm->clock(0,5);
+        r.snd->set_value(3,020);
+        r.dm->clock(0,1);
+        need(r.at(r.snl,"counters") == (mode == 2 ? 3u : 2u) && r.at(r.snl,"outputs"),
+             "shared periodic previous sample");
+        r.dm->clock(0,3);
+        r.snd->set_value(3,024);
+        const auto pending = r.save();
+        r.dm->clock(0,1);
+        need(r.at(r.snl,"counters") != 4, "shared early restart");
+        r.dm->clock(0,4);
+        need(r.at(r.snl,"counters") == 4, "shared missed restart");
+        const auto end = r.save();
+        r.restore(pending);
+        r.dm->clock(0,5);
+        need(r.save() == end, "shared pending trigger restore");
+    }
+}
+
 inline void test_shared_clock()
 {
+    test_shared_gate();
     Rig one, many, silent(1, false, false);
     for (Rig *r : {&one, &many, &silent}) {
         // D16: mode 2 /5, mode 3 /13, mode 2 /65536. All D24: mode 2 /3.
@@ -268,7 +429,7 @@ inline void test_loop(unsigned divisor, bool speaker = true)
         r.dm->clock(0, 4*(7+divisor/2)); // change on next half cycle
     }
     r.stim->set_value(0, 0);
-    r.dm->clock(0, divisor*4);
+    r.dm->clock(0, 4*((divisor+1)/2)); // falling TxC after the high half
     need(r.at(r.serial, "shift") && r.at(r.serial, "shift", 2) == 0 &&
          (r.serial->get_direct(1)&5) == 1 && r.poll() == 0, "shift load and masked IR3");
     r.serial->set_value(0, 0123); // identical bytes must still cause two RX strobes
@@ -294,9 +455,230 @@ inline void test_loop(unsigned divisor, bool speaker = true)
     need(!(r.serial->get_direct(1)&020), "error reset");
 }
 
+inline void test_transparent_inputs()
+{
+    for (std::string type : {"buffer", "latch-pos", "latch-neg"}) {
+        Rig r(1,false,false,
+            "neg : register { type = flip-flop-neg\n ~in = 1\n ~c = mid.out[0] }\n"
+            "pos : register { type = flip-flop-pos\n ~in = 1\n ~c = mid.out[0] }\n"
+            "mid : register { type = " + type + "\n ~in[0] = ctl.value[0]\n ~c = " +
+            (type == "latch-neg" ? "1" : "0") + " }\nctl : port { default = 1 }\n");
+        const auto q = [&](const char *name) { return r.field(r.dm->get_device_by_name(name),"value"); };
+        need(q("mid") == 1 && !q("neg") && !q("pos"), "cold transparent clock pulse");
+        auto ctl = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("ctl"));
+        ctl->set_value(0,0);
+        need(q("neg") && !q("pos"), "missing real fall");
+        ctl->set_value(0,1);
+        need(q("pos"), "missing real rise");
+    }
+    for (bool first : {false, true}) {
+        const std::string src = "ctl : port { default = 1 }\n";
+        const std::string sinks =
+            "buf : register { type = buffer\n ~in[0] = 1\n ~in[1] = ctl.value[0]\n"
+            " ~in[2] = ppi.CL[2] }\n"
+            "direct : port { ~data[0] = 1\n ~data[1] = ctl.value[0]\n ~data[2] = ppi.CL[2] }\n"
+            "via : port { ~data[0-2] = buf.out[0-2] }\n"
+            "watch : edge-probe { ~in = buf.out[1] }\n"
+            "pins : edge-probe { ~in = direct.value[1] }\n"
+            "sink : port { ~data[0-2] = direct.value[0-2] }\n"
+            "access : edge-probe { ~in = direct.access }\n";
+        Rig r(1, false, false, first ? src + sinks : sinks + src);
+        auto ctl = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("ctl"));
+        auto pins = dynamic_cast<Edges*>(r.dm->get_device_by_name("pins"));
+        auto access = dynamic_cast<Edges*>(r.dm->get_device_by_name("access"));
+        need(!pins->rises && !pins->falls, "cold reset published a temporary low");
+        need(access->rises == 1, "late driver repeated port access");
+        for (bool cold : {true, false}) {
+            pins->rises = pins->falls = 0;
+            if (!cold) r.dm->reset_devices(false);
+            need(!pins->rises && !pins->falls && access->rises == (cold ? 1u : 2u), "first soft port pulse");
+            need(r.im->get_interface_by_name("direct","value")->value == 3, "reset port output");
+            for (const char *name : {"direct", "via", "sink"}) {
+                auto port = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name(name));
+                need(port->get_direct(0) == 3, "driven and floating pins at reset");
+            }
+        }
+        ctl->set_value(0,0);
+        need(r.field(r.dm->get_device_by_name("buf"),"value") == 1, "floating PPI input");
+        r.dm->reset_devices(false);
+        need(r.field(r.dm->get_device_by_name("buf"),"value") == 3, "soft reset after low");
+        ctl->set_value(0,1);
+        for (const char *name : {"watch", "pins"}) {
+            auto probe = dynamic_cast<Edges*>(r.dm->get_device_by_name(name));
+            probe->rises = probe->falls = 0;
+            r.dm->reset_devices(false);
+            need(!probe->rises && !probe->falls, "stable high pulsed at soft reset");
+        }
+    }
+    // A loop has no first driver. Fall back to reset order, once per port.
+    {
+        Rig r(1,false,false,
+            "left : port { mask = 1\n ~data[1] = right.value[0] }\n"
+            "right : port { default = 1\n ~data[1] = left.value[0] }\n"
+            "watch : edge-probe { ~in = left.access }\n");
+        auto left = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("left"));
+        need(left->get_direct(0) == 2 && r.im->get_interface_by_name("left","value")->value == 2,
+             "feedback reset level");
+        need(dynamic_cast<Edges*>(r.dm->get_device_by_name("watch"))->rises == 1, "feedback strobe");
+        left->set_value(0,1);
+        need(left->get_direct(0) == 3, "feedback port mask");
+    }
+    for (bool neg : {false, true}) {
+        const std::string type = neg ? "latch-neg" : "latch-pos";
+        const std::string open = neg ? "1" : "0", closed = neg ? "0" : "1";
+        Rig r(1, false, false,
+            "pass : register { type = " + type + "\n ~c = " + open + "\n ~in[0] = stim.value[0] }\n"
+            "hold : register { type = " + type + "\n ~c = " + closed + "\n ~in[0] = stim.value[0] }\n"
+            "gate : register { type = " + type + "\n ~c = ack.value[0]\n ~in[0] = stim.value[0] }\n"
+            "ff : register { type = flip-flop-" + (neg ? "neg" : "pos") + "\n ~c = " + open + "\n ~in = 1 }\n");
+        auto ack = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("ack"));
+        const auto q = [&](const char *name) { return r.field(r.dm->get_device_by_name(name),"value"); };
+        ack->set_value(0,!neg);
+        r.stim->set_value(0,1);
+        need(q("pass") == 1 && !q("hold") && !q("gate") && !q("ff"), "constant latch clock");
+        ack->set_value(0,neg);
+        need(q("gate") == 1, "opening latch with stable data");
+        ack->set_value(0,!neg);
+        r.stim->set_value(0,0);
+        need(q("gate") == 1 && !q("pass") && !q("ff"), "closed latch changed");
+    }
+}
+
+inline void test_static_inputs()
+{
+    Rig r(1, false, false,
+        "whole : i8255 { control = &233\n ~CH = &240\n ~CL = 0 }\n"
+        "pins : i8255 { control = &233\n ~CH[4-7] = &12\n ~CL = 0 }\n"
+        "buf : register { type = buffer\n ~in[0] = 1 }\n"
+        "bank : register { type = buffer\n default = 0\n ~in[0-1] = ppi.CL[2-3] }\n"
+        "edge : register { type = flip-flop-neg\n ~in = 1\n ~c = 0 }\n"
+        "level : speaker { ~input = 1 }\n"
+        "flip : speaker { mode = flip\n ~input = 0 }\n"
+        "port : port { default = 2\n ~data[0] = 1\n ~data[1] = 0\n ~data[2] = stim.value[2] }\n");
+    for (const char *name : {"whole", "pins"}) {
+        auto chip = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name(name));
+        need(chip->get_value(2) == 0240, "CH literal input");
+        chip->set_value(3,0223);
+        chip->set_value(2,0120);
+        need(r.im->get_interface_by_name(name,"CH")->value == 5, "CH output numbering");
+        chip->set_value(3,0233);
+        need(chip->get_value(2) == 0240, "CH literal after output");
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) r.dm->reset_devices(false);
+        need(!r.field(r.dm->get_device_by_name("bank"),"value"), "undriven PPI selected RAM");
+        need(r.field(r.dm->get_device_by_name("buf"),"value") == 1 &&
+             r.field(r.dm->get_device_by_name("level"),"input") == 1, "static level");
+        need(!r.field(r.dm->get_device_by_name("edge"),"value") &&
+             !r.field(r.dm->get_device_by_name("flip"),"input"), "static edge");
+        auto port = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("port"));
+        need(port->get_value(0) == 1, "static port reset");
+        r.stim->set_value(0,4);
+        need(port->get_value(0) == 5, "mixed port inputs");
+        port->set_value(0,012);
+        need(port->get_value(0) == 011, "static port pins after write");
+    }
+}
+
+inline void test_wiring()
+{
+    test_static_inputs();
+    test_transparent_inputs();
+    Rig r(1, false, false,
+        "phys : ram { size = _512k\n fill = 0 }\n"
+        "tied : pk11-mmu { ram = phys\n ~mode = 1\n ~ioint = 1\n ~pc[2-3] = 0 }\n"
+        "pit : i8253 { ~clk[1] = 0\n ~gate[0] = !pins.value[1] }\n"
+        "blocked : i8251 { ~cts = 1 }\n"
+        "line : i8251 { ~cts = 0 }\n"
+        "pins : port { size = _8\n default = 0\n ~value[0] = pit.clk[0]\n ~value[2] = line.txc }\n"
+        "osc : generator { frequency = _2000000\n length = 2 }\n"
+        "sensor : i8279 {}\n");
+    auto device = [&](const char *name) {
+        return dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name(name));
+    };
+    auto mmu = device("tied"), pit = device("pit"), pins = device("pins");
+    need(r.field(mmu,"active_map") && r.field(mmu,"halt_req") && r.field(mmu,"virq_req") &&
+         r.field(mmu,"pb") == 7, "MMU tied inputs");
+    auto clk = r.im->get_interface_by_name("pit","clk");
+    need(clk->linked == 1 && clk->connected_bits() == 3, "pull consumed a link or wrong bit");
+    for (unsigned n = 0; n < 3; ++n) {
+        pit->set_value(3, 020 + 0100*n);
+        pit->set_value(n, 5);
+    }
+    r.dm->clock(0, 4);
+    need(!r.at(pit,"counters") && !r.at(pit,"counters",1) && r.at(pit,"counters",2) == 2,
+         "reverse link, fixed clock or floating channel");
+    pins->set_value(0,1);
+    need(!r.at(pit,"counters"), "counted on rising CLK");
+    pins->set_value(0,0);
+    need(r.at(pit,"counters") == 5, "falling CLK missed reload");
+    pins->set_value(0,1);
+    pins->set_value(0,3); // GATE falls after the sample
+    const std::string mid = r.save();
+    pins->set_value(0,2);
+    need(r.at(pit,"counters") == 4, "GATE changed the previous sample");
+    pins->set_value(0,3); pins->set_value(0,0);
+    need(r.at(pit,"counters") == 4, "GATE sampled on fall");
+    r.restore(mid);
+    pins->set_value(0,2);
+    need(r.at(pit,"counters") == 4, "restored GATE sample");
+    pins->set_value(0,0);
+    pit->set_value(3,024);
+    pit->set_value(0,5);
+    pins->set_value(0,1); pins->set_value(0,0);
+    pins->set_value(0,1); pins->set_value(0,3); pins->set_value(0,2);
+    need(r.at(pit,"counters") == 4 && r.at(pit,"outputs"), "mode 2 lost sampled GATE");
+    pins->set_value(0,3); pins->set_value(0,2);
+    need(r.at(pit,"counters") == 4, "mode 2 counted with GATE low");
+    pins->set_value(0,0); pins->set_value(0,1); pins->set_value(0,0);
+    need(r.at(pit,"counters") == 5, "mode 2 missed GATE restart");
+    auto osc = r.dm->get_device_by_name("osc");
+    osc->system_clock(79997);
+    need(r.field(osc,"pulses") == 20000, "batched generator pulses");
+
+    auto line = device("line"), blocked = device("blocked");
+    for (auto uart : {line,blocked}) {
+        uart->set_value(1,0316);
+        uart->set_value(1,0);
+        need((uart->get_direct(1)&5) == 5 &&
+             !(r.im->get_interface_by_name(uart->name,"txrdy")->value & 1), "TxRDY bit vs pin");
+        uart->set_value(1,5);
+        uart->set_value(0,0123);
+        uart->clock(177);
+        need(!r.at(uart,"traffic",1) && !r.at(uart,"shift"), "constant CTS or late TxC link");
+    }
+    pins->set_value(0,4);
+    need(!r.at(line,"shift"), "TxC rise shifted data");
+    pins->set_value(0,0);
+    need(r.at(line,"shift"), "TxC fall missed data");
+    for (unsigned i = 0; i < 176; ++i) { pins->set_value(0,4); pins->set_value(0,0); }
+    need(r.at(line,"traffic",1) == 1, "TxC character length");
+    auto sensor = device("sensor");
+    for (unsigned clear : {0302u,0301u}) {
+        for (unsigned v : {014u,050u,0105u}) sensor->set_value(1,v);
+        need(r.at(sensor,"sensor",2) == 5, "sensor row selection");
+        sensor->set_value(1,clear);
+        need(!r.at(sensor,"sensor",2), "sensor address after CF/CA");
+    }
+}
+
 inline bool check(std::string &message) {
     const char *stage = "PIC Poll";
     try {
+        Rig frozen;
+        frozen.init_pic();
+        frozen.stim->set_value(0,020);
+        frozen.pic->set_value(0,014);
+        frozen.stim->set_value(0,022); // higher IR1 arrives between WR and RD
+        const auto pending = frozen.save();
+        for (bool restore : {false,true}) {
+            if (restore) frozen.restore(pending);
+            need(frozen.pic->get_direct(0) == 0204 && frozen.pic->get_value(0) == 0204 &&
+                 frozen.field(frozen.pic,"irr") == 2 && frozen.field(frozen.pic,"isr") == 020,
+                 "late request replaced Poll");
+            frozen.pic->set_value(0,040);
+            need(frozen.poll() == 0201, "lost IR1 during Poll");
+        }
         Rig r; r.init_pic(); r.map->write_word(0161002, 0377);
         r.stim->set_value(0, 022); // IR1 and IR4 latched even while masked
         need(r.field(r.pic, "irr") == 022 && r.poll() == 0, "masked Poll");
@@ -362,14 +744,19 @@ inline bool check(std::string &message) {
                     a.substr(at, 120) + " vs " + b.substr(at, 120));
             }
         }
-        need(bulk.rtc->get_direct(12) == 0120 && bulk.field(bulk.rtc, "reads") == 0, "C peek cleared flags");
+        need((bulk.rtc->get_direct(10) & 0200) && bulk.rtc->get_direct(12) == 0100,
+             "PF must precede UF at the second boundary");
+        bulk.rtc->clock(17822); // floor(73 * 8 MHz / 32768)
+        need(bulk.rtc->get_direct(10) & 0200, "UIP too short");
+        bulk.rtc->clock(1);
+        need(!(bulk.rtc->get_direct(10) & 0200) && bulk.rtc->get_direct(12) == 0120 && bulk.field(bulk.rtc, "reads") == 0, "C peek cleared flags");
         bulk.map->write_word_odd(0161413, 0116); // PIE, SQWE, binary, 24h
         need(bulk.rtc->get_direct(12) == 0320, "PIE did not assert IRQ");
         const unsigned int edges = bulk.edges->rises;
         need(bulk.map->get_direct(0161414) == 0320 && bulk.rtc->get_direct(12) == 0320, "C mapper peek");
         need(bulk.map->read_word(0161414) == 0320 && bulk.field(bulk.rtc, "reads") == 1 &&
             bulk.rtc->get_direct(12) == 0 && bulk.edges->rises == edges, "C read strobe/SQW");
-        bulk.rtc->clock(62500); need(bulk.edges->rises == edges + 1, "C read changed SQW phase");
+        bulk.rtc->clock(62500 - 17823); need(bulk.edges->rises == edges + 1, "C read changed SQW phase");
         const std::string halfway = bulk.save();
         bulk.rtc->clock(1234567); const std::string resumed = bulk.save();
         const unsigned int before_restore = bulk.edges->rises;
@@ -422,20 +809,40 @@ inline bool check(std::string &message) {
         start.rtc->clock(1);
         need(start.edges->rises == 1 && start.rtc->get_direct(14) == 0123 &&
              start.field(start.pic, "irr") == 040, "PC0 restarted clock or cleared CMOS");
+        const auto running = start.save();
+        start.dm->reset_devices(false);
+        need(start.field(start.rtc,"running"), "warm reset stopped crystal");
+        start.dm->reset_devices(true);
+        need(!start.field(start.rtc,"running"), "cold reset did not release crystal latch");
+        start.restore(running);
+        need(start.field(start.rtc,"running") && start.rtc->get_direct(14) == 0123,
+             "restored oscillator and CMOS");
+        Rig divider;
+        divider.rtc->set_value(10,0160); divider.rtc->clock(8000000);
+        divider.rtc->set_value(10,052); divider.rtc->clock(3999999);
+        need(!(divider.rtc->get_direct(10)&0200) && divider.rtc->get_direct(0) == 0, "DV reset");
+        divider.rtc->clock(1);
+        need(divider.rtc->get_direct(10)&0200, "first UIP after DV release");
+        divider.rtc->get_value(12);
+        divider.rtc->clock(17823);
+        need(divider.rtc->get_value(12) == 020 && divider.rtc->get_direct(0) == 1, "UF coincides with PF");
         Rig date;
         date.rtc->set_value(10, 052); date.rtc->set_value(11, 0216);
         date.rtc->set_value(0, 59); date.rtc->set_value(2, 59); date.rtc->set_value(4, 23);
         date.rtc->set_value(7, 28); date.rtc->set_value(8, 2);
         date.rtc->clock(8000000);
         need(date.rtc->get_direct(0) == 59 && date.edges->rises == 64, "SET stopped SQW");
-        date.rtc->set_value(11, 016); date.rtc->clock(7999999);
+        date.rtc->set_value(11, 016); date.rtc->clock(8000000 + 17822);
         need(date.rtc->get_direct(10) & 0200, "UIP");
         date.rtc->clock(1);
         need(date.rtc->get_direct(7) == 29 && date.rtc->get_direct(4) == 0, "leap day");
         stage = "standalone PIT";
         test_independent_clocks();
+        test_gate_phase();
         stage = "shared PIT clock";
         test_shared_clock();
+        stage = "wiring";
+        test_wiring();
         stage = "serial loop";
         test_loop(13); test_loop(8); test_loop(13, false);
 
@@ -447,8 +854,8 @@ inline bool check(std::string &message) {
         old.rtc->set_value(20, 040);
         old.rtc->clock(62500); old.rtc->set_value(20, 052);
         old.rtc->clock(62500);
-        need(!(old.rtc->get_direct(24) & 0100), "legacy RS=0 phase changed");
-        old.rtc->clock(7875000); need(old.rtc->get_value(0) == 1 && old.edges->rises == 0, "legacy calendar");
+        need(!(old.rtc->get_direct(24) & 0100), "rate change manufactured PF");
+        old.rtc->clock(7875000 + 17823); need(old.rtc->get_value(0) == 1 && old.edges->rises == 0, "legacy calendar");
         r.map->write_word(0161036, 0212); r.map->write_word(0161030, 0340);
         r.map->write_word(0161034, 015); r.map->write_word(0161036, 0);
         need(r.ppi->get_value(0) == 0340 && (r.ppi->get_value(2) & 017) == 014, "PPI word/BSR");

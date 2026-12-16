@@ -218,7 +218,6 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
     m_bus_sync = read_confg_value(cd, "bus_sync", false, false);
     if (m_bus_sync && (!m_timing_vm2 || m_family != PDP11_FAMILY_1801VM2))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "bus_sync requires 1801vm2 timing = vm2");
-    core->vm2_bus_sync = m_bus_sync;
     m_timing_vm3 = (timing == "vm3");
     // Через сколько тактов CLC память отвечает на DIN/DOUT (timing = vm3).
     // Ответ ДОЗУ МС1201.04 даёт КР1801ВП1-119 (D14, ERPLY через D38/D40),

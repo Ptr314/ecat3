@@ -44,7 +44,7 @@ int16_t Speaker::calc_sound_value()
     if (cache_valid && in == cached_input && i_mixer.value == cached_mixer && m_amplitude == cached_amplitude)
         return cached_value;
 
-    const int32_t V = (InputWidth ? in : 0) + mixer_count(i_mixer.value & i_mixer.linked_bits);
+    const int32_t V = (InputWidth ? in : 0) + mixer_count(i_mixer.value & i_mixer.connected_bits());
 
     cached_input = in;
     cached_mixer = i_mixer.value;
@@ -58,9 +58,10 @@ void Speaker::reset(bool cold)
 {
     GenericSound::reset(cold);
     area = 0;
-    InputWidth = (i_input.linked == 0) ? 0 : 1;
-    MixerWidth = mixer_count(i_mixer.linked_bits);
-    enable_mask = (i_enable.linked == 0) ? 0 : (i_enable.linked_bits & 0xFF);
+    InputWidth = i_input.connected_bits() ? 1 : 0;
+    if (mode == SPK_MODE_LEVEL) input = i_input.with_ties(input) & 1;
+    MixerWidth = mixer_count(i_mixer.connected_bits());
+    enable_mask = i_enable.connected_bits() & 0xFF;
     //The widths are part of the formula, so the kept result no longer applies
     cache_valid = false;
 }
@@ -94,7 +95,7 @@ emulator::Result Speaker::load_config(SystemData *sd)
 void Speaker::clock(unsigned counter)
 {
     if (!timed) return GenericSound::clock(counter);
-    area += uint64_t(mixer_count(i_mixer.value & i_mixer.linked_bits)) * counter;
+    area += uint64_t(mixer_count(i_mixer.value & i_mixer.connected_bits())) * counter;
     while (counter) {
         const unsigned n = sample_span(counter);
         GenericSound::clock(n);

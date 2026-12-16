@@ -324,6 +324,8 @@ public:
     std::string name;
     std::string device_class;
     unsigned int reset_priority;
+    bool settling_reset = false; // reset ran, later drivers may still change inputs
+    bool reset_pending = false; // only during DeviceManager::reset_devices
 
     //Something the guest asked for that this device does not model, counted
     //and remembered instead of stopping the machine: the fields "unsupported"
@@ -335,7 +337,10 @@ public:
     ComputerDevice(InterfaceManager *im, EmulatorConfigDevice *cd);
     virtual ~ComputerDevice() = default;
     virtual void reset(bool cold);
+    virtual bool reset_ready() const { return true; }
     virtual emulator::Result load_config(SystemData *sd);
+    // All connections now exist, including links declared by later devices.
+    virtual emulator::Result wiring_complete() { return emulator::Result::ok(); }
     virtual void clock(unsigned int counter);
     virtual void system_clock(unsigned int counter);
     //Clocks of its domain until this device may next change a line by itself
@@ -591,6 +596,7 @@ private:
     unsigned int edge_value;
     InterfaceManager *im;
     LinkData linked_interfaces[MAX_LINKS];
+    unsigned tied_bits = 0, tied_value = 0;
     unsigned int callback_id;
 public:
     unsigned int value;
@@ -623,7 +629,12 @@ public:
     void clear();
     bool pos_edge(); //Триггеры фронтов для 0-го бита
     bool neg_edge();
-    void pull(unsigned int new_value);
+    void pull(unsigned new_value, unsigned bits);
+    // Physical links and constant inputs. Only actual links take up slots.
+    unsigned with_ties(unsigned v) const { return (v & ~tied_bits) | tied_value; }
+    unsigned input_level(unsigned fallback) const;
+    bool pending_driver() const;
+    unsigned connected_bits() const { return linked_bits | tied_bits; }
 
     //---------------------------- Saved state -----------------------------//
     //Everything about a line that a cold start does not reproduce. The
@@ -747,7 +758,7 @@ protected:
     // Whole-register access, bypassing the byte lane selection done by
     // get_value()/set_value() on ports wider than 8 bits.
     unsigned int read_register();
-    void write_register(unsigned int new_value);
+    void write_register(unsigned int new_value, bool resetting = false);
 
 public:
     unsigned get_direct(unsigned address) override;
@@ -760,6 +771,7 @@ public:
     void set_value_word(unsigned int address, unsigned int value, bool force=false) override;
 
     Port(InterfaceManager *im, EmulatorConfigDevice *cd);
+    bool reset_ready() const override { return !i_input.pending_driver(); }
     emulator::Result load_config(SystemData *sd) override;
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;
     void reset(bool cold) override;
@@ -1173,12 +1185,19 @@ public:
     // Machines whose bus reports a timeout use it to raise an exception, so a
     // read-only range answering a write does not count as a missing device.
     bool no_device = false;
-    // Latched address for a single-responder bus (no snoop, OR or through).
-    // No mapper state is consulted between selection and data transfer.
+    // Freeze the decode at SYNC. Only a compound transfer needs storage
+    // beyond the first target. A snoop observes DOUT but does not supply RPLY.
     struct Selection {
-        AddressableDevice *device;
-        unsigned offset;
-        bool timeout;
+        struct Target { AddressableDevice *device; unsigned offset, word_offset; };
+        AddressableDevice *device = nullptr; // first responder for bus timing
+        bool timeout = false;
+        unsigned read(unsigned address, unsigned width) const;
+        void write(unsigned address, unsigned width, unsigned value) const;
+    private:
+        friend class MemoryMapper;
+        Target first = {nullptr, 0, 0};
+        std::vector<Target> more;
+        void add(AddressableDevice *d, unsigned offset, unsigned a0, bool snoop);
     };
     Selection select_bus(unsigned address, bool write);
     // The device that answered the last access, null when none did. A

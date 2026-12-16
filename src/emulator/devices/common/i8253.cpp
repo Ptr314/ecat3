@@ -17,7 +17,6 @@ I8253::I8253(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_gate(this, im, 3, "gate", MODE_R, 1)
     , i_clk(this, im, 3, "clk", MODE_R, 2)
     , per_channel_clock(false)
-    , ext_clock_mask(0)
 {
     m_clocked = true;   //clock() is overridden here
     for (int i = 0; i < 3; i++) {
@@ -31,6 +30,8 @@ I8253::I8253(InterfaceManager *im, EmulatorConfigDevice *cd):
 
 emulator::Result I8253::load_config(SystemData *sd)
 {
+    if (!clock_divider)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8253 clock");
     m_low_byte = read_confg_value(cd, "low_byte", false, false);
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
@@ -53,20 +54,28 @@ emulator::Result I8253::load_config(SystemData *sd)
         }
     }
 
-    //Канал с подведенной линией такта считает ее фронты, а не такты своего
-    //домена: clock() его не трогает вовсе
-    ext_clock_mask = (i_clk.linked == 0) ? 0 : (i_clk.linked_bits & 0x07);
-
     return emulator::Result::ok();
+}
+
+unsigned I8253::attach_clock(CPU *source, unsigned period)
+{
+    if (!m_clocked || cpu != source || per_channel_clock || external_clocks() ||
+        clock_miltiplier != 1 || !clock_divider || (period && period != clock_divider))
+        return 0;
+    m_clocked = false;
+    return clock_divider;
 }
 
 void I8253::reset(const bool cold)
 {
     AddressableDevice::reset(cold);
+    // The input clocks keep running. Preserve both clock_stored and ch_clock_stored.
     init();
+    trigger_pending = 0;
     for (unsigned ch = 0; ch < 3; ++ch) Gates[ch] = (i_gate.value >> ch) & 1;
     next_output = 7;
     i_output.change(next_output);
+    gate_sample = i_gate.value & 7;
 }
 
 void I8253::state_restored()
@@ -92,7 +101,6 @@ void I8253::init()
     memset(&NeedRestart, 0, sizeof(NeedRestart));
     memset(&Loaded,      0, sizeof(Loaded));
     memset(&Latched,     0, sizeof(Latched));
-    memset(&ch_clock_stored, 0, sizeof(ch_clock_stored));
 }
 
 void I8253::Reload(unsigned int A)
@@ -148,6 +156,7 @@ void I8253::set_value(const unsigned address, const unsigned value, MAYBE_UNUSED
         if (Modes[ch] >= 6) Modes[ch] -= 4;
         Indexes[ch] = order == 2;
         Loaded[ch] = Counting[ch] = NeedRestart[ch] = 0;
+        trigger_pending &= ~(1u << ch);
         Latched[ch] = write_high[ch] = strobe[ch] = 0;
         drive(ch, Modes[ch] != 0);
         publish();
@@ -207,25 +216,12 @@ void I8253::publish()
     i_output.change(next_output);
 }
 
-void I8253::gated(unsigned ch, bool high)
-{
-    Gates[ch] = high;
-    const unsigned mode = Modes[ch];
-    if (mode == 2 || mode == 3) {
-        Counting[ch] = 0;
-        NeedRestart[ch] = high && Loaded[ch];
-        if (!high) drive(ch, true);
-    } else if (high && (mode == 1 || mode == 5) && Loaded[ch]) {
-        NeedRestart[ch] = 1;
-    }
-}
-
 // Bound a batch by the first load, terminal count or OUT transition. No
 // channel can change another channel's inputs in the interior of the batch.
 unsigned I8253::next_event(unsigned ch) const
 {
     if (NeedRestart[ch] || strobe[ch]) return 1;
-    if (Counting[ch] != 1 || (!Gates[ch] && (Modes[ch] == 0 || Modes[ch] == 4))) return UINT_MAX;
+    if (Counting[ch] != 1 || (!enabled(ch) && (Modes[ch] == 0 || Modes[ch] == 4))) return UINT_MAX;
     const unsigned n = count_value(ch);
     if (Modes[ch] == 2 && n > 1) return n - 1;
     if (Modes[ch] == 3) return std::max(1u, (n + ((next_output >> ch) & 1)) / 2);
@@ -234,6 +230,9 @@ unsigned I8253::next_event(unsigned ch) const
 
 unsigned I8253::ticks_to_edge(unsigned limit) const
 {
+    // A pin changed after the rise. Only the first fall can still use
+    // the old sample, even if the next counter event is far away.
+    if (pending_samples()) return 1;
     for (unsigned ch = 0; ch < 3; ++ch)
         limit = std::min(limit, next_event(ch));
     return limit;
@@ -244,7 +243,7 @@ void I8253::advance_channel(unsigned ch, unsigned ticks)
     const unsigned mode = Modes[ch];
     if (NeedRestart[ch]) {
         NeedRestart[ch] = strobe[ch] = 0;
-        if (!Gates[ch] && (mode == 2 || mode == 3)) return;
+        if (!enabled(ch) && (mode == 2 || mode == 3)) return;
         Reload(ch);
         Counting[ch] = 1;
         drive(ch, mode > 1);
@@ -254,7 +253,8 @@ void I8253::advance_channel(unsigned ch, unsigned ticks)
         strobe[ch] = 0;
         drive(ch, true);
     }
-    if (!Counting[ch] || (!Gates[ch] && (mode == 0 || mode == 4))) return;
+    if (!Counting[ch]) return;
+    if (!enabled(ch) && (mode == 0 || mode == 4)) return;
     const unsigned n = count_value(ch);
     // Modes 0, 1, 4 and 5 keep wrapping after terminal count, but do
     // not retrigger OUT until a new load or trigger.
@@ -293,45 +293,142 @@ void I8253::advance_channel(unsigned ch, unsigned ticks)
 
 void I8253::advance(unsigned ticks)
 {
-    for (unsigned ch = 0; ch < 3; ++ch)
+    for (unsigned ch = 0; ch < 3; ++ch) {
         if (Counting[ch] || NeedRestart[ch] || strobe[ch]) advance_channel(ch, ticks);
+        if (!Gates[ch] && (Modes[ch] == 2 || Modes[ch] == 3)) drive(ch, true);
+    }
+}
+
+void I8253::sample_device_clock()
+{
+    const unsigned pending = pending_samples();
+    for (unsigned ch = 0; ch < 3; ++ch)
+        if (pending & (1u << ch))
+            sample_gate(ch);
+}
+
+// A slice can end after the rise without delivering a single device tick.
+// Phase is in numerator units, so odd and fractional periods need no rounding
+// of successive edges. DeviceManager calls clock() directly at 1:1.
+void I8253::system_clock(unsigned counter)
+{
+    if (per_channel_clock || external_clocks()) {
+        clock_channels(uint64_t(counter)*clock_miltiplier, clock_divider);
+        return;
+    }
+    const uint64_t scaled = uint64_t(counter)*clock_miltiplier + clock_stored;
+    uint64_t ticks = scaled / clock_divider;
+    const unsigned rise = clock_divider - clock_divider/2;
+    while (ticks) {
+        const unsigned n = unsigned(std::min<uint64_t>(ticks, UINT_MAX));
+        clock(n);
+        clock_stored = 0;
+        ticks -= n;
+    }
+    const unsigned phase = unsigned(scaled % clock_divider);
+    if (clock_stored < rise && phase >= rise && pending_samples()) sample_device_clock();
+    clock_stored = phase;
 }
 
 void I8253::clock(unsigned counter)
 {
+    if (per_channel_clock || external_clocks()) {
+        clock_channels(counter, 1);
+        return;
+    }
+    bool sampled = clock_stored >= clock_divider - clock_divider/2;
     while (counter) {
-        if (!per_channel_clock && !ext_clock_mask) {
-            const unsigned step = ticks_to_edge(counter);
-            advance(step);
-            counter -= step;
-        } else {
-            // Convert each next event to whole device clocks, keeping each
-            // channel's fractional remainder. External CLK bypasses this path.
-            unsigned step = counter;
-            for (unsigned ch = 0; ch < 3; ++ch) {
-                if (ext_clock_mask & (1u << ch)) continue;
-                const unsigned event = next_event(ch);
-                if (event == UINT_MAX) continue;
-                const uint64_t need = uint64_t(event)*ch_clock_divider[ch] - ch_clock_stored[ch];
-                const uint64_t clocks = 1 + (need-1)/ch_clock_multiplier[ch];
-                if (clocks < step) step = unsigned(clocks);
-            }
-            for (unsigned ch = 0; ch < 3; ++ch) {
-                if (ext_clock_mask & (1u << ch)) continue;
-                const uint64_t scaled = uint64_t(step)*ch_clock_multiplier[ch] + ch_clock_stored[ch];
-                ch_clock_stored[ch] = unsigned(scaled % ch_clock_divider[ch]);
-                uint64_t ticks = scaled / ch_clock_divider[ch];
-                while (ticks) {
-                    const unsigned n = unsigned(std::min<uint64_t>(next_event(ch), ticks));
-                    advance_channel(ch, n);
-                    ticks -= n;
-                    if (ticks) publish();
-                }
-            }
-            counter -= step;
-        }
+        if (!sampled && pending_samples()) sample_device_clock();
+        sampled = false;
+        const unsigned step = ticks_to_edge(counter);
+        advance(step);
+        counter -= step;
         publish();
     }
+}
+
+// One device tick spans scale units. Keep the two snapshot remainders:
+// ch_clock_stored at the last whole device tick, clock_stored since then.
+// Combine them before locating either edge, including for channel multipliers.
+void I8253::clock_channels(uint64_t units, unsigned scale)
+{
+    const unsigned ext = external_clocks();
+    const uint64_t total = units + clock_stored;
+    const uint64_t whole = total / scale;
+    uint64_t period[3], phase[3];
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        if (ext & (1u << ch)) continue;
+        const unsigned m = ch_clock_multiplier[ch], d = ch_clock_divider[ch];
+        period[ch] = uint64_t(d)*scale;
+        const uint64_t base = uint64_t(ch_clock_stored[ch])*scale;
+        const uint64_t extra = uint64_t(clock_stored)*m % period[ch];
+        // Both terms fit in 64 bits, their sum need not.
+        const uint64_t left = period[ch] - base;
+        phase[ch] = extra >= left ? extra - left : base + extra;
+        ch_clock_stored[ch] = unsigned((ch_clock_stored[ch] + (whole % d)*m) % d);
+    }
+    clock_stored = unsigned(total % scale);
+
+    while (units) {
+        unsigned step = unsigned(std::min<uint64_t>(units, UINT_MAX));
+        for (unsigned ch = 0; ch < 3; ++ch) {
+            if (ext & (1u << ch)) continue;
+            // A new sample can start a stopped counter or allow just
+            // one final count. Re-evaluate the batch after that fall.
+            const unsigned event = (pending_samples() & (1u << ch)) ? 1 : next_event(ch);
+            if (event == UINT_MAX) continue;
+            const unsigned m = ch_clock_multiplier[ch];
+            const uint64_t first = period[ch] - phase[ch];
+            const uint64_t available = uint64_t(step)*m;
+            if (available < first || (available-first)/period[ch] < event-1) continue;
+            const uint64_t need = first + (event-1)*period[ch];
+            step = unsigned(1 + (need-1)/m);
+        }
+        for (unsigned ch = 0; ch < 3; ++ch) {
+            if (ext & (1u << ch)) continue;
+            const uint64_t delta = uint64_t(step)*ch_clock_multiplier[ch];
+            const uint64_t rise = period[ch] - period[ch]/2;
+            if (phase[ch] < rise && delta >= rise - phase[ch]) sample_gate(ch);
+            const uint64_t first = period[ch] - phase[ch];
+            if (delta < first) {
+                phase[ch] += delta;
+                continue;
+            }
+            phase[ch] = (delta-first) % period[ch];
+            uint64_t ticks = 1 + (delta-first) / period[ch];
+            while (ticks) {
+                // Only the first fall may use a previous GATE sample.
+                const unsigned n = (pending_samples() & (1u << ch)) ? 1 :
+                    unsigned(std::min<uint64_t>(next_event(ch), ticks));
+                advance_channel(ch, n);
+                if (!Gates[ch] && (Modes[ch] == 2 || Modes[ch] == 3)) drive(ch, true);
+                ticks -= n;
+                if (ticks) {
+                    publish();
+                    sample_gate(ch);
+                }
+            }
+            if (phase[ch] >= rise) sample_gate(ch);
+        }
+        units -= step;
+        publish();
+    }
+}
+
+void I8253::sample_gate(unsigned ch)
+{
+    const unsigned mask = 1u << ch;
+    gate_sample = (gate_sample & ~mask) | (i_gate.value & mask);
+    if ((Modes[ch] == 2 || Modes[ch] == 3) && !(gate_sample & mask))
+        Counting[ch] = NeedRestart[ch] = 0;
+    else if (trigger_pending & mask)
+        NeedRestart[ch] = 1;
+    trigger_pending &= ~mask;
+}
+
+void I8253::sample_gates()
+{
+    for (unsigned ch = 0; ch < 3; ++ch) sample_gate(ch);
 }
 
 void I8253::interface_callback(unsigned id, unsigned value, unsigned old)
@@ -340,8 +437,23 @@ void I8253::interface_callback(unsigned id, unsigned value, unsigned old)
     for (unsigned ch = 0; ch < 3; ++ch) {
         const unsigned mask = 1u << ch;
         if (!(changed & mask)) continue;
-        if (id == 1) gated(ch, (value & mask) != 0);
-        else if (value & mask & ext_clock_mask) advance_channel(ch, 1);
+        const bool high = (value & mask) != 0;
+        const bool periodic = Modes[ch] == 2 || Modes[ch] == 3;
+        if (id == 1) {
+            Gates[ch] = high;
+            // A rise at time zero sees even drivers reset after this PIT.
+            if (settling_reset) sample_gate(ch);
+            if (high && Loaded[ch] && (periodic || Modes[ch] == 1 || Modes[ch] == 5))
+                trigger_pending |= mask;
+            // GATE forces OUT high immediately in modes 2/3. The count
+            // enable for this falling edge was already sampled at CLK rise.
+            if (!high && periodic) drive(ch, true);
+        } else if (high) {
+            sample_gate(ch);
+        } else {
+            advance_channel(ch, 1);
+            if (periodic && !Gates[ch]) drive(ch, true);
+        }
     }
     publish();
 }
@@ -364,6 +476,8 @@ void I8253::save_state(StateWriter &w)
     w.array("read_data", ReadData, 6);
     w.array("latched", Latched, 3);
     w.array("gates", Gates, 3);
+    w.n("gate_sample", gate_sample);
+    w.n("trigger_pending", trigger_pending);
     w.array("need_restart", NeedRestart, 3);
     //Fractional phase of a divided channel clock, the same thing
     //ComputerDevice::clock_stored is for the device as a whole
@@ -372,6 +486,7 @@ void I8253::save_state(StateWriter &w)
 
 emulator::Result I8253::load_state(const StateReader &r)
 {
+    clock_stored = 0; // zero phase is omitted from snapshots
     emulator::Result res = AddressableDevice::load_state(r);
     if (!res) return res;
     r.array("modes", Modes, 3);
@@ -386,6 +501,12 @@ emulator::Result I8253::load_state(const StateReader &r)
     r.array("read_data", ReadData, 6);
     r.array("latched", Latched, 3);
     r.array("gates", Gates, 3);
+    gate_sample = i_gate.value & 7;
+    trigger_pending = 0;
+    r.u("gate_sample", gate_sample);
+    r.u("trigger_pending", trigger_pending);
+    if (gate_sample > 7 || trigger_pending > 7 || clock_stored >= clock_divider)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid PIT clock state");
     r.array("need_restart", NeedRestart, 3);
     r.array("ch_clock_stored", ch_clock_stored, 3);
     const bool separate = r.array("write_high", write_high, 3);

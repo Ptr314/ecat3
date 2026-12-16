@@ -108,6 +108,7 @@ void Interface::set_mode(unsigned int new_mode)
     //Поэтому просматриваем все соединенные интерфейсы, и если один из них
     //находится в режиме вывода, то имитируем установку его значения,
     //чтобы правильно выставились значения на текущем интерфейсе
+    if (new_mode == MODE_R) value = with_ties(value);
     if (new_mode == MODE_R && prev_mode == MODE_W)
     {
         for (unsigned int i=0; i<linked; i++)
@@ -175,9 +176,33 @@ bool Interface::neg_edge()
     return result;
 }
 
-void Interface::pull(unsigned int new_value)
+bool Interface::pending_driver() const
 {
-    value = new_value;
+    for (unsigned i = 0; i < linked; ++i) {
+        const Interface *driver = linked_interfaces[i].d.i;
+        if (driver->mode == MODE_W && driver->device->reset_pending) return true;
+    }
+    return false;
+}
+
+unsigned Interface::input_level(unsigned fallback) const
+{
+    // The received value already includes shifts and inversions. Ignore
+    // floating pins and outputs still awaiting cold initialization.
+    unsigned driven = 0;
+    for (unsigned i = 0; i < linked; ++i) {
+        const LinkData &link = linked_interfaces[i];
+        if (link.d.i->mode == MODE_W && !link.d.i->device->reset_pending)
+            driven |= link.s.mask;
+    }
+    return with_ties((fallback & ~driven) | (value & driven));
+}
+
+void Interface::pull(unsigned new_value, unsigned bits)
+{
+    tied_bits |= bits;
+    tied_value = (tied_value & ~bits) | (new_value & bits);
+    value = (value & ~bits) | (new_value & bits);
 }
 
 //----------------------- class DeviceManager -------------------------------//
@@ -266,6 +291,11 @@ emulator::Result DeviceManager::load_devices_config(SystemData *sd)
         if (!res) return res;
     }
 
+    for (unsigned i = 0; i < device_count; ++i) {
+        emulator::Result res = devices[i].device->wiring_complete();
+        if (!res) return res;
+    }
+
     //The processors, in declaration order but with the master - the one named
     //"cpu" - first. Its clock is the time base of the whole machine, so the
     //order decides which frequency Emulator counts a time slice in
@@ -335,8 +365,13 @@ unsigned int DeviceManager::get_device_index(const std::string &name)
 void DeviceManager::reset_devices(bool cold)
 {
     int devlist[MAX_DEVICES];
-    for (unsigned int i=0; i < device_count; i++)
+    for (unsigned int i=0; i < device_count; i++) {
         devlist[i] = i;
+        ComputerDevice *d = devices[i].device.get();
+        // On a soft reset an output continues to drive until its owner
+        // changes it. Dropping it here would pulse a downstream clock.
+        d->reset_pending = cold && d->get_reset_behavior(true);
+    }
 
     for (unsigned int i=0; i < device_count; i++)
         for (unsigned int j=0; j + i + 1 < device_count; j++)
@@ -347,9 +382,28 @@ void DeviceManager::reset_devices(bool cold)
             }
 
     for (unsigned int i=0; i < device_count; i++) {
-        ComputerDevice * d = devices[devlist[i]].device.get();
-        if (d->get_reset_behavior(cold)) d->reset(cold);
+        ComputerDevice *d = devices[devlist[i]].device.get();
+        // A port must not publish a temporary default before its driver
+        // initializes. Keep priorities and relative order of ready devices.
+        // If only a cycle remains, reset its first member in config order.
+        if (d->reset_pending && !d->reset_ready()) {
+            for (unsigned j = i + 1; j < device_count; ++j) {
+                ComputerDevice *next = devices[devlist[j]].device.get();
+                if (next->reset_priority != d->reset_priority) break;
+                if (!next->reset_ready()) continue;
+                std::rotate(devlist + i, devlist + j, devlist + j + 1);
+                d = next;
+                break;
+            }
+        }
+        d->reset_pending = false;
+        if (d->get_reset_behavior(cold)) {
+            d->reset(cold);
+            d->settling_reset = true;
+        }
     }
+    for (unsigned i = 0; i < device_count; ++i)
+        devices[i].device->settling_reset = false;
 }
 
 void DeviceManager::clock(unsigned int domain, unsigned int counter)
@@ -565,13 +619,6 @@ emulator::Result ComputerDevice::load_config(MAYBE_UNUSED SystemData * sd)
                 return emulator::Result::error(emulator::ErrorCode::ConfigError,
                     "{ComputerDevice|" + std::string(QT_TRANSLATE_NOOP("ComputerDevice", "Interface not found")) + "} " + name + ":" + interface_name);
 
-            try {
-                //A line tied to a fixed level carries a machine value
-                unsigned int pull_value = parse_numeric_value(connection);
-                interface->pull(pull_value);
-                continue;
-            } catch (std::exception &e) {}
-
             LinkData ld;
             bool inverted;
 
@@ -587,18 +634,6 @@ emulator::Result ComputerDevice::load_config(MAYBE_UNUSED SystemData * sd)
             } else
                 inverted = false;
 
-            size_t p = connection.find('.');
-            if (p == std::string::npos)
-                return emulator::Result::error(emulator::ErrorCode::ConfigError,
-                    "{ComputerDevice|" + std::string(QT_TRANSLATE_NOOP("ComputerDevice", "Incorrect connection for")) + "} " + name + ":" + connection);
-            std::string connected_device = connection.substr(0, p);
-            std::string connected_interface = connection.substr(p + 1);
-
-            ld.d.i = im->get_interface_by_name(connected_device, connected_interface);
-            if (ld.d.i == nullptr)
-                return emulator::Result::error(emulator::ErrorCode::ConfigError,
-                    "{ComputerDevice|" + std::string(QT_TRANSLATE_NOOP("ComputerDevice", "Interface not found")) + "} " + connected_device + ":" + connected_interface);
-
             const std::string &source_bits = cd->parameters[i].left_range;
             if (source_bits.empty())
             {
@@ -611,6 +646,26 @@ emulator::Result ComputerDevice::load_config(MAYBE_UNUSED SystemData * sd)
                 ld.s.shift = bit_1;
                 ld.s.mask = create_mask(bit_2 - bit_1 + 1, bit_1);
             }
+
+            try {
+                // A numeric input is aligned like the low bits of a port.
+                unsigned v = parse_numeric_value(connection);
+                if (inverted) v = ~v;
+                interface->pull(v << ld.s.shift, source_bits.empty() ? interface->mask : ld.s.mask);
+                continue;
+            } catch (const std::exception &) {}
+
+            size_t p = connection.find('.');
+            if (p == std::string::npos)
+                return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                    "{ComputerDevice|" + std::string(QT_TRANSLATE_NOOP("ComputerDevice", "Incorrect connection for")) + "} " + name + ":" + connection);
+            std::string connected_device = connection.substr(0, p);
+            std::string connected_interface = connection.substr(p + 1);
+
+            ld.d.i = im->get_interface_by_name(connected_device, connected_interface);
+            if (ld.d.i == nullptr)
+                return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                    "{ComputerDevice|" + std::string(QT_TRANSLATE_NOOP("ComputerDevice", "Interface not found")) + "} " + connected_device + ":" + connected_interface);
 
             const std::string &dest_bits = cd->parameters[i].right_range;
             if (dest_bits.empty())
@@ -1760,15 +1815,23 @@ void Port::interface_callback(MAYBE_UNUSED unsigned int callback_id, unsigned in
         case PORT_FLIP:
             if ((old_value & 1) != 0 && (new_value & 1) == 0) write_register(value ^ flip_mask);
             break;
-        case PORT_INPUT:
+        case PORT_INPUT: {
             // Bits driven from the outside replace their counterparts in the
             // register, so a read returns the current state of those lines.
             // Only the connected bits are touched, the rest keep what was
             // written into the port.
-            this->value = (this->value & ~i_input.linked_bits) | (new_value & i_input.linked_bits);
+            value = i_input.input_level(value);
+            // A later driver completed our reset value. Propagate it once
+            // without another access strobe or re-entering via feedback.
+            if (settling_reset && value != i_data.value) {
+                settling_reset = false;
+                i_data.change(value);
+                settling_reset = true;
+            }
             break;
+        }
         default: // PORT_RESET
-            if ((old_value & 1) != 0 && (new_value & 1) == 0) this->value = default_value;
+            if ((old_value & 1) != 0 && (new_value & 1) == 0) this->value = i_input.input_level(default_value);
             break;
     }
 }
@@ -1784,14 +1847,15 @@ unsigned int Port::read_register()
     return v;
 }
 
-void Port::write_register(unsigned int new_value)
+void Port::write_register(unsigned int new_value, bool resetting)
 {
     if (access_on_write) i_access.change(0);
     if (alt_bit >= 0 && ((new_value >> alt_bit) & 1) != 0) {
         alt_value = (new_value & mask) | (alt_value & ~mask);
         i_alt.change(alt_value);
     } else {
-        this->value = (new_value & mask) | (this->value & ~mask);
+        const unsigned latched = (new_value & mask) | (value & ~mask);
+        value = resetting ? i_input.input_level(latched) : i_input.with_ties(latched);
         i_data.change(this->value);
     }
     if (access_on_write) i_access.change(1);
@@ -1840,7 +1904,7 @@ void Port::reset(MAYBE_UNUSED bool cold)
         alt_value = alt_default;
         i_alt.change(alt_value);
     }
-    write_register(default_value);
+    write_register(default_value, true);
 }
 
 void Port::save_state(StateWriter &w)
@@ -1905,7 +1969,7 @@ emulator::Result PortAddress::load_config(SystemData *sd)
 void PortAddress::set_value(unsigned int address, MAYBE_UNUSED unsigned int value, bool force)
 {
     i_access.change(0);
-    this->value = (address & mask) | (this->value & ~mask);
+    this->value = i_input.with_ties((address & mask) | (this->value & ~mask));
     i_data.change(this->value);
     i_access.change(1);
 }
@@ -1913,7 +1977,7 @@ void PortAddress::set_value(unsigned int address, MAYBE_UNUSED unsigned int valu
 unsigned int PortAddress::get_value(MAYBE_UNUSED unsigned int address)
 {
     if (store_on_read) {
-        this->value = (address & mask) | (this->value & ~mask);
+        this->value = i_input.with_ties((address & mask) | (this->value & ~mask));
         i_data.change(this->value);
     }
     return Port::get_value(address);
@@ -1924,7 +1988,7 @@ unsigned int PortAddress::get_value(MAYBE_UNUSED unsigned int address)
 unsigned int PortAddress::get_value_word(unsigned int address)
 {
     if (store_on_read) {
-        this->value = (address & mask) | (this->value & ~mask);
+        this->value = i_input.with_ties((address & mask) | (this->value & ~mask));
         i_data.change(this->value);
     }
     return read_register();
@@ -2544,7 +2608,7 @@ MapperPage * MemoryMapper::fill_page(unsigned int page, uint64_t tag)
             //asked at both ends of the page, both ways. One that takes a
             //single direction is left to map(), which skips it for the other
             if (mr->range_begin > p_begin || mr->range_end < p_end || mr->address_mask != 0
-                || mr->mode != MODE_RW) {
+                || mr->mode != MODE_RW || mr->through || mr->or_read) {
                 e->uncached = true;
                 return nullptr;
             }
@@ -2979,21 +3043,72 @@ unsigned int MemoryMapper::read(unsigned int address)
     }
 }
 
+void MemoryMapper::Selection::add(AddressableDevice *d, unsigned offset, unsigned a0, bool snoop)
+{
+    if (!device && !snoop) device = d;
+    const Target target = {d, offset, offset - a0};
+    if (!first.device) first = target;
+    else more.push_back(target);
+}
+
 MemoryMapper::Selection MemoryMapper::select_bus(unsigned address, bool write)
 {
     if (!write && first_range == 0 && (address & cancel_init_mask)) {
         first_range = 1;
         invalidate_pages();
     }
-    if (MapperPage *p = find_page(address, page_tag()))
-        return {write ? p->device_w : p->device_r, address + p->offset,
-                write ? p->timeout_w : p->timeout_r};
+    Selection sel;
+    if (MapperPage *p = find_page(address, page_tag())) {
+        if (write && p->snoop) sel.add(p->snoop, address + p->snoop_offset, address & 1, true);
+        AddressableDevice *d = write ? p->device_w : p->device_r;
+        if (d) sel.add(d, address + p->offset, address & 1, false);
+        sel.timeout = write ? p->timeout_w : p->timeout_r;
+        return sel;
+    }
 
-    unsigned offset = 0, index = 0;
     const unsigned mode = write ? MODE_W : MODE_R;
-    AddressableDevice *d = map(&ranges, first_range, ranges_count, i_config.value,
-                               address, mode, &offset, &index);
-    return {d, offset, !d && !responds(address, mode)};
+    unsigned offset, index = first_range, route = ROUTE_ANSWER;
+    while (index <= ranges_count) {
+        AddressableDevice *d = map(&ranges, index, ranges_count, i_config.value,
+                                   address, mode, &offset, &index, &route);
+        if (!d) break;
+        // An odd VA decoded separately may already alias the low
+        // lane. Inside a range align the VA, preserving any base bias.
+        unsigned a0 = address & 1;
+        if (address == ranges[index].range_begin) a0 &= offset;
+        sel.add(d, offset, a0, write && route == ROUTE_SNOOP);
+        if (!(write ? goes_through(index, route) : reads_on(index, route))) break;
+        ++index;
+    }
+    sel.timeout = !sel.device && !responds(address, mode);
+    return sel;
+}
+
+// Only memory ignores VA bit zero. An even VA may itself decode to
+// an odd register offset. Each responder has its own byte wiring.
+unsigned MemoryMapper::Selection::read(unsigned address, unsigned width) const
+{
+    if (!first.device) return 0xffff;
+    const auto get = [=](const Target &t) {
+        return width == 8 || ((address & 1) && t.device->byte_wide())
+            ? t.device->get_value(t.offset) & 255
+            : t.device->get_value_word(t.word_offset) & 0xffff;
+    };
+    unsigned v = get(first);
+    for (const auto &t : more) v |= get(t);
+    return v;
+}
+
+void MemoryMapper::Selection::write(unsigned address, unsigned width, unsigned value) const
+{
+    if (!first.device) return;
+    const auto put = [=](const Target &t) {
+        if (width == 8 || ((address & 1) && t.device->byte_wide()))
+            t.device->set_value(t.offset, value & 255);
+        else t.device->set_value_word(t.word_offset, value);
+    };
+    put(first);
+    for (const auto &t : more) put(t);
 }
 
 // The device a read of the address would reach, without touching it
@@ -3201,43 +3316,20 @@ unsigned int MemoryMapper::read_word(unsigned int address)
 // odd address as two bytes, and it calls read_word() with it
 unsigned int MemoryMapper::read_word_odd(unsigned int address)
 {
-    if ((this->first_range == 0) && ((address & this->cancel_init_mask) != 0)) {
-        this->first_range = 1;
-        invalidate_pages();
-    }
-    //Who answers, from the page cache like any access (a page is uniform, so
-    //the odd address finds the same device the even one does). A byte-wide
-    //device gets the byte cycle read() makes, with the ranges OR-ed to it
-    AddressableDevice * d;
-    MapperPage * e = find_page(address, page_tag());
-    if (e != nullptr) {
-        d = e->device_r;
-    } else {
-        unsigned int address_on_device, range_index;
-        unsigned int route = ROUTE_ANSWER;
-        d = map_read(address, &address_on_device, &range_index, &route);
-    }
-    if (d != nullptr && d->byte_wide()) return read(address) & 0xFF;
-    return read_word(address & ~1u);
+    // A byte peripheral and word RAM can share one cycle. Decode the
+    // original VA once and apply A0 independently to every target.
+    const Selection sel = select_bus(address, false);
+    last_device = sel.device;
+    no_device = sel.timeout;
+    return sel.read(address, 16);
 }
 
-//As read_word_odd(); write() also passes the byte on through a "through" range
 void MemoryMapper::write_word_odd(unsigned int address, unsigned int value)
 {
-    AddressableDevice * d;
-    MapperPage * e = find_page(address, page_tag());
-    if (e != nullptr) {
-        d = e->device_w;
-    } else {
-        unsigned int address_on_device, range_index;
-        unsigned int route = ROUTE_ANSWER;
-        d = map_write(address, &address_on_device, &range_index, &route);
-    }
-    if (d != nullptr && d->byte_wide()) {
-        write(address, value & 0xFF);
-        return;
-    }
-    write_word(address & ~1u, value);
+    const Selection sel = select_bus(address, true);
+    last_device = sel.device;
+    no_device = sel.timeout;
+    sel.write(address, 16, value);
 }
 
 void MemoryMapper::write_word(unsigned int address, unsigned int value)

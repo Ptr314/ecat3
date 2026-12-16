@@ -25,19 +25,6 @@ emulator::Result Generator::load_config(SystemData *sd)
     emulator::Result res = ComputerDevice::load_config(sd);
     if (!res) return res;
 
-    triggered = (i_trigger.linked > 0);
-    if (triggered)
-    {
-        //У одновибратора своей частоты нет, её задаёт вход запуска
-        total_counts = 0;
-    } else {
-        unsigned int freq = parse_numeric_value(cd->get_parameter("frequency").value);
-        //m_system_clock is the frequency of this generator's own clock domain,
-        //set by the base class from clock_source - not the master processor's,
-        //which is all this used to be able to see
-        total_counts = m_system_clock / freq;
-    }
-
     std::string lens = cd->get_parameter("length", false).value;
     if (lens.empty())
         pulse_counts = 1;
@@ -53,8 +40,23 @@ emulator::Result Generator::load_config(SystemData *sd)
         else
             return emulator::Result::error(emulator::ErrorCode::ConfigError, "{ComputerDevice|" + std::string(QT_TRANSLATE_NOOP("ComputerDevice", "Incorrect polarity for")) + "} " + this->name);
 
-    i_enable.change(1);
+    return emulator::Result::ok();
+}
 
+emulator::Result Generator::wiring_complete()
+{
+    triggered = i_trigger.connected_bits() != 0;
+    enabled = (i_enable.value & 1) != 0;
+    total_counts = 0;
+    if (!triggered) {
+        const unsigned freq = read_confg_value(cd, "frequency", false, 0u);
+        if (!freq || freq > m_system_clock)
+            return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid generator frequency");
+        total_counts = m_system_clock / freq;
+    }
+    if (!pulse_counts)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid generator length");
+    i_out.change(positive ? 0 : 1);
     return emulator::Result::ok();
 }
 
@@ -78,34 +80,25 @@ void Generator::interface_callback(unsigned int callback_id, unsigned int new_va
 
 void Generator::system_clock(unsigned int counter)
 {
-    clock_stored += counter;
-
-    if (in_pulse) {
-        pulse_stored += counter;
-        if (pulse_stored >= pulse_counts)
-        {
+    // A single CPU step can contain multiple pulses. Visit both edges
+    // in order and carry the remainder into the next call.
+    while (counter) {
+        unsigned step = counter;
+        if (!triggered) step = std::min(step, total_counts - clock_stored);
+        if (in_pulse) step = std::min(step, pulse_counts - pulse_stored);
+        counter -= step;
+        if (in_pulse && (pulse_stored += step) == pulse_counts) {
             in_pulse = false;
-            if (positive)
-                i_out.change(0);
-            else
-                i_out.change(1);
+            i_out.change(positive ? 0 : 1);
         }
-    }
-
-    if (triggered) return;
-
-    if (clock_stored >= total_counts)
-    {
-        clock_stored -= total_counts;
-        if (enabled)
-        {
-            in_pulse = true;
-            pulse_stored = 0;
-            m_pulses++;
-            if (positive)
-                i_out.change(1);
-            else
-                i_out.change(0);
+        if (!triggered && (clock_stored += step) == total_counts) {
+            clock_stored = 0;
+            if (enabled) {
+                in_pulse = true;
+                pulse_stored = 0;
+                ++m_pulses;
+                i_out.change(positive ? 1 : 0);
+            }
         }
     }
 }
@@ -116,6 +109,7 @@ void Generator::save_state(StateWriter &w)
     w.n("pulse_stored", pulse_stored);
     w.b("in_pulse", in_pulse);
     w.b("enabled", enabled);
+    w.n64("pulses", m_pulses);
 }
 
 emulator::Result Generator::load_state(const StateReader &r)
@@ -125,6 +119,10 @@ emulator::Result Generator::load_state(const StateReader &r)
     r.u("pulse_stored", pulse_stored);
     r.b("in_pulse", in_pulse);
     r.b("enabled", enabled);
+    r.n64("pulses", m_pulses);
+    if (!triggered) clock_stored %= total_counts;
+    if (in_pulse && pulse_stored >= pulse_counts)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid generator phase");
     return emulator::Result::ok();
 }
 
