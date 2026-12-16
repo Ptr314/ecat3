@@ -42,6 +42,7 @@
 #include "emulator/devices/common/covox.h"
 #include "emulator/devices/common/tape.h"
 #include "emulator/devices/common/ms7007.h"
+#include "emulator/devices/common/msx_mouse.h"
 #include "emulator/devices/common/scankeyboard.h"
 #include "emulator/devices/specific/o128display.h"
 #include "emulator/devices/common/wd1793.h"
@@ -137,6 +138,7 @@
 #include "emulator/devices/specific/argo_keyboard.h"
 #include "emulator/devices/specific/argo_memory.h"
 #include "emulator/devices/specific/pk11_mmu.h"
+#include "emulator/devices/specific/pk11_ppi.h"
 #include "emulator/devices/specific/pk11_display.h"
 #include "emulator/devices/specific/zx_keyboard.h"
 #include "emulator/devices/specific/oric_ula.h"
@@ -2858,6 +2860,7 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("agat-9-display", create_agat_9_display);
     dm->register_device("map-keyboard", create_mapkeyboard);
     dm->register_device("joystick", create_joystick);
+    dm->register_device("msx-mouse", create_msx_mouse);
     dm->register_device("mouse", create_mouse);
     dm->register_device("connector", create_connector);
     dm->register_device("ram-address", create_ram_address);
@@ -2918,6 +2921,7 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("uknc-sound", create_uknc_sound);
     dm->register_device("argo-keyboard", create_argo_keyboard);
     dm->register_device("argo-memory", create_argo_memory);
+    dm->register_device("pk11-ppi", create_pk11_ppi);
     dm->register_device("pk11-mmu", create_pk11_mmu);
     dm->register_device("pk11-display", create_pk11_display);
     dm->register_device("zx-keyboard", create_zx_keyboard);

@@ -5,6 +5,12 @@
 
 #pragma once
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include "emulator/devices/common/byte_tap.h"
+#include "emulator/devices/common/joystick.h"
+#include "emulator/emu_key.h"
 #include <memory>
 #include <stdexcept>
 #include "emulator/emulator.h"
@@ -35,7 +41,38 @@ struct Rig {
             "ram : ram { size = _1024k\n fill = 0 }\nrom : rom { size = _16k\n fill = 0 }\n"
             "pic : i8259 { ~ir[0] = cpu.init\n ~ir[4] = " +
             std::string(input_data.empty() ? "stim.value[4]" : "d25.irq") + " }\n"
-            "ppi : i8255 { ~B[0-3] = mmu.pb[0-3] }\n"
+            + (input_data.empty() ? "ppi : i8255 { ~B[0-3] = mmu.pb[0-3] }\n" :
+R"(ppi : pk11-ppi {
+    ~B[0-3] = mmu.pb[0-3]
+    ~B[4] = 0
+    ~B[5] = printer.online
+    ~B[6] = !printer.ack
+    ~B[7] = printer.busy
+    ~slct = printer.online
+    ~CH[4-7] = ppi.msd[0-3]
+    ~mouse = mouse.contacts
+    ~joy = joystick.out[0-5]
+}
+mouse : msx-mouse {
+    ~strobe = ppi.mstb
+    ~sample = ppi.sample
+}
+joystick : joystick {
+    map = msx.map
+    sampled = 1
+}
+xp7 : connector {
+    devices = mouse|joystick
+    default = mouse
+}
+printer : printer {
+    ~data = ppi.pd
+    ~init = !ppi.lpt[0]
+    ~strobe = !ppi.lpt[1]
+    char_time = _1000
+    ack_time = _10
+}
+)") +
             "stim : port { size = _8\n default = 0 }\n"
             "mmu : pk11-mmu { ram = ram\n ~mode = cpu.halt_mode\n ~ioint = pic.int\n"
             "~pc = ppi.CL\n ~pc_enable = ppi.CL_output }\n"
@@ -130,6 +167,130 @@ struct Rig {
         for (unsigned int n = 0; n < dm->device_count; ++n) dm->get_device(n)->device->state_restored();
     }
 };
+
+inline void check_xp(const std::string &data_path)
+{
+    Rig r("", nullptr, {013700,0177560}, false, false, 0, "", data_path);
+    auto p = r.ppi;
+    auto dev = [&](const char *n) { return r.dm->get_device_by_name(n); };
+    auto m = dev("mouse"), pr = dev("printer");
+    auto mouse = dynamic_cast<HostMouse*>(m);
+    auto tap = dynamic_cast<ByteTap*>(pr);
+    auto joy = dynamic_cast<Joystick*>(dev("joystick"));
+    need(mouse && tap && joy, "XP5/XP7 devices");
+    auto pa = [&](unsigned a) { p->set_value(0, a); };
+    auto phase = [&]() { return Rig::field(m, "phase"); };
+    auto pc = [&]() { return p->get_value(2); };
+    auto pb = [&]() { return p->get_value(1); };
+    p->set_value(3,0212);
+    p->set_value(2,015);
+    pa(0340); // already high at power-on
+    m->clock(11999);
+    mouse->move(2,-3,3);
+    m->clock(1);
+    pa(0360);
+    need(p->get_direct(2) == 0375 && !mouse->mouse_used(), "peek polled mouse");
+    need(pc() == 0375 && pc() == 0375 && !phase() && mouse->mouse_used(), "XH");
+    need(p->get_value(0) == 0220 && Rig::field(p,"a") == 0360, "live buttons vs latch");
+    mouse->move(130,-130,2);
+    pa(0160);
+    m->clock(11999);
+    need(pc() == 0355 && phase() == 1 && p->get_value(0) == 0060, "XL, button");
+    std::string saved;
+    r.state(false,saved);
+    pa(0360); need(pc() == 015, "YH");
+    pa(0160); need(pc() == 075, "YL");
+    auto packet = [&]() {
+        unsigned v = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            pa((i & 1) ? 0160 : 0360);
+            const unsigned c = pc();
+            need((c & 15) == 015, "CL corrupted");
+            v = (v << 4) | (c >> 4);
+        }
+        return v;
+    };
+    need(packet() == 0x807f && packet() == 0xfe03, "limits or remainder");
+    r.state(true,saved);
+    need(pc() == 0355 && p->get_value(0) == 0160, "mouse state or held contact");
+    pa(0360); need(phase() == 2 && pc() == 015, "short pause");
+    r.state(true,saved);
+    m->clock(1); pa(0360);
+    need(phase() == 0 && pc() == 015, "timeout or queued motion restored");
+
+    good(dev("xp7")->send_command("plug","joystick"));
+    joy->key_event(EmuKey::Up,true);
+    joy->key_event(EmuKey::Right,true);
+    joy->key_event(EmuKey::End,true);
+    joy->key_event(EmuKey::Home,true);
+    r.dm->clock(0,1);
+    need(!mouse->mouse_plugged() && pc() == 0155 && p->get_value(0) == 0220, "XP7 joystick");
+    pa(0160); need(pc() == 0155 && p->get_value(0) == 020, "static triggers");
+    good(dev("xp7")->send_command("plug","none"));
+    need(pc() == 0375 && p->get_value(0) == 0160, "XP7 pull-ups");
+    good(dev("xp7")->send_command("plug","mouse"));
+    p->set_value(3,0232);
+    pa(0377); need(p->get_value(0) == 0360, "released PA");
+    p->set_value(3,0212);
+    need(!p->get_value(0), "PA mode clear");
+    p->set_value(2,015);
+    r.step(); // USER interception keeps EF asserted throughout printing
+    need(r.m("halt_req") && (r.m("pb") & 3) == 2, "no EF");
+    tap->set_tap(true);
+    for (unsigned bit = 0; bit < 4; ++bit) {
+        pa(1u << bit);
+        auto pins = Rig::values(p,"printer");
+        for (unsigned i = 0; i < 4; ++i)
+            need(pins[i+1] == unsigned(i != (bit < 2 ? bit : 5-bit)), "D22 inversion or crossover");
+    }
+    // The preceding PA1 pulse printed the cold D27 value.
+    pr->clock(8000);
+    std::vector<uint8_t> bytes;
+    tap->take_tap(bytes);
+    need(bytes == std::vector<uint8_t>{0}, "D22 single strobe");
+    p->set_value_word(1,0xff41);
+    mouse->move(0,0,3); m->clock(1);
+    pa(0162); pa(0162);
+    p->set_value(1,0x42);
+    pa(0160); pa(0162);
+    need(p->get_value(0) == 022 && pb() == (0340 | r.m("pb")), "busy + triggers");
+    pr->clock(7919);
+    need((pb() & 0300) == 0300, "early ACK");
+    pr->clock(1);
+    need((pb() & 0360) == 0240, "missing ACK");
+    r.state(false,saved);
+    pr->clock(80);
+    p->set_value(1,0);
+    r.state(true,saved);
+    pr->clock(79);
+    need((pb() & 0360) == 0240, "ACK state");
+    pr->clock(1);
+    need((pb() & 0360) == 0140, "ready");
+    pa(0162); pa(0160); pa(0162);
+    pa(0163);
+    need((pb() & 0360) == 0140, "PRST");
+    pa(0161); pa(0163);
+    good(pr->send_command("plug","0"));
+    pa(0160); pa(0162);
+    need(p->get_value(0) == 0142 && (pb() & 0360) == 0100, "absent printer");
+    p->reset(false);
+    need(Rig::field(pr,"printed") == 3 && r.m("halt_req") && (r.m("pb") & 3) == 2, "reset or EF lost");
+    tap->take_tap(bytes);
+    need(bytes == std::vector<uint8_t>({0x41,0x42}), "D27 or duplicated output");
+
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("ecat3-xp5-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    need(fs::create_directory(dir), "temporary XP5 directory");
+    const auto path = dir / "print.bin";
+    std::ofstream(path,std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    std::ifstream file(path,std::ios::binary);
+    const bool ok = file.get() == 'A' && file.get() == 'B' && file.get() == EOF;
+    file.close();
+    fs::remove(path);
+    fs::remove(dir);
+    need(ok, "XP5 file");
+}
 
 inline void check_input(const std::string &data_path)
 {
@@ -501,6 +662,7 @@ inline bool check(std::string &message, const std::string &data_path)
             r.ppi->set_value(3,0233); need(!r.m("halt_req") && !r.m("virq_req") && r.m("pb") == 013, "released C2/C3 stayed low");
         }
         stage = "MS7007 and live IR4";
+        check_xp(data_path);
         check_input(data_path);
         stage = "RESET INIT retains RAM and register file";
         {
@@ -536,7 +698,7 @@ inline bool check(std::string &message, const std::string &data_path)
                  "restored level continuation");
             std::string replay; r.state(false,replay); need(replay == second, "restored continuation differs from uninterrupted machine");
         }
-        message = "7 guest matrix rows, 192 register EF/START probes + 8 INT/PC2, DATIO/A0, HR clear, MFUS/MTUS, STEP, 004, EF+IR4, D25/88 keys, INIT, C2/C3, 2 level vectors, peeks/state";
+        message = "7 guest matrix rows, 192 register EF/START probes + 8 INT/PC2, DATIO/A0, HR clear, MFUS/MTUS, STEP, 004, EF+IR4, D25/88 keys, XP7/XP5, INIT, C2/C3, 2 level vectors, peeks/state";
         return true;
     } catch (const std::exception &e) { message = stage + ": " + e.what(); return false; }
 }

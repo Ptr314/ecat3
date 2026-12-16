@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
-# Description: D25 locked sensor RAM, RL diode OR and one IR4 per sweep change.
+# Description: D25 locked sensor RAM, RL diode OR one IR4 per sweep change and MSX mouse polling.
 MACHINE "../tests/files/pk11-start.ext"
 LOGDEFS _16,_8
 COMMAND cpu.pause()
@@ -52,5 +52,39 @@ COMMAND cpu.tstep(_6000)
 LOG d25.rows
 LOG d25.requests
 LOG d25.unsupported
+LOG cpu.timeouts
+
+# MSTB starts high. First delay is 48 iterations, then 8 per edge.
+COMMAND rom.set16(001400,012737,212,161036,012737,015,161034,012737,340,161030,000777)
+COMMAND rom.set16(001500,012737,340,161030,012705,060,077501,013700,161034,013701,161034)
+COMMAND rom.set16(001524,012737,140,161030,012705,010,077501,013702,161034,013703,161030)
+COMMAND rom.set16(001550,012737,340,161030,012705,010,077501,013704,161034)
+COMMAND rom.set16(001570,012737,140,161030,012705,010,077501,013705,161034,000777)
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.tstep(_2000)
+MOUSE _2,-_3,1
+COMMAND cpu.setreg(PC,001500)
+COMMAND cpu.until(001506)
+LOG mapper.value(161034,161035)
+LOG mouse.phase
+COMMAND cpu.until(001524)
+LOG ppi.pins
+LOG mouse.phase
+MOUSE -_4,_5,3
+COMMAND cpu.until(001550)
+LOG ppi.ports
+LOG ppi.pins
+LOG mouse.packet
+COMMAND cpu.until(001610)
+LOG cpu.registers
+LOG mouse.phase
+MOUSE 0,0,0
+COMMAND cpu.tstep(_2000)
+COMMAND cpu.setreg(PC,001500)
+COMMAND cpu.until(001610)
+LOG mouse.packet
+LOG cpu.registers
+COMMAND xp7.plug(none)
+LOG ppi.pins
 LOG cpu.timeouts
 EXIT

@@ -2,7 +2,7 @@
 [rtc.control] &052 &016 &000 &000
 [rtc.reads] &00000000003
 [rtc.writes] &00000000002
-[ppi.ports] &000340 &000377 &000375
+[ppi.ports] &000340 &000153 &000015
 [ppi.control] &000212
 [pic.poll] &000001
 [pic.irr] &000022
@@ -20,4 +20,18 @@
 [pic.poll_reads] &000003
 [rtc.reads] &00000000003
 [rtc.writes] &00000000002
+[cpu.timeouts] &000000
+[ppi.printer] &000101 &000001 &000001 &000001 &000000
+[ppi.printer] &000101 &000001 &000001 &000000 &000001
+[cpu.registers] R0=000153 R1=000353 R2=000016 R3=000000 R4=000000 R5=000000 SP=000000 PC=001354 PSW=000340
+[ppi.pins] &000022 &000353 &000015
+[ppi.printer] &000102 &000001 &000000 &000001 &000001
+[printer.printed] &00000000001
+[printer.output] &101
+[ppi.pins] &000022 &000153 &000015
+[printer.output] &101 &102
+[ppi.pins] &000023 &000153 &000015
+[printer.busy] &000000
+[ppi.pins] &000143 &000113 &000015
+[printer.printed] &00000000002
 [cpu.timeouts] &000000

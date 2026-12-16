@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: S03 low-byte PIC, PPI and RTC on the S01 ROM-free bus.
+// Description: Low-byte PIC, PPI, XP5, XP7 and RTC on the S01 ROM-free bus.
 @extends ../../tests/files/pk11-synthetic.cfg
 @version S03
 
@@ -12,7 +12,36 @@ pic : i8259 {
 rtc : mc146818 {
     register_step = 1
 }
-ppi : i8255 {}
+ppi : pk11-ppi {
+    ~B[0-3] = 13
+    ~B[4] = 0
+    ~B[5] = printer.online
+    ~B[6] = !printer.ack
+    ~B[7] = printer.busy
+    ~slct = printer.online
+    ~CH[4-7] = ppi.msd[0-3]
+    ~mouse = mouse.contacts
+    ~joy = joystick.out[0-5]
+}
+mouse : msx-mouse {
+    ~strobe = ppi.mstb
+    ~sample = ppi.sample
+}
+joystick : joystick {
+    map = msx.map
+    sampled = 1
+}
+xp7 : connector {
+    devices = mouse|joystick
+    default = mouse
+}
+printer : printer {
+    ~data = ppi.pd
+    ~init = !ppi.lpt[0]
+    ~strobe = !ppi.lpt[1]
+    char_time = _1000
+    ack_time = _10
+}
 stimulus : port {
     size = _8
     default = 0

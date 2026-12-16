@@ -6,6 +6,7 @@
 #pragma once
 
 #include <vector>
+#include <atomic>
 
 #include "connector.h"
 
@@ -22,6 +23,9 @@ private:
     std::vector<Contact> m_contacts;
     std::vector<unsigned int> m_held;   // keys currently down
     unsigned int m_state;
+    compat_mutex m_mutex;
+    std::atomic<bool> m_dirty{false};
+    bool m_accept = true;
 
     void update();
 
@@ -35,6 +39,8 @@ public:
 
     emulator::Result load_config(SystemData *sd) override;
     void reset(bool cold) override;
+    void clock(unsigned) override;
+    void state_restored() override;
 
     const char * plug_title() const override;
 

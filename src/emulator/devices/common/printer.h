@@ -32,6 +32,10 @@ private:
     Interface i_busy;
     Interface i_ready;
     Interface i_online;
+    Interface i_ack, i_init;
+    unsigned m_ack_ticks = 0;         // optional pulse at the end of BUSY
+    bool m_ack = false;
+    void cancel();
 
     uint64_t m_char_ticks = 0;          // время байта в тактах домена
     bool m_busy = false;
@@ -47,6 +51,7 @@ public:
     Printer(InterfaceManager *im, EmulatorConfigDevice *cd);
 
     emulator::Result load_config(SystemData *sd) override;
+    void state_restored() override;
     void reset(bool cold) override;
     void clock(unsigned int counter) override;
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;

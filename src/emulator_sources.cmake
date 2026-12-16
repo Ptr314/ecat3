@@ -59,6 +59,7 @@ set(ECAT_CORE_SOURCES
 
     emulator/devices/common/i8255.cpp emulator/devices/common/i8255.h
     emulator/devices/common/keyboard.cpp emulator/devices/common/keyboard.h
+    emulator/devices/common/msx_mouse.h emulator/devices/common/msx_mouse.cpp
     emulator/devices/common/ms7007.cpp emulator/devices/common/ms7007.h
     emulator/devices/common/scankeyboard.cpp emulator/devices/common/scankeyboard.h
     emulator/devices/common/mapkeyboard.h emulator/devices/common/mapkeyboard.cpp
@@ -159,6 +160,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/argo_keyboard.h emulator/devices/specific/argo_keyboard.cpp
     emulator/devices/specific/argo_memory.h emulator/devices/specific/argo_memory.cpp
     emulator/devices/specific/pk11_display.h emulator/devices/specific/pk11_display.cpp
+    emulator/devices/specific/pk11_ppi.h emulator/devices/specific/pk11_ppi.cpp
     emulator/devices/specific/pk11_mmu.h emulator/devices/specific/pk11_mmu.cpp
     emulator/devices/specific/zx_keyboard.h emulator/devices/specific/zx_keyboard.cpp
     emulator/devices/specific/oric_ula.h emulator/devices/specific/oric_ula.cpp

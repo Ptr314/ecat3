@@ -20,6 +20,7 @@ emulator::Result Joystick::load_config(SystemData *sd)
 {
     emulator::Result res = PluggableDevice::load_config(sd);
     if (!res) return res;
+    m_clocked = read_confg_value(cd, "sampled", false, false);
 
     // The map lists "key: bits" pairs, one per contact, in the keyboard map format
     std::string map_file = find_file_location(sd, cd->get_parameter("map", false).value);
@@ -70,6 +71,8 @@ emulator::Result Joystick::load_config(SystemData *sd)
 
 void Joystick::plug_changed()
 {
+    compat_lock_guard lock(m_mutex);
+    m_accept = m_plugged;
     // A key held while the joystick is pulled out is not held on the new one
     m_held.clear();
     if (m_plugged) {
@@ -90,13 +93,15 @@ const char * Joystick::plug_title() const
 
 void Joystick::reset(MAYBE_UNUSED bool cold)
 {
+    compat_lock_guard lock(m_mutex);
     m_held.clear();
     update();
 }
 
 void Joystick::key_event(unsigned int key, bool press)
 {
-    if (!m_plugged) return;
+    compat_lock_guard lock(m_mutex);
+    if (!m_accept) return;
     bool known = false;
     for (size_t i = 0; i < m_contacts.size(); i++)
         if (m_contacts[i].key == key) { known = true; break; }
@@ -105,11 +110,29 @@ void Joystick::key_event(unsigned int key, bool press)
     for (size_t i = 0; i < m_held.size(); i++)
         if (m_held[i] == key) {
             if (!press) m_held.erase(m_held.begin() + i);
-            update();
+            if (m_clocked) m_dirty = true;
+            else update();
             return;
         }
     if (press) m_held.push_back(key);
+    if (m_clocked) m_dirty = true;
+    else update();
+}
+
+void Joystick::clock(unsigned)
+{
+    if (!m_dirty.load()) return;
+    compat_lock_guard lock(m_mutex);
+    m_dirty = false;
     update();
+}
+
+void Joystick::state_restored()
+{
+    if (m_clocked) {
+        m_state = 0;
+        i_out.change(0);
+    }
 }
 
 // The output is the union of the contacts of all keys held down
@@ -138,6 +161,7 @@ emulator::Result Joystick::load_state(const StateReader &r)
 {
     emulator::Result res = PluggableDevice::load_state(r);
     if (!res) return res;
+    compat_lock_guard lock(m_mutex);
     m_held.clear();
     r.u("state", m_state);
     return emulator::Result::ok();

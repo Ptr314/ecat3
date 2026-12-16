@@ -4,7 +4,7 @@
 [serial.format] async x16, 8 bits, no parity, 2 stop; TXEN=1 RXEN=1
 [rtc.running] &00000000001
 [pic.imr] &000377
-[ppi.ports] &000340 &000373 &000375
+[ppi.ports] &000340 &000153 &000015
 [snd.rises] &00000000000 &00000000317 &00000000000
 [snd.counters] &000000 &000010 &000000
 [snl.counters] &000003 &000003 &000003

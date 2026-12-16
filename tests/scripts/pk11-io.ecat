@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
-# Description: S03 real VM2 MOV/MOVB, Poll peeks and single register strobes.
+# Description: VM2 MOV/MOVB, Poll peeks, D27 and Centronics strobes.
 # @timeout 15
 MACHINE "../tests/files/pk11-io.ext"
 LOGDEFS _16,_8
@@ -61,5 +61,36 @@ LOG pic.isr
 LOG pic.poll_reads
 LOG rtc.reads
 LOG rtc.writes
+LOG cpu.timeouts
+
+# D27 accepts the low byte, even at the odd alias. PB remains an input.
+COMMAND ram.set16(001300,012737,177501,161033,013700,161032,012737,164,161030,012737,170,161030)
+COMMAND ram.set16(001326,012737,162,161030,012737,162,161030,112737,102,161032,013701,161033,000777)
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.until(001320)
+LOG ppi.printer
+COMMAND cpu.until(001326)
+LOG ppi.printer
+MOUSE 0,0,3
+COMMAND cpu.until(001354)
+LOG cpu.registers
+LOG ppi.pins
+LOG ppi.printer
+LOG printer.printed
+LOG printer.output
+COMMAND cpu.tstep(_2000)
+LOG ppi.pins
+COMMAND ram.set16(001400,012737,160,161030,012737,162,161030,012737,163,161030,000777)
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.until(001422)
+LOG printer.output
+LOG ppi.pins
+LOG printer.busy
+COMMAND printer.plug(0)
+MOUSE 0,0,0
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.until(001422)
+LOG ppi.pins
+LOG printer.printed
 LOG cpu.timeouts
 EXIT
