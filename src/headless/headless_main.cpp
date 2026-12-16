@@ -1811,7 +1811,7 @@ int run_selftest(const std::string &work_path, const std::string &data_path,
     std::cout << "PK-11 MMU and selective WE: " << (mmu_ok ? message + " - ok" : "FAILED") << std::endl;
 
     message.clear();
-    const bool halt_ok = pk11_halt_checks::check(message);
+    const bool halt_ok = pk11_halt_checks::check(message, data_path);
     if (!halt_ok) { std::cout << "FAIL pk11 HALT: " << message << std::endl; failed++; }
     std::cout << "PK-11 USER interception and HALT: " << (halt_ok ? message + " - ok" : "FAILED") << std::endl;
 

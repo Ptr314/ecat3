@@ -59,6 +59,7 @@ set(ECAT_CORE_SOURCES
 
     emulator/devices/common/i8255.cpp emulator/devices/common/i8255.h
     emulator/devices/common/keyboard.cpp emulator/devices/common/keyboard.h
+    emulator/devices/common/ms7007.cpp emulator/devices/common/ms7007.h
     emulator/devices/common/scankeyboard.cpp emulator/devices/common/scankeyboard.h
     emulator/devices/common/mapkeyboard.h emulator/devices/common/mapkeyboard.cpp
     emulator/devices/common/speaker.cpp emulator/devices/common/speaker.h

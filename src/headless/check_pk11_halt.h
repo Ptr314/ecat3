@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include "emulator/emulator.h"
 #include "emulator/state.h"
+#include "emulator/devices/common/keyboard.h"
 #include "emulator/devices/cpu/k1801vm1.h"
 #include "emulator/devices/specific/pk11_mmu.h"
 
@@ -27,12 +28,13 @@ struct Rig {
     AddressableDevice *ram, *rom, *ppi, *pic, *stim;
     explicit Rig(const std::string &cpu_options = "", CreateDeviceFunc probe = nullptr,
                  std::initializer_list<unsigned> program = {}, bool console = false, bool video = false,
-                 unsigned sel = 0, const std::string &extra_ranges = "") {
+                 unsigned sel = 0, const std::string &extra_ranges = "", const std::string &input_data = "") {
         std::string text = "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n sel = _" + std::to_string(sel) + "\n virq_no_reply = 1\n"
             "bus_observer = mmu\n ~halt = !mmu.halt\n ~virq = !mmu.virq\n" + cpu_options + "}\n"
             "ram : ram { size = _1024k\n fill = 0 }\nrom : rom { size = _16k\n fill = 0 }\n"
-            "pic : i8259 { ~ir[0] = cpu.init\n ~ir[4] = stim.value[4] }\n"
+            "pic : i8259 { ~ir[0] = cpu.init\n ~ir[4] = " +
+            std::string(input_data.empty() ? "stim.value[4]" : "d25.irq") + " }\n"
             "ppi : i8255 { ~B[0-3] = mmu.pb[0-3] }\n"
             "stim : port { size = _8\n default = 0 }\n"
             "mmu : pk11-mmu { ram = ram\n ~mode = cpu.halt_mode\n ~ioint = pic.int\n"
@@ -49,6 +51,11 @@ struct Rig {
         if (probe) text += "@memory[&161600-&161601] = sampler\n}\nsampler : sampler {\n~init = cpu.init\n";
         text += "}\n";
         if (video) text += "display : pk11-display { mmu = mmu }\n";
+        if (!input_data.empty()) {
+            sd.data_path = input_data;
+            text += "d25 : i8279 { ~rl = keyboard.rl\n clock = 1/4 }\n"
+                    "keyboard : ms7007 { keys = pk11.keys\n ~sl = d25.sl }\n";
+        }
         good(config.load_from_text(text));
         dm.reset(new DeviceManager()); im.reset(new InterfaceManager(dm.get()));
         register_all_devices(dm.get());
@@ -124,7 +131,135 @@ struct Rig {
     }
 };
 
-inline bool check(std::string &message)
+inline void check_input(const std::string &data_path)
+{
+    Rig r("", nullptr, {013700,0177560}, false, false, 0, "", data_path);
+    auto d = r.device("d25");
+    auto k = dynamic_cast<Keyboard*>(r.dm->get_device_by_name("keyboard"));
+    need(k && k->key_ids().size() == 88, "MS7007 layout");
+    auto cmd = [&](unsigned v) { d->set_value(1,v); };
+    auto requests = [&]() { return Rig::field(d,"requests"); };
+    auto init = [&]() { cmd(014); cmd(050); cmd(0360); };
+
+    // One input clock before accepting row 7. A USER read sets EF.
+    // Complete the scan before the CPU enters the console.
+    init();
+    k->key_event_id("key_a",true);
+    d->clock(4095);
+    need(!requests() && Rig::values(d,"scan")[1] == 7, "early scan IRQ");
+    r.step();
+    need(requests() == 1 && r.m("halt_req"), "D25 missed EF");
+    r.step();
+    need(r.cpu->get_pc() == 01550 && r.m("pb") == 016 && Rig::field(r.pic,"irr") == 020,
+         "live IR4 + EF");
+    r.map->write_word(0161200,0);
+    need(r.m("halt_req") && r.m("pb") == 017, "EF cleared keyboard request");
+    r.pic->set_value(0,014);
+    need(r.pic->get_direct(0) == 0204 && r.pic->get_value(0) == 0204, "D25 Poll");
+    r.pic->set_value(0,040);
+    cmd(0120);
+    for (int i=0; i<3; ++i) need(!d->get_value(0), "prefix");
+    k->key_event_id("key_a",false);
+    d->clock(4096 + 73);
+    need(d->get_value(1) == 0100 && d->get_direct(0) == 3 && requests() == 1, "overrun");
+    std::string saved;
+    r.state(false,saved);
+    for (int split=0; split<2; ++split) {
+        if (split) r.state(true,saved);
+        need(d->get_value(1) == 0100 && d->get_direct(0) == 3 && d->get_value_word(0) == 3, "locked read");
+        for (int i=4; i<8; ++i) need(!d->get_value(0), "suffix");
+        need(!Rig::values(d,"sensor")[2], "sensor wrap");
+        cmd(0302);
+        auto scan = Rig::values(d,"scan");
+        unsigned left = (8 - scan[1])*512 - scan[2];
+        if (split) for (unsigned i=1; i<left; ++i) d->clock(1);
+        else d->clock(left-1);
+        need(requests() == 1 && !Rig::field(r.pic,"irr"), "early reissue");
+        d->clock(1);
+        need(requests() == 2 && Rig::field(r.pic,"irr") == 020 &&
+             Rig::values(d,"rows") == std::vector<unsigned>(8,0), "release IRQ");
+    }
+
+    // Independent physical order (columns of the MS7007, not RL order).
+    const char *columns[][8] = {
+        {"num_comma","num_minus","stop",nullptr,"shift_1","num_7","num_8","num_9"},
+        {"ar2","tab","ctrl","graf","alf","num_0","num_dot","num_enter"},
+        {"semi","j","f","q","fiks","num_1","num_2","num_3"},
+        {"k1","1","c","y","caret","num_4","num_5","num_6"},
+        {"k2","2","u","w","s","num_plus","isp","reset"},
+        {"k3","3","k","a","m","bksp","ust","pom"},
+        {"4","e","p","i","space","right","enter","colon"},
+        {"k4","5","n","r","t","down","up","slash"},
+        {"k5","6","g","o","x","dot","under","minus"},
+        {"7","lbr","l","b","left","bksl","h","0"},
+        {"8","rbr","d","at","comma","v","z","9"}
+    };
+    const unsigned masks[] = {0100,0200,1,2,4,3,010,020,5,040,6};
+    auto expect = [&](unsigned row, unsigned mask) {
+        unsigned before = requests();
+        cmd(0360);
+        d->clock(4096);
+        need(requests() == before+1, "missing contact IRQ");
+        cmd(0120);
+        for (unsigned i=0; i<8; ++i)
+            need(d->get_value(0) == (i == row ? mask : 0), "MS7007 row or RL");
+        cmd(0302);
+        d->clock(8192);
+        need(requests() == before+1, "repeated contact IRQ");
+    };
+    for (unsigned col=0; col<11; ++col) for (unsigned line=0; line<8; ++line) {
+        if (!columns[col][line]) continue;
+        std::string id = std::string("key_") + columns[col][line];
+        k->key_event_id(id,true); expect(line,masks[col]);
+        k->key_event_id(id,false); expect(line,0);
+    }
+    k->key_event_id("key_shift_2",true); expect(4,0100);
+    k->key_event_id("key_shift_2",false); expect(4,0);
+    auto host = [&](unsigned key,bool down) { k->key_event(key,key,down,true); };
+    host('Q',true); host('Y',true); expect(3,3);
+    host('W',true); expect(3,7);
+    host('Q',false); expect(3,6);
+    host('Y',false); host('W',false); expect(3,0);
+    host(EmuKey::Shift,true); host(EmuKey::Shift,true); expect(4,0100);
+    host(EmuKey::Shift,false);
+    unsigned before = requests();
+    d->clock(4096);
+    need(requests() == before, "first Shift released NR");
+    host(EmuKey::Shift,false); expect(4,0);
+
+    // SL has already sampled A at 2048. Restore that partial sweep,
+    // but neither the live contact nor a queued second press.
+    d->reset(true);
+    init();
+    host('A',true);
+    d->clock(2048);
+    host('B',true);
+    r.state(false,saved);
+    d->clock(2048);
+    need(Rig::values(d,"rows")[3] == 3, "changed a sampled row");
+    r.state(true,saved);
+    d->clock(2047);
+    need(!requests(), "restored partial scan too early");
+    d->clock(1);
+    need(requests() == 1 && Rig::values(d,"rows")[3] == 3, "lost partial scan");
+    cmd(0340);
+    d->clock(4096);
+    need(requests() == 2 && Rig::values(d,"rows")[3] == 0, "restored live input");
+
+    cmd(0237); d->set_value(0,0123); d->set_value(0,0321);
+    cmd(0250); cmd(0217); d->set_value(0,0254);
+    cmd(0177);
+    need(d->get_direct(0) == 0134 && d->get_value(0) == 0134 && d->get_value(0) == 0321,
+         "display inhibit, peek or wrap");
+    cmd(0323); d->clock(127);
+    need(d->get_value(1) == 0200, "early display clear");
+    d->clock(1); cmd(0140);
+    need(!d->get_value(1) && !d->get_value(0), "display clear");
+    cmd(040); d->clock(50000);
+    need(Rig::field(d,"unsupported") == 1, "zero divider");
+}
+
+inline bool check(std::string &message, const std::string &data_path)
 {
     std::string stage = "capture matrix";
     try {
@@ -365,6 +500,8 @@ inline bool check(std::string &message)
             r.ppi->set_value(2,004); need(!r.m("halt_req") && r.m("virq_req"), "C3 separation");
             r.ppi->set_value(3,0233); need(!r.m("halt_req") && !r.m("virq_req") && r.m("pb") == 013, "released C2/C3 stayed low");
         }
+        stage = "MS7007 and live IR4";
+        check_input(data_path);
         stage = "RESET INIT retains RAM and register file";
         {
             Rig r; Rig::put(r.ram,02000,{000005}); r.map->write_word(0161224,020); r.step();
@@ -399,7 +536,7 @@ inline bool check(std::string &message)
                  "restored level continuation");
             std::string replay; r.state(false,replay); need(replay == second, "restored continuation differs from uninterrupted machine");
         }
-        message = "7 guest matrix rows, 192 register EF/START probes + 8 INT/PC2, DATIO/A0, HR clear, MFUS/MTUS, STEP, 004, EF+IR4, INIT, C2/C3, 2 level vectors, peeks/state";
+        message = "7 guest matrix rows, 192 register EF/START probes + 8 INT/PC2, DATIO/A0, HR clear, MFUS/MTUS, STEP, 004, EF+IR4, D25/88 keys, INIT, C2/C3, 2 level vectors, peeks/state";
         return true;
     } catch (const std::exception &e) { message = stage + ": " + e.what(); return false; }
 }

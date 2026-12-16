@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Series 1 KBE, KCSR and vector 060 in the loader USER map.
+# Requires "../library/souz-neon/rom.bin"
+# @timeout 50
+MACHINE "souz-neon/pk11-16.cfg"
+COMMAND cpu.pause()
+COMMAND power.set(0,3)
+COMMAND power.set(0,2)
+COMMAND power.set(0,0)
+LOGDEFS _16,_8
+COMMAND cpu.until(002670)
+COMMAND cpu.tstep(_2)
+COMMAND cpu.until(002060)
+COMMAND cpu.go()
+WAIT _2350
+COMMAND cpu.pause()
+LOG cpu.halt_mode
+# Install a USER handler. R4 points at the guest's results.
+COMMAND mmu.set16(060,012200,0200)
+COMMAND mmu.set16(012200,013724,177560,000240,013724,177562,000240,013724,177560,000240,000002)
+# Check CBBUF independently while keyboard interrupts are disabled.
+COMMAND mmu.set16(012400,041101,0)
+COMMAND mmu.set16(012000,012706,014000,012704,013000,012737,012400,174110,000240)
+COMMAND mmu.set16(012020,013724,177560,000240,013724,177562,000240,013724,177560,000240)
+COMMAND mmu.set16(012042,013724,177560,000240,013724,177562,000240,013724,177560,000240,000777)
+COMMAND cpu.setreg(PC,012000)
+COMMAND cpu.until(012064)
+COMMAND cpu.tstep(1)
+COMMAND cpu.until(012064)
+LOG mmu.value16(013000,013013)
+LOG d25.requests
+KEYDOWN A
+COMMAND cpu.go()
+WAIT _50
+COMMAND cpu.pause()
+LOG d25.rows
+LOG d25.requests
+# Ready first. Enable KCSR. The loader process still masks virtual IRQs.
+COMMAND mmu.set16(012100,013724,177560,000240,012737,0100,177560,000240,000777)
+COMMAND cpu.setreg(PC,012100)
+COMMAND cpu.until(012116)
+COMMAND cpu.tstep(1)
+COMMAND cpu.until(012116)
+LOG mapper.value(177560,177563)
+LOG mapper.value(177560,177563)
+LOG cpu.iako_count
+# MFHLT(RUNNING), R1 = &P.MASK, MFHLT(R1), BIS #100000,R0, MTHLT(R1).
+COMMAND mmu.set16(012120,012737,100016,174220,000240,062700,026,010001)
+COMMAND mmu.set16(012136,010137,174220,000240,052700,100000,010137,174216,000240,000777)
+COMMAND cpu.setreg(PC,012120)
+COMMAND cpu.until(001550)
+LOG mmu.value16(100146,100155)
+LOG mmu.value16(100036,100037)
+LOG mmu.value16(147560,147563)
+COMMAND cpu.until(001446)
+LOG cpu.registers
+COMMAND cpu.until(012200)
+LOG cpu.registers
+LOG mmu.value16(013774,013777)
+COMMAND cpu.go()
+WAIT _20
+COMMAND cpu.pause()
+LOG cpu.registers
+LOG mmu.value16(013014,013023)
+LOG cpu.iako_count
+LOG cpu.timeouts
+KEYUP A
+COMMAND cpu.go()
+WAIT _50
+COMMAND cpu.pause()
+LOG d25.requests
+LOG d25.rows
+LOG cpu.registers
+# Each chord starts and ends with all contacts open. KBE toggles
+# capitals on ALF and the alphabet on NR+ALF (series 1).
+COMMAND cpu.go()
+KEY _14,_14,shift+A
+KEYDOWN alt
+WAIT _8
+KEY _14,_14,A
+KEYUP alt
+WAIT _8
+KEYDOWN alt
+WAIT _8
+KEY _14,_14,shift+A
+KEYUP alt
+WAIT _8
+KEYDOWN ctrl
+WAIT _8
+KEY _14,_14,A
+KEYUP ctrl
+WAIT _8
+KEY _14,_14,f6
+KEY _14,_14,A
+KEY _14,_14,shift+A
+KEY _14,_14,f6
+KEY _14,_14,shift+f6
+KEY _14,_14,A
+KEY _14,_14,shift+A
+KEY _14,_14,f6
+KEY _14,_14,A
+KEY _14,_14,shift+A
+WAIT _24
+COMMAND cpu.pause()
+LOG d25.requests
+LOG d25.rows
+COMMAND cpu.until(012156)
+LOG mmu.value16(013024,013117)
+LOG cpu.iako_count
+LOG d25.unsupported
+LOG cpu.registers
+EXIT

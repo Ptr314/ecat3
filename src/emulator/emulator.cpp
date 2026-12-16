@@ -41,6 +41,7 @@
 #include "emulator/devices/common/ay8910.h"
 #include "emulator/devices/common/covox.h"
 #include "emulator/devices/common/tape.h"
+#include "emulator/devices/common/ms7007.h"
 #include "emulator/devices/common/scankeyboard.h"
 #include "emulator/devices/specific/o128display.h"
 #include "emulator/devices/common/wd1793.h"
@@ -2818,6 +2819,7 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("dl11", create_dl11);
     dm->register_device("1801vp1-033", create_k1801vp1_033);
     dm->register_device("printer", create_printer);
+    dm->register_device("ms7007", create_ms7007);
     dm->register_device("i8279", create_i8279);
     dm->register_device("pk11-d25", create_i8279); // earlier embedded configurations
     dm->register_device("i8253", create_i8253);

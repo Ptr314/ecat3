@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: D25 locked sensor RAM, RL diode OR and one IR4 per sweep change.
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,012737,014,161066,012737,050,161066,012737,360,161066,000777)
+# 120, read rows 0 through 2, pause before row 3.
+COMMAND rom.set16(001100,012737,120,161066,013700,161064,013701,161064,013702,161064,000777)
+COMMAND rom.set16(001200,013703,161064,013704,161064,013705,161064,013700,161064,013701,161064,000777)
+COMMAND rom.set16(001300,012737,302,161066,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001022)
+COMMAND keyboard.host("a",1)
+COMMAND keyboard.host("a",1)
+COMMAND cpu.tstep(_6000)
+LOG d25.requests
+LOG d25.rows
+LOG d25.sensor
+LOG pic.irr
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.until(001122)
+COMMAND keyboard.host("a",0)
+COMMAND cpu.tstep(_6000)
+LOG d25.requests
+LOG mapper.value(161064,161067)
+LOG d25.sensor
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001224)
+LOG cpu.registers
+LOG d25.sensor
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.tstep(_6000)
+LOG d25.requests
+LOG d25.rows
+LOG d25.sensor
+# EOI alone cannot turn a steady contact into repeated IRQs.
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.tstep(_6000)
+LOG d25.requests
+# Restart SL at row zero before the chord.
+COMMAND cpu.setreg(PC,001000)
+KEYDOWN key_q
+KEYDOWN key_y
+KEYDOWN key_graf
+KEYDOWN key_enter
+KEYDOWN key_stop
+COMMAND cpu.tstep(_6000)
+LOG d25.rows
+LOG d25.requests
+LOG d25.unsupported
+LOG cpu.timeouts
+EXIT
