@@ -96,6 +96,7 @@ bool HddImage::open(const std::string &file_name, std::string &error, bool read_
 
 void HddImage::close_locked()
 {
+    ++m_generation;
     if (m_file != nullptr) {
         std::fclose(m_file);
         m_file = nullptr;

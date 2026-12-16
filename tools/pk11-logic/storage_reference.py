@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
-# Description: PK-11/16 disk buffer controls from the published P10-P12 terms.
+# Description: PK-11/16 disk buffer controls from the published P10-P14 terms.
 """Use pin levels, including /BCS. Feedback steps are events, not measured T."""
 
 from pathlib import Path
@@ -120,10 +120,40 @@ def clocks(p11):
         print(f"A10..8={high:03b} BDRQ pulse -> {upper(pins):03b}")
 
 
+def hd_clock(p12, p13, p14):
+    # USEL=0, P12 passes HD-STEP, P13 selects HD-DIR, WRG and RDY.
+    for level in (0, 1):
+        pins = dict.fromkeys(p12.pins, 0)
+        pins[8] = level
+        assert output(p12, 15, pins) == 1-level
+        pins = dict.fromkeys(p13.pins, 0)
+        pins[4] = pins[7] = pins[11] = level
+        assert all(output(p13, pin, pins) == 1-level for pin in (12, 15, 17))
+        assert p13.enables[15].value(pins, "P13") == 1
+
+    # NET00002 is external to the equations. For the nominal 10 MHz
+    # hypothesis, 16 input edges must give 8 WRCLK rises per byte.
+    for wg in (0, 1):
+        for seed in (0, 1):
+            pins = dict.fromkeys(p14.pins, 0)
+            pins.update({4: wg, 16: seed})
+            rises = []
+            for edge in range(1, 97):
+                pins[9] = (edge >> 1) & 1
+                before = pins[16]
+                pins.update({i: output(p14, i, pins) for i in range(13, 19)})
+                if pins[16] and not before:
+                    rises.append(edge)
+                assert pins[16] != before
+            assert rises == list(range(1+seed, 97, 2))
+    print("P12/13 HD select OK, P14.16: 48 rises / 96 edges, 16 edges/byte")
+
+
 if __name__ == "__main__":
     doc = Path(__file__).resolve().parents[2] / "docs/dev/souz-neon-logic.md"
     chips = parse_document(doc.read_text(encoding="utf-8"))
     strobes(chips["P10"])
     select(chips["P11"], chips["P12"])
     clocks(chips["P11"])
+    hd_clock(chips["P12"], chips["P13"], chips["P14"])
     print("P10: 128 CPU strobes, FD and HD both ways. SDH: 256. D65: 8 upper states OK.")

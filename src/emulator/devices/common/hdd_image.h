@@ -65,6 +65,9 @@ public:
     const std::string & file_name() const { return m_file_name; }
     // Размер, округленный вверх до сектора, или больше - после extend()
     uint64_t size() const { return m_size; }
+    // Exact length and mount identity for timed operations on strict images.
+    uint64_t file_bytes() const { return m_file_size; }
+    unsigned generation() const { return m_generation; }
 
     // Накопитель больше файла: образ обрезан по последнему занятому сектору.
     // Сектора за концом файла читаются байтами fill (пустой диск), запись
@@ -98,6 +101,7 @@ private:
     std::FILE * m_file = nullptr;
     std::unique_ptr<HddSource> m_source;
     std::string m_file_name;
+    unsigned m_generation = 0;
     uint64_t m_size = 0;
     uint64_t m_file_size = 0;           // сколько байт на самом деле в файле
     uint8_t m_fill = 0;

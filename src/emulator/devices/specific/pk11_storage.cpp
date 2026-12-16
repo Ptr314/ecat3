@@ -4,9 +4,7 @@
 // Description: PK-11/16 P10-P12 buffer port, address counter and disk selection.
 
 #include "pk11_storage.h"
-#include "emulator/devices/common/fdd.h"
 #include "emulator/state.h"
-#include "emulator/utils.h"
 #include <algorithm>
 
 namespace {
@@ -15,7 +13,7 @@ enum { BUF = 0, SDH = 014, CSR = 016, FD_MSR = 030, FD_DATA = 032, FD_CNT = 036 
 }
 
 PK11Storage::PK11Storage(InterfaceManager *im, EmulatorConfigDevice *cd)
-    : AddressableDevice(im, cd), fdc(*this), irq(this, im, 1, "irq", MODE_W),
+    : AddressableDevice(im, cd), irq(this, im, 1, "irq", MODE_W),
       select(this, im, 2, "select", MODE_W), side(this, im, 1, "side", MODE_W),
       motor(this, im, 1, "motor_on", MODE_W)
 {
@@ -27,28 +25,24 @@ emulator::Result PK11Storage::load_config(SystemData *sd)
 {
     auto r = AddressableDevice::load_config(sd);
     if (!r) return r;
-    const auto a = cd->get_parameter("fd0", false).value;
-    const auto b = cd->get_parameter("fd1", false).value;
-    if (a.empty() && b.empty()) return r; // bare buffer test fixture
-    fd[0] = dynamic_cast<FDD*>(im->dm->get_device_by_name(a, false));
-    fd[1] = dynamic_cast<FDD*>(im->dm->get_device_by_name(b, false));
-    const unsigned spin = read_confg_value(cd, "spinup_ms", false, 300u);
-    if (!fd[0] || !fd[1] || fd[0] == fd[1] || !spin || spin > 5000 ||
-        m_system_clock != 8000000 || clock_miltiplier != 1 || clock_divider != 1)
+    const auto hd = cd->get_parameter("hdc", false).value;
+    const auto fd = cd->get_parameter("fdc", false).value;
+    if (!hd.empty()) hdc = dynamic_cast<WD1010*>(im->dm->get_device_by_name(hd, false));
+    if (!hdc || !hdc->attach_bus(*this))
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
-            "pk11-storage: expected two drives, 1..5000 ms spinup and 8 MHz (1:1)");
-    fdc.connect(fd[0], fd[1], m_system_clock / 1000000, spin);
-    m_clocked = true;
+            name + ": expected an unassigned wd1010 in hdc");
+    if (!fd.empty()) {
+        fdc = dynamic_cast<UPD765*>(im->dm->get_device_by_name(fd, false));
+        if (!fdc || !fdc->attach_bus(*this))
+            return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                name + ": expected an unassigned upd765 in fdc");
+    }
     return r;
 }
 
-emulator::Result PK11Storage::wiring_complete()
+bool PK11Storage::reset_ready() const
 {
-    for (auto *f : fd)
-        if (f && (!f->strict_mfm() || f->models_change()))
-            return emulator::Result::error(emulator::ErrorCode::ConfigError,
-                "pk11-storage: expected strict_mfm drives without change_time");
-    return AddressableDevice::wiring_complete();
+    return !hdc->reset_pending && (!fdc || !fdc->reset_pending);
 }
 
 bool PK11Storage::dma(bool to_memory, uint8_t &data, bool &end)
@@ -67,7 +61,8 @@ void PK11Storage::select_drive()
     if (!(sdh & 020)) motor.change(1);
     select.change(drive());
     if (sdh & 020) motor.change(0);
-    if (fd[0]) fdc.select(drive(), sdh & 1, sdh & 020, sdh & 2);
+    hdc->set_value(6, sdh);
+    if (fdc) fdc->select(drive(), sdh & 1, sdh & 020, sdh & 2);
 }
 
 void PK11Storage::reset(bool cold)
@@ -78,7 +73,6 @@ void PK11Storage::reset(bool cold)
     pos = sdh = cnt = reads = writes = dacks = tc = bcs = 0;
     fd_unsupported = 0;
     cpu_read = drq = bdrq = irq_fd = irq_hd = false;
-    if (fd[0]) fdc.power_on();
     select_drive();
     irq.change(0);
 }
@@ -151,9 +145,10 @@ unsigned PK11Storage::get_direct(unsigned a)
 {
     switch (a & ~1u) {
     case BUF: return cpu_read ? ram[pos] : 0;
-    case SDH: return sdh;
-    case FD_MSR: return fd[0] ? fdc.status() : 0;
-    case FD_DATA: return fd[0] ? fdc.peek() : 0;
+    case 2: case 4: case 6: case 010: case 012: case SDH: case CSR:
+        return hdc->get_direct(a >> 1);
+    case FD_MSR: return fdc ? fdc->get_direct(0) : 0;
+    case FD_DATA: return fdc ? fdc->get_direct(1) : 0;
     default: return 0;
     }
 }
@@ -163,17 +158,19 @@ unsigned PK11Storage::get_value(unsigned a)
     uint8_t db = 0;
     switch (a & ~1u) {
     case BUF:
-        if (cpu_read) transfer(false, db, false);
+        if (cpu_read) {
+            hdc->consumed();
+            transfer(false, db, false);
+        }
         return db;
     case SDH:
         cpu_read = false;
         return sdh;
     case CSR:
         cpu_read = true;
-        hd_irq(false);
-        break;
-    case FD_MSR: break;
-    case FD_DATA: return fd[0] ? fdc.read() : 0;
+        return hdc->get_value(7);
+    case 2: case 4: case 6: case 010: case 012: case FD_MSR: break;
+    case FD_DATA: return fdc ? fdc->get_value(1) : 0;
     case 034: case FD_CNT: break; // no D59 read select at 161074-77
     default: note_unsupported("disk-register-read"); break;
     }
@@ -200,17 +197,19 @@ void PK11Storage::set_value(unsigned a, unsigned v, bool force)
         break;
     case CSR:
         cpu_read = true;
-        hd_irq(false);
-        note_unsupported("hd-command");
+        hdc->set_value(7, db);
+        break;
+    case 2: case 4: case 6: case 010: case 012:
+        hdc->set_value(a >> 1, db);
         break;
     case FD_MSR: break;
     case FD_DATA:
-        if (fd[0]) fdc.write(db);
+        if (fdc) fdc->set_value(1, db);
         break;
     case FD_CNT: {
         const bool changed = (cnt ^ db) & 020;
         cnt = db & 023;
-        if (fd[0] && changed) fdc.reset(db & 020);
+        if (fdc && changed) fdc->set_reset(db & 020);
         pos = (cnt & 3) << 9;
         if (cnt & 020) {
             drq = false;
@@ -226,7 +225,11 @@ void PK11Storage::set_value(unsigned a, unsigned v, bool force)
 std::vector<DeviceFieldInfo> PK11Storage::get_device_fields()
 {
     auto f = AddressableDevice::get_device_fields();
-    if (fd[0]) fdc.fields(f);
+    // Preserve storage.fd_* and storage.hd_* in existing scripts.
+    if (hdc) for (const auto &v : hdc->get_device_fields())
+        if (v.name.compare(0, 3, "hd_") == 0) f.push_back(v);
+    if (fdc) for (const auto &v : fdc->get_device_fields())
+        if (v.name.compare(0, 3, "fd_") == 0) f.push_back(v);
     f.push_back({"fd_unsupported", "Unsupported D59 operations only", false});
     f.push_back({"sdh", "Size, drive and head register", false});
     f.push_back({"fd_cnt", "Page preset and D59 reset", false});
@@ -273,7 +276,8 @@ bool PK11Storage::get_field(const std::string &field, unsigned from, unsigned to
     else if (field == "tc") { out.width = 32; out.values = {tc}; }
     else if (field == "transfers") { out.width = 32; out.values = {reads, writes, dacks, bcs}; }
     else if (field == "fd_unsupported") { out.width = 32; out.values = {fd_unsupported}; }
-    else if (fd[0] && fdc.field(field, out)) return true;
+    else if (hdc && field.compare(0, 3, "hd_") == 0) return hdc->get_field(field, from, to, out);
+    else if (fdc && field.compare(0, 3, "fd_") == 0) return fdc->get_field(field, from, to, out);
     else {
         out.numeric = false;
         out.width = 0;
@@ -299,12 +303,7 @@ void PK11Storage::save_state(StateWriter &w)
     w.n("dacks", dacks);
     w.n("bcs", bcs);
     w.n("tc", tc);
-    if (fd[0]) {
-        w.n("fd_unsupported", fd_unsupported);
-        w.push("fd");
-        fdc.save(w);
-        w.pop();
-    }
+    if (fdc) w.n("fd_unsupported", fd_unsupported);
 }
 
 emulator::Result PK11Storage::load_state(const StateReader &r)
@@ -329,15 +328,62 @@ emulator::Result PK11Storage::load_state(const StateReader &r)
         || select.value != drive() || side.value != !(sdh & 1) || motor.value != !(sdh & 020))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid PK-11 disk buffer state");
     r.u("fd_unsupported", fd_unsupported);
-    if (fd[0] && !fdc.load(r.sub("fd")))
-        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid D59 state");
     return emulator::Result::ok();
 }
 
-void PK11Storage::state_restored()
+// Old .ecats bundles carry the pre-split configuration. Expand it once,
+// before DeviceManager creates the devices. The normal state loader then
+// restores each section, including interfaces, in its usual three passes.
+emulator::Result upgrade_pk11_storage(EmulatorConfig &config, std::string &state)
 {
-    AddressableDevice::state_restored();
-    if (fd[0]) fdc.restored();
+    for (unsigned i = 0; i < config.get_devices_count(); ++i) {
+        auto *board = config.get_device(i);
+        if (board->type != "pk11-storage" || !board->find_parameters("hdc").empty()) continue;
+        EmulatorConfig snapshot;
+        auto res = snapshot.load_from_text(state);
+        if (!res) return res;
+        auto *old = snapshot.get_device(board->name);
+        unsigned next = i + 1;
+        auto split = [&](const std::string &prefix, const std::string &type) {
+            const std::string key = prefix + "c";
+            std::string name = board->name + "-" + key;
+            while (config.get_device(name) || snapshot.get_device(name)) name += "1";
+            board->add_parameter(key, "", name, "", "");
+            auto *dev = config.insert_device(name, type, next++);
+            dev->radix = board->radix;
+            if (old) {
+                auto *part = snapshot.insert_device(name, type, snapshot.get_devices_count());
+                auto &params = old->parameters;
+                for (auto it = params.begin(); it != params.end();) {
+                    if (it->name.compare(0, 3, prefix + ".") != 0) { ++it; continue; }
+                    it->name.erase(0, 3);
+                    part->parameters.push_back(*it);
+                    it = params.erase(it);
+                }
+                // Before D62 existed only the board had an SDH latch.
+                if (key == "hdc" && part->parameters.empty())
+                    part->add_parameter("select_reg", "", old->get_parameter("sdh", false).value, "", "");
+            }
+            return dev;
+        };
+        const auto a = board->get_parameter("fd0", false).value;
+        const auto b = board->get_parameter("fd1", false).value;
+        if (!a.empty() || !b.empty()) {
+            auto *fdc = split("fd", "upd765");
+            fdc->add_parameter("drives", "", a+"|"+b, "", "");
+            auto spin = board->get_parameter("spinup_ms", false);
+            if (!spin.value.empty()) fdc->set_parameter(spin);
+        }
+        auto *hdc = split("hd", "wd1010");
+        auto hd = board->get_parameter("hd", false);
+        if (!hd.value.empty()) hdc->add_parameter("drive", "", hd.value, "", "");
+        auto &p = board->parameters;
+        p.erase(std::remove_if(p.begin(), p.end(), [](const EmulatorConfigParameter &v) {
+            return v.name == "fd0" || v.name == "fd1" || v.name == "hd" || v.name == "spinup_ms";
+        }), p.end());
+        state = serialize_config(snapshot);
+    }
+    return emulator::Result::ok();
 }
 
 ComputerDevice *create_pk11_storage(InterfaceManager *im, EmulatorConfigDevice *cd)

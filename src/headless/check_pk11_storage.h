@@ -13,6 +13,32 @@ namespace pk11_storage_checks {
 using pk11_io_checks::good;
 using pk11_io_checks::need;
 
+// Exercise the real per-device snapshot boundary, without including
+// host files in the small in-memory controller tests.
+inline std::string save_controllers(DeviceManager &dm)
+{
+    StateWriter w(8);
+    for (const char *name : {"s", "fdc", "hdc"}) {
+        ComputerDevice *d = dm.get_device_by_name(name);
+        w.begin_device(d->name, d->type);
+        d->save_state(w);
+        w.end_device();
+    }
+    return w.text();
+}
+
+inline void restore_controllers(DeviceManager &dm, SystemData &sd, const std::string &text)
+{
+    EmulatorConfig c;
+    good(c.load_from_text(text));
+    for (const char *name : {"s", "fdc", "hdc"}) {
+        auto *section = c.get_device(name);
+        need(section != nullptr, "missing controller section");
+        good(dm.get_device_by_name(name)->load_state(StateReader(section, &sd)));
+    }
+    for (const char *name : {"s", "fdc", "hdc"}) dm.get_device_by_name(name)->state_restored();
+}
+
 inline bool check(std::string &message)
 {
     std::ostringstream trace;
@@ -21,7 +47,8 @@ inline bool check(std::string &message)
         good(config.load_from_text(
             "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n stopped = 1 }\n"
-            "storage : pk11-storage {}\n"
+            "storage : pk11-storage { hdc = hd }\n"
+            "hd : wd1010 {}\n"
             "pic : i8259 { ~ir[1] = storage.irq }\n"
             "edges : edge-probe { ~in = storage.irq }\n"
             "mapper : memory-mapper { @memory[&161040-&161057] = storage\n"
@@ -49,7 +76,7 @@ inline bool check(std::string &message)
         auto pos = [&]() { return field("buffer_pos"); };
         auto save = [&]() {
             StateWriter w(8);
-            for (ComputerDevice *d : std::vector<ComputerDevice*>{s, pic}) {
+            for (ComputerDevice *d : std::vector<ComputerDevice*>{s, pic, dm->get_device_by_name("hd")}) {
                 w.begin_device(d->name, d->type);
                 d->save_state(w);
                 w.end_device();
@@ -220,6 +247,14 @@ inline bool check(std::string &message)
         map->write(cnt, 020);
         need(ir1() && !field("irq_fd") && field("irq_hd"), "FD reset lost HD IRQ");
         trace << ", FD ack IR1=1 Poll=0, low-high Poll=201";
+        // Even the isolated board (no drive references) must complete.
+        dm->reset_devices(true);
+        map->write(sdh, 050);
+        map->write(csr, 040);
+        dm->clock(0, 127);
+        need(map->get_direct(csr)==0202 && !field("irq_hd"), "bare board BUSY");
+        dm->clock(0, 1);
+        need(field("irq_hd") && map->read(csr)==1 && map->read(buf+2)==4, "bare board timeout");
         message = trace.str();
         return true;
     } catch (const std::exception &e) {

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 D62 register pairs, busy command, empty drive and IRQ acknowledgement.
+
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# Select HD head 2, cylinder 614, sector 160, read multiple. Try RESTORE while busy.
+COMMAND rom.set16(001000,012737,_100,161042,012737,003,161045,012737,_160,161046)
+COMMAND rom.set16(001022,012737,_102,161050,012737,2,161052,012737,052,161054)
+COMMAND rom.set16(001044,012737,044,161056,012737,020,161056,000777)
+COMMAND rom.set16(001100,013700,161057,013701,161042,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001060)
+LOG storage.hd_cmd
+LOG storage.hd_csr
+LOG storage.ir1
+COMMAND cpu.tstep(_24)
+LOG mapper.value16(161042,161057)
+LOG storage.irq_hd
+LOG storage.ir1
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG storage.ir1
+LOG storage.hd_counts
+LOG storage.transfers
+LOG storage.unsupported
+LOG cpu.timeouts
+EXIT

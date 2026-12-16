@@ -103,7 +103,7 @@ def check(case, exe, output):
         return
     assert values("fdd0.protected") == [[1]]
     assert values("storage.tc") == [[1], [2]]
-    assert values("storage.fd_unsupported") == [[0], [0]]
+    assert values("storage.fd_unsupported") == values("storage.unsupported") == [[0], [0]]
     assert values("storage.irq_fd") == [[1], [1]]
     assert [row[:2] for row in values("storage.transfers")] == [
         [0, 512], [512, 512], [512, 1024], [1024, 1024]]

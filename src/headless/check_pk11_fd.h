@@ -47,7 +47,9 @@ inline bool check(std::string &message)
         std::string cfg =
             "system { radix = 8 }\n"
             "cpu : 1801vm2 { clock = _8000000\n stopped = 1 }\n"
-            "s : pk11-storage { fd0 = a\n fd1 = b }\n"
+            "s : pk11-storage { fdc = fdc\n hdc = hdc }\n"
+            "fdc : upd765 { drives = a|b }\n"
+            "hdc : wd1010 {}\n"
             "mapper : memory-mapper { @memory[&161040-&161057] = s\n"
             "@memory[&161070-&161077] = s[&30] }\n";
         for (unsigned i = 0; i < 2; ++i) {
@@ -70,7 +72,8 @@ inline bool check(std::string &message)
         auto *s = dynamic_cast<PK11Storage*>(dm->get_device_by_name("s"));
         auto *a = dynamic_cast<FDD*>(dm->get_device_by_name("a"));
         auto *b = dynamic_cast<FDD*>(dm->get_device_by_name("b"));
-        need(a && b && s, "D59 configuration");
+        auto *fdc = dynamic_cast<FDC*>(dm->get_device_by_name("fdc"));
+        need(a && b && s && fdc && !fdc->get_busy() && !fdc->get_selected_drive(), "D59 configuration");
         good(a->load_image(m.path("a.dsk")));
         good(b->load_image(m.path("b.dsk")));
         need(!a->load_image(m.path("short.dsk")) && a->get_tracks()==80 && b->get_tracks()==82, "geometry");
@@ -81,27 +84,18 @@ inline bool check(std::string &message)
             need(s->get_field(name,0,0,v), name);
             return v.values.at(i);
         };
-        auto save = [&]() {
-            StateWriter w(8);
-            w.begin_device(s->name,s->type);
-            s->save_state(w);
-            w.end_device();
-            return w.text();
-        };
-        auto restore = [&](const std::string &state) {
-            EmulatorConfig c;
-            good(c.load_from_text(state));
-            good(s->load_state(StateReader(c.get_device(0),&sd)));
-            s->state_restored();
+        auto save = [&]() { return pk11_storage_checks::save_controllers(*dm); };
+        auto restore = [&](const std::string &text) {
+            pk11_storage_checks::restore_controllers(*dm, sd, text);
         };
         auto cmd = [&](std::initializer_list<unsigned> input) {
             for (unsigned value : input) {
                 need((s->get_value(msr)&0xc0)==0x80, "command RQM/DIO");
                 s->set_value_word(data, value);
                 s->set_value(data,0xff); // RQM still low
-                s->clock(15);
+                dm->clock(0, 15);
                 need(!(s->get_value(msr)&0x80), "RQM before 2 us");
-                s->clock(1);
+                dm->clock(0, 1);
             }
         };
         auto result = [&](std::initializer_list<unsigned> expected) {
@@ -141,7 +135,7 @@ inline bool check(std::string &message)
         };
         auto wait = [&]() {
             for (unsigned i=0; i<5000 && field("fd_phase")==2; ++i)
-                s->clock(field("fd_phase",2));
+                dm->clock(0, field("fd_phase",2));
             need(field("fd_phase")==3, "execution timeout");
         };
 
@@ -154,9 +148,9 @@ inline bool check(std::string &message)
         cmd({0}); result({0x80});
         cmd({003,0341,002});
         s->set_value(sdh,022);
-        s->clock(2399999);
+        dm->clock(0, 2399999);
         need(!field("fd_motion",4), "early ready");
-        s->clock(1);
+        dm->clock(0, 1);
         need(field("fd_motion",4) && field("irq_fd"), "spinup");
         cmd({8}); result({0xc0,0});
         cmd({4,0}); result({0x38});
@@ -164,18 +158,19 @@ inline bool check(std::string &message)
         // At 300 ms + 48 CLC the angle is 800048. Sector 1 DAM at
         // byte 101, payload starts at 102. Count from the previous index.
         read(1,1);
+        need(fdc->get_busy(), "D59 busy");
         const unsigned first = 800000+103*256-48-9*16;
-        s->clock(first-1);
+        dm->clock(0, first-1);
         need(!field("transfers",2) && s->get_value(msr)==16, "premature DACK");
-        s->clock(1);
+        dm->clock(0, 1);
         need(field("transfers",2)==1 && field("buffer_pos")==1537, "first DACK");
         auto mid = save();
-        s->clock(511*256-1);
+        dm->clock(0, 511*256-1);
         need(field("transfers",2)==511 && !field("tc") && !field("ir1"), "early TC");
-        s->clock(1);
+        dm->clock(0, 1);
         auto end = save();
         restore(mid);
-        for (unsigned j=0; j<511; ++j) { s->clock(17); s->clock(239); }
+        for (unsigned j=0; j<511; ++j) { dm->clock(0, 17); dm->clock(0, 239); }
         need(save()==end && field("tc")==1, "split DMA/state");
         result({0,0,0,0,0,2,2});
         trace << "RUN=0 ready=2400000 DACK1=" << 3200000+103*256
@@ -233,7 +228,7 @@ inline bool check(std::string &message)
         need(s->get_value(buf)==19, "block 19");
         s->set_value(sdh,022);
         cmd({017,0,1});
-        s->clock(32000);
+        dm->clock(0, 32000);
         cmd({8}); result({0x20,1});
         s->set_value(cnt,3);
         cmd({0106,0,1,0,1,2,037,5,0377}); wait(); result({0,0,0,1,0,2,2});
@@ -241,7 +236,7 @@ inline bool check(std::string &message)
         s->set_value(cnt,3);
         need(s->get_value(buf)==20, "block 20");
         cmd({007,0});
-        s->clock(32000);
+        dm->clock(0, 32000);
         cmd({8}); result({0x20,0});
 
         // Two physical drives stepping in parallel, with independent PCN.
@@ -249,18 +244,18 @@ inline bool check(std::string &message)
         s->set_value(sdh,026);
         cmd({017,1,2});
         need((s->get_value(msr)&3)==3, "simultaneous seeks");
-        s->clock(2*32000);
+        dm->clock(0, 2*32000);
         need(field("fd_motion")==2 && field("fd_motion",5)==2, "SRT");
         cmd({8}); result({0xc8,0});
         cmd({8}); result({0x21,2});
-        s->clock(32000);
+        dm->clock(0, 32000);
         cmd({8}); result({0x20,3});
         cmd({8}); result({0x80});
-        s->clock(2400000);
+        dm->clock(0, 2400000);
         drain();
         s->set_value(sdh,027);
         cmd({017,5,81});
-        s->clock(79*32000);
+        dm->clock(0, 79*32000);
         cmd({8}); result({0x25,81});
         s->set_value(cnt,3);
         cmd({0106,5,81,1,10,2,037,5,0377}); wait(); result({5,0,0,81,1,11,2});
@@ -268,16 +263,16 @@ inline bool check(std::string &message)
         s->set_value(cnt,3);
         need(s->get_value(buf)==(1639&255), "last sector");
         cmd({007,1});
-        s->clock(81*32000);
+        dm->clock(0, 81*32000);
         cmd({8}); result({0x21,0});
         s->set_value(sdh,022);
-        s->clock(2400000);
+        dm->clock(0, 2400000);
         drain();
         cmd({017,0,80});
-        s->clock(77*32000);
+        dm->clock(0, 77*32000);
         cmd({8}); result({0x20,80});
         cmd({0106,0,80,0,1,2,037,5,0377}); wait(); result({0x40,4,0,80,0,1,2});
-        cmd({007,0}); s->clock(80*32000);
+        cmd({007,0}); dm->clock(0, 80*32000);
         cmd({8}); result({0x20,0});
         trace << " seek/80/82";
 
@@ -359,7 +354,7 @@ inline bool check(std::string &message)
         s->set_value(sdh,020);
         read(1,1);
         while (!field("fd_phase",6) && field("fd_phase")==2)
-            s->clock(field("fd_phase",2));
+            dm->clock(0, field("fd_phase",2));
         need(field("fd_phase",2)==128, "500 kbit/s");
         wait(); result({0,0,0,0,0,2,2});
         s->set_value(sdh,022);
@@ -371,11 +366,11 @@ inline bool check(std::string &message)
         good(a->load_image(m.path("a.dsk")));
         cmd({003,0341,003});
         read(1,1);
-        while (!field("fd_phase",5)) s->clock(field("fd_phase",2));
+        while (!field("fd_phase",5)) dm->clock(0, field("fd_phase",2));
         need(s->get_value(msr)==0xf0 && s->get_value(data)==0, "NDMA read");
-        s->clock(256);
+        dm->clock(0, 256);
         need(s->get_direct(data)==7 && field("irq_fd"), "NDMA second");
-        s->clock(256);
+        dm->clock(0, 256);
         result({64,16,0,0,0,1,2});
         cmd({003,0341,002});
 
@@ -384,24 +379,24 @@ inline bool check(std::string &message)
             load(1,95);
             cmd({0105,0,0,0,1,2,037,5,0377});
             while (field("fd_phase",6)<17 && field("fd_phase")==2)
-                s->clock(field("fd_phase",2));
+                dm->clock(0, field("fd_phase",2));
             need(field("fd_phase",6)==17, "partial write");
             if (reset) {
                 s->set_value(cnt,020);
-                s->clock(4000000);
+                dm->clock(0, 4000000);
                 need(!field("ir1") && !a->is_modified(), "reset mid-write");
                 s->set_value(cnt,0);
                 drain();
             } else {
                 a->unload();
                 good(a->load_image(m.path("b.dsk")));
-                s->clock(4000000);
+                dm->clock(0, 4000000);
                 result({0x48,0,0,0,0,1,2});
                 need(!a->is_modified(), "replacement media touched");
             }
         }
         a->unload();
-        s->clock(1);
+        dm->clock(0, 1);
         drain();
         read(1,1);
         result({0x48,0,0,0,0,1,2});

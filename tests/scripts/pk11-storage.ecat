@@ -94,7 +94,7 @@ LOG storage.transfers
 LOG storage.sram(_254,_257)
 LOG storage.sram(_2046,_2047)
 LOG storage.tc
-# The single CSR write tests direction. No HD command engine yet.
+# The single CSR write tests direction. Opcode 0 is deliberately invalid.
 LOG storage.unsupported
 LOG cpu.timeouts
 EXIT

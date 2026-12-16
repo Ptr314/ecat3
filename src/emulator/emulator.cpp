@@ -307,6 +307,10 @@ emulator::Result Emulator::build_machine(const std::string &file_name)
     paths.cache_path = cache_path;
     emulator::Result res = load_machine_description(file_name, paths, config, m_source);
     if (!res) return res;
+    if (m_source.is_state) {
+        res = upgrade_pk11_storage(config, m_source.state);
+        if (!res) return res;
+    }
 
     EmulatorConfigDevice * system = config.get_device("system");
     if (system == nullptr)
@@ -2923,6 +2927,8 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("argo-keyboard", create_argo_keyboard);
     dm->register_device("argo-memory", create_argo_memory);
     dm->register_device("pk11-ppi", create_pk11_ppi);
+    dm->register_device("upd765", create_upd765);
+    dm->register_device("wd1010", create_wd1010);
     dm->register_device("pk11-storage", create_pk11_storage);
     dm->register_device("pk11-mmu", create_pk11_mmu);
     dm->register_device("pk11-display", create_pk11_display);

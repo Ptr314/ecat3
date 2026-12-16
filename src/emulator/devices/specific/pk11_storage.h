@@ -7,15 +7,14 @@
 
 #include "emulator/core.h"
 #include "emulator/devices/common/upd765.h"
+#include "emulator/devices/common/wd1010.h"
 
-class PK11Storage : public AddressableDevice, private UPD765::Bus
+class PK11Storage : public AddressableDevice, private UPD765::Bus, private WD1010::Bus
 {
 public:
     PK11Storage(InterfaceManager *im, EmulatorConfigDevice *cd);
     emulator::Result load_config(SystemData *sd) override;
-    emulator::Result wiring_complete() override;
-    void clock(unsigned counter) override { fdc.clock(counter); }
-    void state_restored() override;
+    bool reset_ready() const override;
     void reset(bool cold) override;
     bool byte_wide() const override { return true; }
     unsigned get_direct(unsigned a) override;
@@ -28,10 +27,10 @@ public:
     // Controller side. DB is sampled or driven during the acknowledged cycle.
     enum Ack { NoAck, Dack, TerminalCount };
     Ack fd_drq(bool level, uint8_t &db);
-    void hd_bdrq(bool level);
-    void hd_byte(bool to_sram, uint8_t &db);
+    void hd_bdrq(bool level) override;
+    void hd_byte(bool to_sram, uint8_t &db) override;
     void fd_irq(bool level);
-    void hd_irq(bool level);
+    void hd_irq(bool level) override;
 
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned from, unsigned to, DeviceFieldValue &out) override;
@@ -39,8 +38,10 @@ public:
     emulator::Result load_state(const StateReader &r) override;
 
 private:
-    UPD765 fdc;
-    FDD *fd[2] = {};
+    UPD765 *fdc = nullptr;
+    WD1010 *hdc = nullptr;
+    unsigned buffer_position() const override { return pos; }
+    void unsupported_hd(const char *reason) override { note_unsupported(reason); }
     bool dma(bool to_memory, uint8_t &data, bool &end) override;
     void interrupt(bool level) override { fd_irq(level); }
     unsigned fd_unsupported = 0;
@@ -56,5 +57,8 @@ private:
     void select_drive();
     void transfer(bool to_sram, uint8_t &db, bool hd);
 };
+
+// Convert pre-split snapshot sections before devices are constructed.
+emulator::Result upgrade_pk11_storage(EmulatorConfig &config, std::string &state);
 
 ComputerDevice *create_pk11_storage(InterfaceManager *im, EmulatorConfigDevice *cd);

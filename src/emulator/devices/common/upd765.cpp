@@ -6,6 +6,7 @@
 #include "upd765.h"
 #include "fdd.h"
 #include "emulator/state.h"
+#include "emulator/utils.h"
 #include <algorithm>
 
 namespace {
@@ -26,25 +27,68 @@ void put_crc(std::vector<uint8_t> &track, unsigned mark, unsigned n)
 }
 }
 
-void UPD765::connect(FDD *a, FDD *b, unsigned clocks_per_us, unsigned motor_ms)
+UPD765::UPD765(InterfaceManager *im, EmulatorConfigDevice *cd) : FDC(im, cd)
 {
-    disk[0] = a;
-    disk[1] = b;
-    us = clocks_per_us;
-    turn = us * 200000;
-    spinup = us * 1000 * motor_ms;
+    can_read = can_write = m_clocked = true;
+    addresable_size = 2;
 }
 
-void UPD765::power_on()
+emulator::Result UPD765::load_config(SystemData *sd)
 {
+    auto res = FDC::load_config(sd);
+    if (!res) return res;
+    std::vector<FDD*> drives;
+    res = load_drives(2, 2, drives);
+    if (!res) return res;
+    const unsigned motor_ms = read_confg_value(cd, "spinup_ms", false, 300u);
+    if (drives[0] == drives[1] || !motor_ms || motor_ms > 5000 ||
+        m_system_clock != 8000000 || !clock_ratio_one())
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            name + ": expected two drives, 1..5000 ms spinup and 8 MHz (1:1)");
+    disk[0] = drives[0];
+    disk[1] = drives[1];
+    spinup = us * 1000 * motor_ms;
+    return res;
+}
+
+emulator::Result UPD765::wiring_complete()
+{
+    if (!bus)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, name + ": missing DMA bus");
+    for (auto *drive : disk)
+        if (!drive->strict_mfm() || drive->models_change())
+            return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                name + ": expected strict_mfm drives without change_time");
+    return FDC::wiring_complete();
+}
+
+unsigned UPD765::get_direct(unsigned a)
+{
+    return a & 1 ? peek() : status();
+}
+
+unsigned UPD765::get_value(unsigned a)
+{
+    return a & 1 ? read() : status();
+}
+
+void UPD765::set_value(unsigned a, unsigned v, bool force)
+{
+    if (!force && (a & 1)) write(uint8_t(v));
+}
+
+void UPD765::reset(bool cold)
+{
+    FDC::reset(cold);
+    if (!cold) return; // INIT does not assert the controller RESET pin.
     d[0] = d[1] = Drive();
     selected = side = 0;
     timing = mode = 0;
     running = slow_rate = false;
     bytes_in = bytes_out = sectors_in = sectors_out = 0;
-    reset(true);
+    set_reset(true);
     held = false;
-    restored();
+    refresh_motion();
 }
 
 void UPD765::select(unsigned drive, unsigned h, bool run, bool slow)
@@ -62,10 +106,10 @@ void UPD765::select(unsigned drive, unsigned h, bool run, bool slow)
     if (phase == Execute && (!running || selected != active || h != (cmd[1] >> 2 & 1) ||
         byte_time != (slow_rate ? 32 : 16) * us))
         finish(0, 0, true);
-    restored();
+    refresh_motion();
 }
 
-void UPD765::reset(bool asserted)
+void UPD765::set_reset(bool asserted)
 {
     held = asserted;
     if (!asserted) {
@@ -110,7 +154,7 @@ unsigned UPD765::status() const
 
 void UPD765::signal()
 {
-    bus.interrupt(!held && (data_irq || fifo || (phase == Idle && queued)));
+    bus->interrupt(!held && (data_irq || fifo || (phase == Idle && queued)));
 }
 
 void UPD765::enqueue(unsigned st, unsigned pcn)
@@ -259,7 +303,7 @@ void UPD765::accept()
         return result(0);
     default:
         if (command_size() == 1) {
-            bus.unsupported_fd("fd-command");
+            unsupported("fd-command");
             res[0] = 0x80;
             return result(1);
         }
@@ -281,7 +325,7 @@ void UPD765::accept()
     if (!running || !disk[i]->is_ready() || (unit & 3) > 1) return finish(0, 0, true);
     if (v.step || head != unit >> 2) return finish(ND);
     if (!(cmd[0] & 0x40)) {
-        bus.unsupported_fd("fd-fm");
+        unsupported("fd-fm");
         return finish(MA | ND);
     }
     if (id[3] > 5 || (scanning() && cmd[8] != 1 && cmd[8] != 2)) return finish(ND);
@@ -317,7 +361,7 @@ void UPD765::search()
     }
     if (op() == Format) {
         if (!cmd[3] || cmd[3] * ((128u << cmd[2]) + 62 + cmd[4]) + 146 > track.size() + cmd[4]) {
-            bus.unsupported_fd("fd-format-size");
+            unsupported("fd-format-size");
             return finish(ND);
         }
         size = length = cmd[3] * 4;
@@ -409,7 +453,7 @@ void UPD765::request()
     }
     uint8_t value = output() ? bytes[index] : 0;
     bool tc = false;
-    if (!bus.dma(output(), value, tc)) return finish(Overrun);
+    if (!bus->dma(output(), value, tc)) return finish(Overrun);
     transfer(value, tc);
 }
 
@@ -549,7 +593,7 @@ void UPD765::tick()
     case Tail: return complete(terminal);
     case EndFormat:
         if (!format()) {
-            bus.unsupported_fd("fd-format-layout");
+            unsupported("fd-format-layout");
             return finish(ND);
         }
         return finish();
@@ -584,10 +628,16 @@ void UPD765::clock(unsigned clocks)
         }
         if (delay && !(delay -= dt)) tick();
     }
-    restored();
+    refresh_motion();
 }
 
-void UPD765::restored()
+void UPD765::state_restored()
+{
+    FDC::state_restored();
+    refresh_motion();
+}
+
+void UPD765::refresh_motion()
 {
     for (unsigned i = 0; i < 2; ++i) {
         const Drive &v = d[i];
@@ -597,8 +647,9 @@ void UPD765::restored()
     }
 }
 
-void UPD765::fields(std::vector<DeviceFieldInfo> &list) const
+std::vector<DeviceFieldInfo> UPD765::get_device_fields()
 {
+    auto list = FDC::get_device_fields();
     list.push_back({"fd_msr", "D59 main status", false});
     list.push_back({"fd_cmd", "Command and parameters", false});
     list.push_back({"fd_result", "ST0 ST1 ST2 CHRN or short result", false});
@@ -607,10 +658,12 @@ void UPD765::fields(std::vector<DeviceFieldInfo> &list) const
     list.push_back({"fd_phase", "Phase, event, clocks left, received, result bytes left, FIFO, byte, length", false});
     list.push_back({"fd_motion", "Cylinder, angle, spin, step, ready per drive in CPU clocks", false});
     list.push_back({"fd_counts", "Bytes and sectors from disk, bytes and sectors to disk", false});
+    return list;
 }
 
-bool UPD765::field(const std::string &name, DeviceFieldValue &out) const
+bool UPD765::get_field(const std::string &name, unsigned from, unsigned to, DeviceFieldValue &out)
 {
+    out.numeric = true;
     out.width = 8;
     if (name == "fd_msr") out.values = {status()};
     else if (name == "fd_cmd") out.values.assign(cmd, cmd+sizeof cmd);
@@ -626,13 +679,14 @@ bool UPD765::field(const std::string &name, DeviceFieldValue &out) const
             for (const auto &v : d)
                 out.values.insert(out.values.end(), {v.cylinder,v.angle,v.spin,v.step,v.ready});
         else if (name == "fd_counts") out.values = {bytes_out,sectors_out,bytes_in,sectors_in};
-        else return false;
+        else return FDC::get_field(name, from, to, out);
     }
     return true;
 }
 
-void UPD765::save(StateWriter &w) const
+void UPD765::save_state(StateWriter &w)
 {
+    FDC::save_state(w);
     w.n("selected", selected);
     w.n("side", side);
     w.n("phase", phase);
@@ -683,7 +737,16 @@ void UPD765::save(StateWriter &w) const
     if (phase == Execute && size) w.hex("sector", bytes, size);
 }
 
-bool UPD765::load(const StateReader &r)
+emulator::Result UPD765::load_state(const StateReader &r)
+{
+    auto res = FDC::load_state(r);
+    if (!res) return res;
+    if (!read_state(r))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid UPD765 state");
+    return res;
+}
+
+bool UPD765::read_state(const StateReader &r)
 {
     r.u("selected", selected);
     r.u("side", side);
@@ -756,4 +819,9 @@ bool UPD765::load(const StateReader &r)
             (size && !r.hex("sector", bytes, size))) return false;
     }
     return r.ok();
+}
+
+ComputerDevice *create_upd765(InterfaceManager *im, EmulatorConfigDevice *cd)
+{
+    return new UPD765(im, cd);
 }
