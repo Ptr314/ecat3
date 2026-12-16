@@ -435,13 +435,24 @@ void decode_tracks_dvk_mx(const uint8_t * buffer, int sides, int tracks, const H
 }
 
 uint8_t * generate_tracks_ibm_mfm(const uint8_t * flat, size_t flat_size, int sides, int tracks, int sectors, int sector_size, bool sides_order,
-                                  const uint16_t * deleted, int & disk_size, HXC_MFM_TRACK_INFO track_indexes[], AgatAIMCodes & marks)
+                                  const uint16_t * deleted, int & disk_size, HXC_MFM_TRACK_INFO track_indexes[], AgatAIMCodes & marks,
+                                  bool uniform)
 {
     return generate_tracks(flat, flat_size, sides, tracks, (size_t)sectors * sector_size, sides_order,
                            IBM_MFM_TRACK_BYTES, disk_size, track_indexes,
                            [&](int t, int s, int i, const uint8_t * src, uint8_t * out) {
                                dsk_tools::BYTES data, special;
-                               dsk_tools::ibm_mfm_format_track(data, special, t, s, sectors, sector_size, src, deleted ? deleted[i] : 0);
+                               if (uniform) {
+                                   dsk_tools::IbmTrackFormat fmt;
+                                   fmt.sectors = sectors;
+                                   fmt.sector_size = sector_size;
+                                   fmt.gaps.index_mark = false;
+                                   // 62 bytes of ID, sync, gap2, marks and CRC per sector.
+                                   fmt.gaps.gap3 = IBM_MFM_TRACK_BYTES / sectors - sector_size - 62;
+                                   fmt.gaps.gap1 = std::min(42, fmt.gaps.gap3);
+                                   dsk_tools::ibm_format_track(fmt, t, s, src, 0, data, special);
+                               } else
+                                   dsk_tools::ibm_mfm_format_track(data, special, t, s, sectors, sector_size, src, deleted ? deleted[i] : 0);
                                memcpy(out, data.data(), data.size());
                                marks_from_special(special, true, marks[i]);
                            });

@@ -88,6 +88,7 @@ emulator::Result FDD::load_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect fdd parameters for")) + "} " + name);
     }
     m_config_tracks = tracks;
+    m_strict_mfm = read_confg_value(cd, "strict_mfm", false, 0u) != 0;
     m_max_tracks = (int)read_confg_value(cd, "max_tracks", false, (unsigned int)tracks);
     if (m_max_tracks < tracks || sides * m_max_tracks > (int)(sizeof(track_indexes) / sizeof(track_indexes[0])))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect fdd parameters for")) + "} " + name + " (max_tracks)");
@@ -115,6 +116,17 @@ emulator::Result FDD::load_config(SystemData *sd)
         fdd_mode = FDD_MODE_IBM_FM;
     else
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Unknown fdd mode")) + "} " + s);
+
+    if (m_strict_mfm && (fdd_mode != FDD_MODE_IBM_MFM || sides != 2 || tracks < 1 ||
+        m_max_tracks > 100 ||
+        sectors < 1 || sectors > 32 || sector_size < 128 || sector_size > 4096 ||
+        (sector_size & (sector_size - 1)) || sectors * (sector_size + 62) > IBM_MFM_TRACK_BYTES))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, name + ": invalid strict MFM geometry");
+    if (m_strict_mfm) {
+        std::memset(track_indexes, 0, sizeof track_indexes);
+        sector = position = physical_track_len = 0;
+        track_mode = FDD_MODE_WHOLE_TRACK;
+    }
 
     // Track order of sector images: a single word applies to every file,
     // "ext:order" entries choose it by the extension of the file being loaded
@@ -165,6 +177,9 @@ emulator::Result FDD::load_image(const std::string &file_name)
     std::string base_name = dsk_tools::get_filename(file_name);
     const unsigned int old_generation = m_generation;
     const bool was_loaded = loaded;
+
+    if (m_strict_mfm && ext != ".dsk" && ext != ".hfe")
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, name + ": expected DSK or HFE");
 
     if (ext == ".hfe") {
         if (fdd_mode != FDD_MODE_LOGICAL && fdd_mode != FDD_MODE_IBM_MFM && fdd_mode != FDD_MODE_IBM_FM
@@ -415,7 +430,8 @@ emulator::Result FDD::load_image(const std::string &file_name)
                         const long long track_bytes = (long long)sides * sectors * sector_size;
                         long long want = m_config_tracks;
                         if (file_size > want * track_bytes) want = (file_size + track_bytes - 1) / track_bytes;
-                        if (file_size <= 0 || want > m_max_tracks)
+                        if (file_size <= 0 || want > m_max_tracks ||
+                            (m_strict_mfm && file_size != want * track_bytes))
                             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect disk image size for")) + "} " + file_name);
                         std::vector<uint8_t> flat((size_t)file_size, 0);
@@ -424,6 +440,8 @@ emulator::Result FDD::load_image(const std::string &file_name)
                             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
                         file.read(reinterpret_cast<char*>(flat.data()), (std::streamsize)flat.size());
+                        if (!file)
+                            return emulator::Result::error(emulator::ErrorCode::FileError, name + ": short disk read");
                         tracks = (int)want;
                         sides_layout = layout_for_file(file_name);
                         if (fdd_mode == FDD_MODE_IBM_FM)
@@ -431,7 +449,7 @@ emulator::Result FDD::load_image(const std::string &file_name)
                                                                sides_layout, nullptr, disk_size, track_indexes, aim_codes);
                         else
                             converted = generate_tracks_ibm_mfm(flat.data(), flat.size(), sides, tracks, sectors, sector_size,
-                                                                sides_layout, nullptr, disk_size, track_indexes, aim_codes);
+                                                                sides_layout, nullptr, disk_size, track_indexes, aim_codes, m_strict_mfm);
                         break;
                     }
                     case FDD_MODE_AGAT_140:
@@ -790,6 +808,9 @@ emulator::Result FDD::load_hfe(const std::string &file_name)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Unrecognized MFM format")) + "} " + res.message);
     if (fdd_mode == FDD_MODE_LOGICAL) return sectors_from_hfe(img, file_name);
+    if (m_strict_mfm && (img.sides != 2 || img.tracks < m_config_tracks || img.tracks > m_max_tracks ||
+                         img.encoding != ISOIBM_MFM_ENCODING || img.bitrate != 250))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, name + ": expected two-sided DD MFM HFE");
 
     dsk_tools::DiskFormatParams format;
     format.layout = hfe_layout(fdd_mode);
@@ -1111,8 +1132,19 @@ void FDD::clock(unsigned int counter)
         m_disk_age = (counter < m_change_clocks - m_disk_age) ? m_disk_age + counter : m_change_clocks;
 }
 
+void FDD::motion(int cylinder, int head, int byte, bool at_speed, bool index)
+{
+    m_external_motion = true;
+    track = cylinder;
+    side = head;
+    position = byte;
+    m_at_speed = at_speed;
+    m_index = index;
+}
+
 bool FDD::is_index()
 {
+    if (m_external_motion) return loaded && m_index;
     //TODO: tune conditions
     if (track_mode == FDD_MODE_SECTORS) {
         return sector==0 && position < 100;
@@ -1185,11 +1217,38 @@ void FDD::change_protection()
     write_protect = !write_protect;
 }
 
+// Refuse a lossy sector export before opening the destination. Flat DSK
+// has no deleted marks, CRC errors, missing or reordered sector IDs.
+bool FDD::flat_mfm_lossless()
+{
+    if (!whole_track()) return false;
+    for (int t = 0; t < tracks; ++t) for (int h = 0; h < sides; ++h) {
+        const unsigned i = image_track(t, h, false);
+        if (i >= sizeof(track_indexes)/sizeof(track_indexes[0])) return false;
+        const auto &ti = track_indexes[i];
+        if (uint64_t(ti.mfmtrackoffset) + ti.mfmtracksize > unsigned(disk_size)) return false;
+        const auto *data = buffer + ti.mfmtrackoffset;
+        std::vector<uint8_t> special;
+        special_from_marks(aim_codes[i], data, ti.mfmtracksize, true, special);
+        dsk_tools::IbmTrackFields fields;
+        dsk_tools::ibm_track_fields(data, ti.mfmtracksize, special.data(), true, fields);
+        if (int(fields.sectors.size()) != sectors) return false;
+        for (int j = 0; j < sectors; ++j) {
+            const auto &id = fields.sectors[j];
+            if (id.track != t || id.side != h || id.sector != j + 1 || id.size_code > 7 ||
+                id.size() != sector_size || !id.id_crc_ok || !id.data_crc_ok || id.deleted) return false;
+        }
+    }
+    return true;
+}
+
 emulator::Result FDD::save_image(const std::string &file_name)
 {
     if (loaded)
     {
         std::string ext = dsk_tools::get_file_ext(file_name); // returns ".ext" lowercase
+        if (m_strict_mfm && ext != ".hfe" && (ext != ".dsk" || !flat_mfm_lossless()))
+            return emulator::Result::error(emulator::ErrorCode::FileError, name + ": use HFE to preserve track fields");
 
         //As in load_image(): whatever is not one of the formats below is sectors
         bool is_raw = (ext != ".hfe" && ext != ".mfm" && ext != ".woz" && ext != ".d13"
@@ -1403,6 +1462,7 @@ void FDD::save_state(StateWriter &w)
     w.b("protected", write_protect);
     w.b("loaded", loaded);
     w.n("generation", m_generation);
+    if (m_strict_mfm) w.b("modified", m_modified);
     if (m_disk_age < m_change_clocks) {
         w.n("disk_age", m_disk_age);
         w.b("changed", m_changed);
@@ -1507,8 +1567,10 @@ emulator::Result FDD::load_state(const StateReader &r)
     if (m_disk_age > m_change_clocks) m_disk_age = m_change_clocks;
 
     bool was_loaded = false;
+    if (m_strict_mfm) r.u("generation", m_generation);
     if (!r.b("loaded", was_loaded) || !was_loaded) return emulator::Result::ok();
-    r.u("generation", m_generation);
+    if (!m_strict_mfm) r.u("generation", m_generation);
+    if (m_strict_mfm) r.b("modified", m_modified);
 
     uint32_t size = 0;
     if (!r.u("disk_size", size) || size == 0) return emulator::Result::ok();
@@ -1537,6 +1599,11 @@ emulator::Result FDD::load_state(const StateReader &r)
     const size_t table_size = sizeof(track_indexes) / sizeof(track_indexes[0]);
     const emulator::Result bad_geometry = emulator::Result::error(emulator::ErrorCode::FileError,
         "{MachineState|Saved state} " + name + ": the disk geometry does not fit the image");
+    if (m_strict_mfm && (sides != 2 || tracks < m_config_tracks || tracks > m_max_tracks ||
+        track_mode != FDD_MODE_WHOLE_TRACK || fdd_mode != FDD_MODE_IBM_MFM ||
+        sectors < 1 || sectors > 32 || sector_size < 128 || sector_size > 4096 ||
+        (sector_size & (sector_size-1)) || sectors * (sector_size+62) > IBM_MFM_TRACK_BYTES ||
+        size != unsigned(tracks * sides * IBM_MFM_TRACK_BYTES))) return bad_geometry;
 
     delete [] buffer;
     buffer = nullptr;
@@ -1605,7 +1672,8 @@ emulator::Result FDD::load_state(const StateReader &r)
         {
             //A track is read from its offset even when its length is zero
             const uint64_t end = static_cast<uint64_t>(offset[i]) + (tsize[i] != 0 ? tsize[i] : 1);
-            if (end > alloc)
+            if (end > alloc || (m_strict_mfm && i < used &&
+                (tsize[i] != IBM_MFM_TRACK_BYTES || offset[i] != i*IBM_MFM_TRACK_BYTES)))
             {
                 if (i < used)
                 {
@@ -1667,6 +1735,7 @@ std::vector<DeviceFieldInfo> FDD::get_device_fields()
     r.push_back({"protected",   "1 if the image is write protected",    false});
     r.push_back({"selected",    "1 if the drive is selected",           false});
     r.push_back({"motor",       "1 if the motor is on",                 false});
+    r.push_back({"index",       "Index pulse",                         false});
     r.push_back({"led",         "1 if the activity led is on",          false});
     r.push_back({"track",       "Current track",                        false});
     r.push_back({"tracks",      "Tracks of the disk: the drive's, or more for a longer sector image (max_tracks)", false});
@@ -1709,7 +1778,8 @@ bool FDD::get_field(const std::string &field, unsigned int from, unsigned int to
 
     out.numeric = true;
     if (field == "loaded")      { out.values.push_back(loaded?1:0);         return true; }
-    if (field == "ready")       { out.values.push_back(is_ready()?1:0);     return true; }
+    if (field == "ready")       { out.values.push_back(is_ready() && (!m_external_motion || m_at_speed)); return true; }
+    if (field == "index")       { out.values.push_back(loaded && is_index()); return true; }
     if (field == "modified")    { out.values.push_back(m_modified?1:0);     return true; }
     if (field == "protected")   { out.values.push_back(write_protect?1:0);  return true; }
     if (field == "selected")    { out.values.push_back(is_selected()?1:0);  return true; }
@@ -1782,7 +1852,7 @@ bool FDD::get_field(const std::string &field, unsigned int from, unsigned int to
     if (field == "raw" || field == "marks")
     {
         const unsigned int t = image_track(track, side, false);
-        if (!loaded || track_mode != FDD_MODE_WHOLE_TRACK
+        if (!loaded || track_mode != FDD_MODE_WHOLE_TRACK || track < 0 || track >= tracks || side < 0 || side >= sides
             || t >= sizeof(track_indexes)/sizeof(track_indexes[0])) return false;
 
         if (field == "marks")

@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 word strobes to D59, SIS and not-ready IRQ on an empty drive.
+
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# FD0 empty. Hold and release D59, Specify, Recalibrate, spin on BR.
+COMMAND rom.set16(001000,012737,022,161054,012737,020,161076,005037,161076)
+COMMAND rom.set16(001020,012737,003,161072,012737,301,161072,012737,002,161072)
+COMMAND rom.set16(001042,012737,007,161072,012737,000,161072,000777)
+# SIS twice. Stop after the second ST0.
+COMMAND rom.set16(001100,012737,010,161072,013700,161072,013701,161072)
+COMMAND rom.set16(001116,012737,010,161072,013702,161072,000777)
+# Read sector 1, EOT 037, 512 bytes. Stop before the first result read.
+COMMAND rom.set16(001200,012737,003,161076,012737,106,161072,012737,000,161072,012737,000,161072)
+COMMAND rom.set16(001230,012737,000,161072,012737,001,161072,012737,002,161072)
+COMMAND rom.set16(001252,012737,037,161072,012737,005,161072,012737,377,161072,000777)
+COMMAND rom.set16(001300,013703,161073,013704,161072,013705,161072,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001056)
+LOG storage.fd_msr
+LOG storage.fd_cmd
+COMMAND cpu.tstep(_5000)
+LOG storage.ir1
+LOG storage.fd_sis
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.until(001130)
+LOG cpu.registers
+LOG storage.ir1
+LOG storage.fd_msr
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001274)
+COMMAND cpu.tstep(_2)
+LOG storage.fd_cmd
+LOG storage.fd_result
+LOG mapper.value16(161070,161073)
+LOG storage.ir1
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.tstep(1)
+LOG storage.ir1
+LOG mapper.value16(161072)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG storage.transfers
+LOG storage.tc
+LOG storage.unsupported
+LOG cpu.timeouts
+EXIT

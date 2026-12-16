@@ -29,6 +29,7 @@
 #include "headless/check_vm2_console.h"
 #include "headless/check_pk11_io.h"
 #include "headless/check_pk11_storage.h"
+#include "headless/check_pk11_fd.h"
 #include "headless/check_pk11_mmu.h"
 #include "headless/check_pk11_halt.h"
 #include "headless/check_pk11_bus.h"
@@ -1810,6 +1811,11 @@ int run_selftest(const std::string &work_path, const std::string &data_path,
     const bool storage_ok = pk11_storage_checks::check(message);
     if (!storage_ok) { std::cout << "FAIL pk11 storage: " << message << std::endl; failed++; }
     std::cout << "PK-11 storage:" << (storage_ok ? message + " - ok" : " FAILED") << std::endl;
+
+    message.clear();
+    const bool fd_ok = pk11_fd_checks::check(message);
+    if (!fd_ok) { std::cout << "FAIL pk11 D59: " << message << std::endl; failed++; }
+    std::cout << "PK-11 D59:" << (fd_ok ? message + " - ok" : " FAILED") << std::endl;
 
     message.clear();
     const bool mmu_ok = pk11_mmu_checks::check(message);

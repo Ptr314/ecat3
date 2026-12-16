@@ -1,0 +1,759 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: NEC µPD765A execution phases, rotating IBM tracks and DMA.
+
+#include "upd765.h"
+#include "fdd.h"
+#include "emulator/state.h"
+#include <algorithm>
+
+namespace {
+enum { EN=0x80, DE=0x20, Overrun=0x10, ND=4, NW=2, MA=1,
+       CM=0x40, DD=0x20, WC=0x10, SH=8, SN=4, BC=2, MD=1 };
+
+// A1 A1 A1 already shifted through the CCITT register.
+void put_crc(std::vector<uint8_t> &track, unsigned mark, unsigned n)
+{
+    uint16_t crc = 0xcdb4;
+    for (unsigned i = mark; i <= mark + n; ++i) {
+        crc ^= track[i] << 8;
+        for (unsigned b = 0; b < 8; ++b)
+            crc = (crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0);
+    }
+    track[mark+n+1] = crc >> 8;
+    track[mark+n+2] = crc & 255;
+}
+}
+
+void UPD765::connect(FDD *a, FDD *b, unsigned clocks_per_us, unsigned motor_ms)
+{
+    disk[0] = a;
+    disk[1] = b;
+    us = clocks_per_us;
+    turn = us * 200000;
+    spinup = us * 1000 * motor_ms;
+}
+
+void UPD765::power_on()
+{
+    d[0] = d[1] = Drive();
+    selected = side = 0;
+    timing = mode = 0;
+    running = slow_rate = false;
+    bytes_in = bytes_out = sectors_in = sectors_out = 0;
+    reset(true);
+    held = false;
+    restored();
+}
+
+void UPD765::select(unsigned drive, unsigned h, bool run, bool slow)
+{
+    selected = drive;
+    side = h;
+    slow_rate = slow;
+    running = run && drive < 2;
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!running || i != selected) {
+            d[i].spin = d[i].unload = 0;
+            ready(i);
+        } else if (!d[i].ready && !d[i].spin) d[i].spin = spinup;
+    }
+    if (phase == Execute && (!running || selected != active || h != (cmd[1] >> 2 & 1) ||
+        byte_time != (slow_rate ? 32 : 16) * us))
+        finish(0, 0, true);
+    restored();
+}
+
+void UPD765::reset(bool asserted)
+{
+    held = asserted;
+    if (!asserted) {
+        // NEC RESET: only a high RDY input generates the post-reset
+        // interrupt. Do not manufacture changes for offline drives.
+        for (unsigned i = 0; i < 2; ++i)
+            if (d[i].ready) enqueue(0xc0 | i, d[i].cylinder);
+        return;
+    }
+    phase = Idle;
+    delay = event = received = left = next = queued = 0;
+    mode &= 0xfe;
+    active = head = generation = byte_time = offset = length = size = index = sectors = comparison = 0;
+    terminal = fifo = data_irq = false;
+    std::fill_n(cmd, sizeof cmd, 0);
+    std::fill_n(res, sizeof res, 0);
+    std::fill_n(id, sizeof id, 0);
+    std::fill_n(sis, sizeof sis, 0);
+    for (auto &drive : d) drive.step = drive.unload = 0;
+    signal();
+}
+
+unsigned UPD765::busy() const
+{
+    unsigned bits = 0;
+    for (const auto &drive : d)
+        if (drive.step) bits |= 1u << (drive.unit & 3);
+    for (unsigned i = 0; i < queued; i += 2)
+        if (sis[i] & 0x20) bits |= 1u << (sis[i] & 3);
+    return bits;
+}
+
+unsigned UPD765::status() const
+{
+    if (held) return 0;
+    unsigned v = busy();
+    if (phase == Idle) return v | 0x80;
+    if (phase == Result) return v | 0xd0;
+    if (phase == Command) return v | (delay ? 0x10 : 0x90);
+    return v | 0x10 | ((mode & 1) ? 0x20 : 0) | (fifo ? (output() ? 0xc0 : 0x80) : 0);
+}
+
+void UPD765::signal()
+{
+    bus.interrupt(!held && (data_irq || fifo || (phase == Idle && queued)));
+}
+
+void UPD765::enqueue(unsigned st, unsigned pcn)
+{
+    // A bouncing READY cannot evict a completed seek.
+    if (queued == sizeof sis) {
+        unsigned i = 0;
+        while (i < queued && (sis[i] & 0x20)) i += 2;
+        if (i == queued) return;
+        std::move(sis+i+2, sis+queued, sis+i);
+        queued -= 2;
+    }
+    sis[queued++] = st;
+    sis[queued++] = pcn;
+    signal();
+}
+
+void UPD765::ready(unsigned i)
+{
+    Drive &v = d[i];
+    const bool level = running && selected == i && !v.spin && disk[i]->is_ready();
+    if (level != v.ready) {
+        v.ready = level;
+        if (!held && !(phase == Execute && active == i))
+            enqueue(0xc0 | i | (level ? 0 : 8), v.cylinder);
+    }
+}
+
+void UPD765::seek(unsigned i)
+{
+    Drive &v = d[i];
+    const bool present = disk[i]->is_ready();
+    if (present && v.cylinder != v.target) {
+        if (v.cylinder < v.target) ++v.cylinder;
+        else --v.cylinder;
+        if (v.cylinder != v.target) {
+            v.step = v.period;
+            return;
+        }
+    }
+    v.step = 0;
+    enqueue((present ? 0x20 : 0x68) | v.unit, v.cylinder);
+}
+
+void UPD765::schedule(Event what, unsigned ticks)
+{
+    event = what;
+    delay = std::max(1u, ticks);
+}
+
+unsigned UPD765::command_size() const
+{
+    switch (op()) {
+    case Read: case ReadDel: case Write: case WriteDel: case Track:
+    case Equal: case Low: case High: return 9;
+    case Format: return 6;
+    case Specify: case Seek: return 3;
+    case Sense: case Recal: case ReadID: return 2;
+    default: return 1;
+    }
+}
+
+uint8_t UPD765::peek() const
+{
+    if (phase == Result) return res[next];
+    if (fifo && output()) return bytes[index];
+    return 0;
+}
+
+uint8_t UPD765::read()
+{
+    const uint8_t value = peek();
+    if (phase == Result) {
+        data_irq = false;
+        ++next;
+        if (!--left) phase = Idle;
+        signal();
+    } else if (fifo && output()) transfer(value, false);
+    return value;
+}
+
+void UPD765::write(uint8_t value)
+{
+    if (held || phase == Result) return;
+    if (phase == Execute) {
+        if (fifo && !output()) transfer(value, false);
+        return;
+    }
+    if (delay) return;
+    if (phase == Idle) {
+        received = next = 0;
+        std::fill_n(cmd, sizeof cmd, 0);
+        phase = Command;
+        signal();
+    }
+    cmd[received++] = value;
+    schedule(Accept, us * 2);
+}
+
+void UPD765::result(unsigned count, bool irq)
+{
+    phase = count ? Result : Idle;
+    event = delay = next = 0;
+    left = count;
+    fifo = false;
+    data_irq = irq;
+    signal();
+}
+
+void UPD765::accept()
+{
+    if (received < command_size()) return;
+    std::fill_n(res, sizeof res, 0);
+    const unsigned unit = cmd[1] & 7;
+    const unsigned i = selected & 1;
+    Drive &v = d[i];
+    switch (op()) {
+    case Specify:
+        timing = cmd[1];
+        mode = cmd[2];
+        return result(0);
+    case Sense:
+        res[0] = unit | 8 | (v.cylinder ? 0 : 16) | (v.ready ? 32 : 0) |
+                 (disk[i]->is_protected() ? 64 : 0);
+        return result(1);
+    case SIS:
+        if (!queued) {
+            res[0] = 0x80;
+            return result(1);
+        }
+        res[0] = sis[0];
+        res[1] = sis[1];
+        queued -= 2;
+        std::move(sis + 2, sis + queued + 2, sis);
+        return result(2);
+    case Seek: case Recal:
+        // STEP and TRK0 operate even with RUN off during firmware discovery.
+        if (selected > 1 || (unit & 3) > 1 || v.step)
+            enqueue(0x68 | unit, v.cylinder);
+        else {
+            v.unit = unit;
+            v.target = op() == Seek ? cmd[2] : 0;
+            v.period = v.step = (16 - (timing >> 4)) * ms();
+            v.unload = 0;
+        }
+        return result(0);
+    default:
+        if (command_size() == 1) {
+            bus.unsupported_fd("fd-command");
+            res[0] = 0x80;
+            return result(1);
+        }
+    }
+
+    active = i;
+    head = side;
+    generation = disk[i]->get_generation();
+    byte_time = (slow_rate ? 32 : 16) * us;
+    phase = Execute;
+    index = size = length = offset = sectors = 0;
+    std::copy_n(cmd + 2, 4, id);
+    if (op() == Format) {
+        id[0] = v.cylinder;
+        id[1] = head;
+        id[2] = 1;
+        id[3] = cmd[2];
+    }
+    if (!running || !disk[i]->is_ready() || (unit & 3) > 1) return finish(0, 0, true);
+    if (v.step || head != unit >> 2) return finish(ND);
+    if (!(cmd[0] & 0x40)) {
+        bus.unsupported_fd("fd-fm");
+        return finish(MA | ND);
+    }
+    if (id[3] > 5 || (scanning() && cmd[8] != 1 && cmd[8] != 2)) return finish(ND);
+    if ((writing() || op() == Format) && disk[i]->is_protected()) return finish(NW);
+    const unsigned hlt = (mode >> 1) ? mode >> 1 : 128;
+    schedule(HeadLoad, v.spin + (v.unload ? 0 : hlt * 2 * ms()));
+    v.unload = 0;
+}
+
+void UPD765::finish(unsigned st1, unsigned st2, bool nr)
+{
+    res[1] |= st1;
+    res[2] |= st2;
+    res[0] = (cmd[1] & 3) | (head << 2);
+    if (nr || res[1] || (res[2] & ~SH)) res[0] |= 0x40;
+    if (nr) res[0] |= 8;
+    std::copy_n(id, 4, res + 3);
+    const unsigned hut = (timing & 15) ? timing & 15 : 16;
+    d[active].unload = nr ? 0 : hut * 16 * ms();
+    result(7, true);
+}
+
+// Plan a single ID/DAM encounter. A DSK is already a marked track in
+// the drive, so HFE, reformatted and synthetic tracks take the same path.
+void UPD765::search()
+{
+    Drive &v = d[active];
+    FDD &drive = *disk[active];
+    std::vector<uint8_t> track;
+    if (!drive.read_track(v.cylinder, head, track) || track.empty()) {
+        res[1] |= ND;
+        return schedule(Missing, turn * 2);
+    }
+    if (op() == Format) {
+        if (!cmd[3] || cmd[3] * ((128u << cmd[2]) + 62 + cmd[4]) + 146 > track.size() + cmd[4]) {
+            bus.unsupported_fd("fd-format-size");
+            return finish(ND);
+        }
+        size = length = cmd[3] * 4;
+        return schedule(Byte, 162 * byte_time);
+    }
+    std::vector<int> marks;
+    drive.read_track_marks(v.cylinder, head, marks);
+    std::vector<uint8_t> special(track.size());
+    for (int p : marks)
+        if (p >= 0 && size_t(p)+2 < track.size()) special[p+2] = 1;
+    dsk_tools::IbmTrackFields fields;
+    dsk_tools::ibm_track_fields(track.data(), track.size(), special.data(), true, fields);
+    const dsk_tools::IbmSectorField *match = nullptr;
+    unsigned wait = turn * 2, wrong = 0;
+    for (const auto &f : fields.sectors) {
+        if (op() != ReadID && op() != Track) {
+            if (f.sector != id[2] || f.side != id[1] || f.size_code != id[3]) continue;
+            if (f.track != id[0]) {
+                wrong = WC | (f.track == 255 ? BC : 0);
+                continue;
+            }
+        }
+        const unsigned angle = uint64_t(f.id_pos) * turn / track.size();
+        const unsigned delta = (angle + turn - v.angle) % turn;
+        if (delta < wait) {
+            match = &f;
+            wait = delta;
+        }
+    }
+    if (!match) {
+        res[1] |= ND | (fields.sectors.empty() ? MA : 0);
+        res[2] |= wrong;
+        return schedule(Missing, wait);
+    }
+
+    const auto &f = *match;
+    if (op() == Track || op() == ReadID) {
+        if (op() == Track && (f.track != id[0] || f.side != id[1] ||
+                              f.sector != id[2] || f.size_code != id[3])) res[1] |= ND;
+        id[0] = f.track;
+        id[1] = f.side;
+        id[2] = f.sector;
+        id[3] = f.size_code;
+    }
+    if (!f.id_crc_ok) res[1] |= DE;
+    if (op() == Track && !f.id_crc_ok) {
+        // The library cannot associate a data field with a damaged ID.
+        // Keep looking for the next one, bounded by one track.
+        if (++sectors >= cmd[6] || sectors >= fields.sectors.size()) return finish();
+        return schedule(Search, wait + 7 * byte_time);
+    }
+    if (op() == ReadID || !f.id_crc_ok) return schedule(Missing, wait + 7 * byte_time);
+    if (f.data_pos == dsk_tools::IBM_NO_DATA || f.size_code > 5) {
+        res[1] |= MA;
+        res[2] |= MD;
+        return schedule(Missing, wait + 7 * byte_time);
+    }
+    size = length = f.size();
+    if (!id[3] && !scanning() && cmd[8]) length = std::min(size, unsigned(cmd[8]));
+    offset = f.data_pos;
+    index = comparison = 0;
+    if (!writing()) {
+        std::copy_n(track.data()+offset+1, size, bytes);
+        if (f.deleted != (op() == ReadDel)) res[2] |= CM;
+        if (!f.data_crc_ok) {
+            res[1] |= DE;
+            res[2] |= DD;
+        }
+    }
+    schedule(Address, wait + (offset + 1 - f.id_pos) * byte_time);
+}
+
+void UPD765::found()
+{
+    if (op() != Track && (res[2] & CM) && (cmd[0] & 0x20)) {
+        res[1] = res[2] = 0;
+        return advance(false);
+    }
+    schedule(Byte, byte_time);
+}
+
+void UPD765::request()
+{
+    if (fifo) return finish(Overrun);
+    if (mode & 1) {
+        fifo = true;
+        signal();
+        return schedule(Byte, byte_time);
+    }
+    uint8_t value = output() ? bytes[index] : 0;
+    bool tc = false;
+    if (!bus.dma(output(), value, tc)) return finish(Overrun);
+    transfer(value, tc);
+}
+
+void UPD765::transfer(uint8_t value, bool tc)
+{
+    const unsigned remaining = fifo ? delay : byte_time;
+    if (fifo) {
+        fifo = false;
+        signal();
+    }
+    if (output()) ++bytes_out;
+    else {
+        ++bytes_in;
+        if (!scanning()) bytes[index] = value;
+        else if (!comparison && value != 255 && bytes[index] != 255 && value != bytes[index])
+            comparison = bytes[index] < value ? 1 : 2;
+    }
+    ++index;
+    if (op() == Format) {
+        if (tc && index < length) return finish(Overrun);
+        if (index == length) return schedule(EndFormat, turn - d[active].angle);
+        const unsigned gap = (index % 4) ? 0 : (128u << cmd[2]) + 58 + cmd[4];
+        return schedule(Byte, remaining + gap * byte_time);
+    }
+    if (index < length && !tc) return schedule(Byte, remaining);
+    // TC or DTL may end the host transfer early. Finish the magnetic
+    // field before committing it, including the zero-filled write tail.
+    if (index < size && !scanning()) {
+        if (writing()) std::fill(bytes+index, bytes+size, 0);
+        schedule(Tail, (size-index) * byte_time);
+        terminal = tc;
+    } else complete(tc);
+}
+
+bool UPD765::commit()
+{
+    FDD &drive = *disk[active];
+    std::vector<uint8_t> track;
+    const unsigned c = d[active].cylinder;
+    if (drive.is_protected() || !drive.read_track(c, head, track) ||
+        uint64_t(offset)+size+3 > track.size() || offset < 3) return false;
+    track[offset] = op() == WriteDel ? 0xf8 : 0xfb;
+    std::copy_n(bytes, size, track.data()+offset+1);
+    put_crc(track, offset, size);
+    return drive.write_track(c, head, track);
+}
+
+bool UPD765::format()
+{
+    FDD &drive = *disk[active];
+    const unsigned c = d[active].cylinder;
+    std::vector<uint8_t> track, special;
+    if (drive.is_protected() || !drive.read_track(c, head, track)) return false;
+    dsk_tools::IbmTrackFormat fmt;
+    fmt.track_bytes = int(track.size());
+    fmt.sectors = cmd[3];
+    fmt.sector_size = 128 << cmd[2];
+    fmt.gaps.index_mark = true;
+    fmt.gaps.gap3 = cmd[4];
+    std::vector<uint8_t> flat(fmt.sectors * fmt.sector_size, cmd[5]);
+    if (!dsk_tools::ibm_format_track(fmt, c, head, flat.data(), 0, track, special)) return false;
+    dsk_tools::IbmTrackFields fields;
+    dsk_tools::ibm_track_fields(track.data(), track.size(), special.data(), true, fields);
+    if (fields.sectors.size() != cmd[3]) return false;
+    std::vector<int> marks;
+    for (unsigned p = 0; p < special.size(); ++p)
+        if (special[p] && (!p || !special[p-1])) marks.push_back(p);
+    unsigned j = 0;
+    for (const auto &f : fields.sectors) {
+        std::copy_n(bytes+j, 4, id);
+        if (id[3] != cmd[2]) return false;
+        std::copy_n(id, 4, track.data()+f.id_pos+1);
+        put_crc(track, f.id_pos, 4);
+        j += 4;
+    }
+    if (!drive.write_track(c, head, track)) return false;
+    drive.write_track_marks(c, head, marks);
+    sectors_in += cmd[3];
+    ++id[2];
+    return true;
+}
+
+void UPD765::complete(bool tc)
+{
+    ++sectors;
+    if (writing()) {
+        if (!commit()) return finish(NW);
+        ++sectors_in;
+    } else ++sectors_out;
+    if (op() == Track) {
+        if (tc || sectors >= cmd[6]) return finish();
+        ++id[2];
+        return search();
+    }
+    if (res[1] || res[2]) return finish();
+    if (scanning()) {
+        if (!comparison) return finish(0, SH);
+        if ((op() == Low && comparison == 1) || (op() == High && comparison == 2)) return finish();
+        if (tc || id[2] + cmd[8] > cmd[6]) return finish(0, SN);
+    }
+    advance(tc);
+}
+
+void UPD765::advance(bool stop)
+{
+    // NEC table 6: after TC the result names the next logical ID.
+    const unsigned step = scanning() ? cmd[8] : 1;
+    if (id[2] == cmd[6] || (scanning() && id[2]+step > cmd[6])) {
+        id[2] = 1;
+        const bool mt = cmd[0] & 0x80;
+        if (mt) {
+            id[1] ^= 1;
+            head ^= 1;
+        }
+        if (!mt || !head) {
+            ++id[0];
+            return finish(stop ? 0 : EN);
+        }
+    } else id[2] += step;
+    if (stop) return finish();
+    search();
+}
+
+void UPD765::tick()
+{
+    const unsigned action = event;
+    event = None;
+    switch (action) {
+    case Accept: return accept();
+    case HeadLoad:
+        if (op() == Track || op() == Format) return schedule(Search, turn - d[active].angle);
+        return search();
+    case Search: return search();
+    case Missing: return finish();
+    case Address: return found();
+    case Byte: return request();
+    case Tail: return complete(terminal);
+    case EndFormat:
+        if (!format()) {
+            bus.unsupported_fd("fd-format-layout");
+            return finish(ND);
+        }
+        return finish();
+    }
+}
+
+void UPD765::clock(unsigned clocks)
+{
+    if (!running && !delay && !d[0].step && !d[1].step) return;
+    while (clocks) {
+        if (phase == Execute) {
+            FDD *drive = disk[active];
+            if (!drive->is_ready() || drive->get_generation() != generation) finish(0, 0, true);
+            else if ((writing() || op() == Format) && drive->is_protected()) finish(NW);
+        }
+        unsigned dt = clocks;
+        if (delay) dt = std::min(dt, delay);
+        for (auto &v : d) {
+            if (v.step) dt = std::min(dt, v.step);
+            if (v.spin) dt = std::min(dt, v.spin);
+        }
+        clocks -= dt;
+        for (unsigned i = 0; i < 2; ++i) {
+            Drive &v = d[i];
+            if (running && selected == i) {
+                v.angle = (v.angle + uint64_t(dt)) % turn;
+                if (v.spin) v.spin -= dt;
+                ready(i);
+            }
+            if (v.unload) v.unload -= std::min(dt, v.unload);
+            if (v.step && !(v.step -= dt)) seek(i);
+        }
+        if (delay && !(delay -= dt)) tick();
+    }
+    restored();
+}
+
+void UPD765::restored()
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        const Drive &v = d[i];
+        const unsigned h = phase == Execute && active == i ? head : side;
+        disk[i]->motion(v.cylinder, h, uint64_t(v.angle) * IBM_MFM_TRACK_BYTES / turn,
+                        v.ready, v.ready && v.angle < us * 2000);
+    }
+}
+
+void UPD765::fields(std::vector<DeviceFieldInfo> &list) const
+{
+    list.push_back({"fd_msr", "D59 main status", false});
+    list.push_back({"fd_cmd", "Command and parameters", false});
+    list.push_back({"fd_result", "ST0 ST1 ST2 CHRN or short result", false});
+    list.push_back({"fd_id", "Current C H R N", false});
+    list.push_back({"fd_sis", "SIS byte count followed by ST0/PCN pairs", false});
+    list.push_back({"fd_phase", "Phase, event, clocks left, received, result bytes left, FIFO, byte, length", false});
+    list.push_back({"fd_motion", "Cylinder, angle, spin, step, ready per drive in CPU clocks", false});
+    list.push_back({"fd_counts", "Bytes and sectors from disk, bytes and sectors to disk", false});
+}
+
+bool UPD765::field(const std::string &name, DeviceFieldValue &out) const
+{
+    out.width = 8;
+    if (name == "fd_msr") out.values = {status()};
+    else if (name == "fd_cmd") out.values.assign(cmd, cmd+sizeof cmd);
+    else if (name == "fd_result") out.values.assign(res, res+sizeof res);
+    else if (name == "fd_id") out.values.assign(id, id+sizeof id);
+    else if (name == "fd_sis") {
+        out.values = {queued};
+        out.values.insert(out.values.end(), sis, sis+queued);
+    } else {
+        out.width = 32;
+        if (name == "fd_phase") out.values = {phase,event,delay,received,left,fifo,index,length};
+        else if (name == "fd_motion")
+            for (const auto &v : d)
+                out.values.insert(out.values.end(), {v.cylinder,v.angle,v.spin,v.step,v.ready});
+        else if (name == "fd_counts") out.values = {bytes_out,sectors_out,bytes_in,sectors_in};
+        else return false;
+    }
+    return true;
+}
+
+void UPD765::save(StateWriter &w) const
+{
+    w.n("selected", selected);
+    w.n("side", side);
+    w.n("phase", phase);
+    w.n("event", event);
+    w.n("delay", delay);
+    w.n("received", received);
+    w.n("left", left);
+    w.n("next", next);
+    w.n("timing", timing);
+    w.n("mode", mode);
+    w.n("queued", queued);
+    w.n("active", active);
+    w.n("head", head);
+    w.n("generation", generation);
+    w.n("byte_time", byte_time);
+    w.n("offset", offset);
+    w.n("length", length);
+    w.n("size", size);
+    w.n("index", index);
+    w.n("sectors", sectors);
+    w.n("comparison", comparison);
+    w.n("bytes_in", bytes_in);
+    w.n("bytes_out", bytes_out);
+    w.n("sectors_in", sectors_in);
+    w.n("sectors_out", sectors_out);
+    w.b("running", running);
+    w.b("slow_rate", slow_rate);
+    w.b("held", held);
+    w.b("data_irq", data_irq);
+    w.b("fifo", fifo);
+    w.b("terminal", terminal);
+    w.array("cmd", cmd, sizeof cmd);
+    w.array("id", id, sizeof id);
+    w.array("res", res, sizeof res);
+    w.array("sis", sis, sizeof sis);
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto &v = d[i];
+        w.n_at("cylinder", i, v.cylinder);
+        w.n_at("angle", i, v.angle);
+        w.n_at("spin", i, v.spin);
+        w.n_at("unload", i, v.unload);
+        w.n_at("step", i, v.step);
+        w.n_at("period", i, v.period);
+        w.n_at("target", i, v.target);
+        w.n_at("unit", i, v.unit);
+        w.b(i ? "ready1" : "ready0", v.ready);
+    }
+    if (phase == Execute && size) w.hex("sector", bytes, size);
+}
+
+bool UPD765::load(const StateReader &r)
+{
+    r.u("selected", selected);
+    r.u("side", side);
+    r.u("phase", phase);
+    r.u("event", event);
+    r.u("delay", delay);
+    r.u("received", received);
+    r.u("left", left);
+    r.u("next", next);
+    r.u("timing", timing);
+    r.u("mode", mode);
+    r.u("queued", queued);
+    r.u("active", active);
+    r.u("head", head);
+    r.u("generation", generation);
+    r.u("byte_time", byte_time);
+    r.u("offset", offset);
+    r.u("length", length);
+    r.u("size", size);
+    r.u("index", index);
+    r.u("sectors", sectors);
+    r.u("comparison", comparison);
+    r.u("bytes_in", bytes_in);
+    r.u("bytes_out", bytes_out);
+    r.u("sectors_in", sectors_in);
+    r.u("sectors_out", sectors_out);
+    r.b("running", running);
+    r.b("slow_rate", slow_rate);
+    r.b("held", held);
+    r.b("data_irq", data_irq);
+    r.b("fifo", fifo);
+    r.b("terminal", terminal);
+    r.array("cmd", cmd, sizeof cmd);
+    r.array("id", id, sizeof id);
+    r.array("res", res, sizeof res);
+    r.array("sis", sis, sizeof sis);
+    for (unsigned i = 0; i < 2; ++i) {
+        auto &v = d[i];
+        r.u_at("cylinder", i, v.cylinder);
+        r.u_at("angle", i, v.angle);
+        r.u_at("spin", i, v.spin);
+        r.u_at("unload", i, v.unload);
+        r.u_at("step", i, v.step);
+        r.u_at("period", i, v.period);
+        r.u_at("target", i, v.target);
+        r.u_at("unit", i, v.unit);
+        r.b(i ? "ready1" : "ready0", v.ready);
+        if (v.angle >= turn || v.cylinder > 255 || v.target > 255 || v.unit > 7 ||
+            v.spin > spinup || v.period > 32000 * us || v.step > v.period || v.unload > 512000 * us) return false;
+    }
+    if (selected > 2 || (running && selected > 1) || side > 1 || active > 1 || head > 1 || phase > Result ||
+        event > EndFormat || bool(delay) != bool(event) || delay > spinup + 3*turn ||
+        queued > sizeof sis || (queued & 1) || received > command_size() ||
+        next > sizeof res || left > sizeof res - next || (phase == Result) != (left != 0) ||
+        (phase == Command && (!received || (received == command_size() && !delay))) ||
+        (phase != Execute && (fifo || event > Accept)) || (event == Accept && phase != Command) ||
+        (held && phase != Idle) || length > size || size > sizeof bytes || index > length)
+        return false;
+    if (phase == Execute) {
+        if (received != command_size() || !running || selected != active || event < HeadLoad ||
+            (byte_time != 16*us && byte_time != 32*us) ||
+            !(output() || writing() || scanning() || op() == Format || op() == ReadID) ||
+            (op() == Format && (cmd[2] > 5 || (size && size != 4u * cmd[3]))) ||
+            (event == Search && op() != Track && op() != Format) ||
+            (event == Byte && op() == ReadID) || comparison > 2 ||
+            (event == Byte && index >= length) || (fifo && event != Byte) ||
+            (event == EndFormat && (op() != Format || !size || index != size)) ||
+            (event == Tail && (!size || op() == Format)) ||
+            (event == Address && (!size || index || op() == Format)) ||
+            (size && !r.hex("sector", bytes, size))) return false;
+    }
+    return r.ok();
+}

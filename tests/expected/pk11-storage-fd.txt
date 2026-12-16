@@ -1,0 +1,18 @@
+[storage.fd_msr] &020
+[storage.fd_cmd] &007 &000 &000 &000 &000 &000 &000 &000 &000
+[storage.ir1] &000001
+[storage.fd_sis] &002 &150 &000
+[cpu.registers] R0=000150 R1=000000 R2=000200 R3=000000 R4=000000 R5=000000 SP=000000 PC=001130 PSW=000200
+[storage.ir1] &000000
+[storage.fd_msr] &200
+[storage.fd_cmd] &106 &000 &000 &000 &001 &002 &037 &005 &377
+[storage.fd_result] &110 &000 &000 &000 &000 &001 &002
+[mapper.value16] &161070: &000320 &000110
+[storage.ir1] &000001
+[storage.ir1] &000000
+[mapper.value16] &161072: &000000
+[cpu.registers] R0=000150 R1=000000 R2=000200 R3=000110 R4=000000 R5=000000 SP=000000 PC=001314 PSW=000204
+[storage.transfers] &00000000000 &00000000000 &00000000000 &00000000000
+[storage.tc] &00000000000
+[storage.unsupported] &00000000000
+[cpu.timeouts] &000000

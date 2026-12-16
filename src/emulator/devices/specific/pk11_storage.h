@@ -6,11 +6,16 @@
 #pragma once
 
 #include "emulator/core.h"
+#include "emulator/devices/common/upd765.h"
 
-class PK11Storage : public AddressableDevice
+class PK11Storage : public AddressableDevice, private UPD765::Bus
 {
 public:
     PK11Storage(InterfaceManager *im, EmulatorConfigDevice *cd);
+    emulator::Result load_config(SystemData *sd) override;
+    emulator::Result wiring_complete() override;
+    void clock(unsigned counter) override { fdc.clock(counter); }
+    void state_restored() override;
     void reset(bool cold) override;
     bool byte_wide() const override { return true; }
     unsigned get_direct(unsigned a) override;
@@ -34,6 +39,12 @@ public:
     emulator::Result load_state(const StateReader &r) override;
 
 private:
+    UPD765 fdc;
+    FDD *fd[2] = {};
+    bool dma(bool to_memory, uint8_t &data, bool &end) override;
+    void interrupt(bool level) override { fd_irq(level); }
+    unsigned fd_unsupported = 0;
+    void unsupported_fd(const char *reason) override { ++fd_unsupported; note_unsupported(reason); }
     Interface irq, select, side, motor;
     uint8_t ram[2048] = {};
     unsigned pos = 0, sdh = 0, cnt = 0;

@@ -171,6 +171,14 @@ functional logic; USER capture/HALT aggregation and bus timing follow later.
 
 ## Devices
 
+The optional `fdd` setting `strict_mfm = 1` uses full cylinders and a
+uniform sector grid on DSK import. Only the PK-11 profile enables it.
+An export which would lose CHRN, deleted marks or CRC errors fails
+before opening the file. HFE and the live state retain these fields.
+The embedded `UPD765` calls `FDD::motion` to publish position, INDEX
+and spin-up state. Its DMA callback only transfers a byte via the
+board's own controller, with no access to main RAM.
+
 **Reserved device names:** Every config MUST have a device named `"cpu"` and one named `"mapper"`. The emulator also looks up `"display"` and `"keyboard"` by name. These four names are hardcoded in `Emulator`; everything else is found by class (`find_devices_by_class()`): the drives (`fdd`), the tape (`tape`), the audio outputs the volume control reaches (`sound`, set by `GenericSound`). `"cpu"` is the *master* processor — its frequency is the machine's time base (`clock_counter`, script delays, `WAIT`) — and `"mapper"` is the default address space a processor gets. A machine may declare more processors; see Clock domains below.
 
 - **`_FFFF`** (`(unsigned int)(-1)` from `utils.h`): Represents "all bits set / no device responded / high-impedance". Returned by `MemoryMapper::read()` on miss; initial value of all interfaces; broadcast by `MODE_OFF` interfaces.

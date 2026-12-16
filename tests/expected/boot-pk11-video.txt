@@ -13,7 +13,7 @@
 [mmu.value16] &012700: &023740
 [mmu.value16] &013000: &000046 &000006
 [mmu.value16] &013000: &000004 &000006
-[mmu.ur] $0060 $0080 $00A0 $00C0 $0020 $0040 $0000 $0000
+[mmu.ur] $0060 $0080 $00A0 $00E0 $0020 $0040 $0000 $0000
 [display.clut] $1C18 $0307
 [display.line_crc] $BCAFE5F4 $BCAFE5F4
 [display.unsupported] $00000000

@@ -4,21 +4,60 @@
 // Description: PK-11/16 P10-P12 buffer port, address counter and disk selection.
 
 #include "pk11_storage.h"
+#include "emulator/devices/common/fdd.h"
 #include "emulator/state.h"
+#include "emulator/utils.h"
 #include <algorithm>
 
 namespace {
 // Offsets from 161040. P10 has no A0 input.
-enum { BUF = 0, SDH = 014, CSR = 016, FD_CNT = 036 };
+enum { BUF = 0, SDH = 014, CSR = 016, FD_MSR = 030, FD_DATA = 032, FD_CNT = 036 };
 }
 
 PK11Storage::PK11Storage(InterfaceManager *im, EmulatorConfigDevice *cd)
-    : AddressableDevice(im, cd), irq(this, im, 1, "irq", MODE_W),
+    : AddressableDevice(im, cd), fdc(*this), irq(this, im, 1, "irq", MODE_W),
       select(this, im, 2, "select", MODE_W), side(this, im, 1, "side", MODE_W),
       motor(this, im, 1, "motor_on", MODE_W)
 {
     can_read = can_write = true;
     addresable_size = 040;
+}
+
+emulator::Result PK11Storage::load_config(SystemData *sd)
+{
+    auto r = AddressableDevice::load_config(sd);
+    if (!r) return r;
+    const auto a = cd->get_parameter("fd0", false).value;
+    const auto b = cd->get_parameter("fd1", false).value;
+    if (a.empty() && b.empty()) return r; // bare buffer test fixture
+    fd[0] = dynamic_cast<FDD*>(im->dm->get_device_by_name(a, false));
+    fd[1] = dynamic_cast<FDD*>(im->dm->get_device_by_name(b, false));
+    const unsigned spin = read_confg_value(cd, "spinup_ms", false, 300u);
+    if (!fd[0] || !fd[1] || fd[0] == fd[1] || !spin || spin > 5000 ||
+        m_system_clock != 8000000 || clock_miltiplier != 1 || clock_divider != 1)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            "pk11-storage: expected two drives, 1..5000 ms spinup and 8 MHz (1:1)");
+    fdc.connect(fd[0], fd[1], m_system_clock / 1000000, spin);
+    m_clocked = true;
+    return r;
+}
+
+emulator::Result PK11Storage::wiring_complete()
+{
+    for (auto *f : fd)
+        if (f && (!f->strict_mfm() || f->models_change()))
+            return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                "pk11-storage: expected strict_mfm drives without change_time");
+    return AddressableDevice::wiring_complete();
+}
+
+bool PK11Storage::dma(bool to_memory, uint8_t &data, bool &end)
+{
+    if (to_memory == cpu_read) return false;
+    const Ack grant = fd_drq(true, data);
+    fd_drq(false, data);
+    end = grant == TerminalCount;
+    return grant != NoAck;
 }
 
 void PK11Storage::select_drive()
@@ -28,6 +67,7 @@ void PK11Storage::select_drive()
     if (!(sdh & 020)) motor.change(1);
     select.change(drive());
     if (sdh & 020) motor.change(0);
+    if (fd[0]) fdc.select(drive(), sdh & 1, sdh & 020, sdh & 2);
 }
 
 void PK11Storage::reset(bool cold)
@@ -36,7 +76,9 @@ void PK11Storage::reset(bool cold)
     if (!cold) return; // INIT does not drive FD.CNT or DCLO.
     std::fill(ram, ram + sizeof ram, 0);
     pos = sdh = cnt = reads = writes = dacks = tc = bcs = 0;
+    fd_unsupported = 0;
     cpu_read = drq = bdrq = irq_fd = irq_hd = false;
+    if (fd[0]) fdc.power_on();
     select_drive();
     irq.change(0);
 }
@@ -110,6 +152,8 @@ unsigned PK11Storage::get_direct(unsigned a)
     switch (a & ~1u) {
     case BUF: return cpu_read ? ram[pos] : 0;
     case SDH: return sdh;
+    case FD_MSR: return fd[0] ? fdc.status() : 0;
+    case FD_DATA: return fd[0] ? fdc.peek() : 0;
     default: return 0;
     }
 }
@@ -128,6 +172,8 @@ unsigned PK11Storage::get_value(unsigned a)
         cpu_read = true;
         hd_irq(false);
         break;
+    case FD_MSR: break;
+    case FD_DATA: return fd[0] ? fdc.read() : 0;
     case 034: case FD_CNT: break; // no D59 read select at 161074-77
     default: note_unsupported("disk-register-read"); break;
     }
@@ -157,14 +203,21 @@ void PK11Storage::set_value(unsigned a, unsigned v, bool force)
         hd_irq(false);
         note_unsupported("hd-command");
         break;
-    case FD_CNT:
+    case FD_MSR: break;
+    case FD_DATA:
+        if (fd[0]) fdc.write(db);
+        break;
+    case FD_CNT: {
+        const bool changed = (cnt ^ db) & 020;
         cnt = db & 023;
+        if (fd[0] && changed) fdc.reset(db & 020);
         pos = (cnt & 3) << 9;
         if (cnt & 020) {
             drq = false;
             fd_irq(false);
         }
         break;
+    }
     case 034: break;
     default: note_unsupported("disk-register-write"); break;
     }
@@ -173,6 +226,8 @@ void PK11Storage::set_value(unsigned a, unsigned v, bool force)
 std::vector<DeviceFieldInfo> PK11Storage::get_device_fields()
 {
     auto f = AddressableDevice::get_device_fields();
+    if (fd[0]) fdc.fields(f);
+    f.push_back({"fd_unsupported", "Unsupported D59 operations only", false});
     f.push_back({"sdh", "Size, drive and head register", false});
     f.push_back({"fd_cnt", "Page preset and D59 reset", false});
     f.push_back({"selection", "FD0/FD1/HD (0/1/2), head, low density, RUN, HD sector bytes, ECC", false});
@@ -217,7 +272,13 @@ bool PK11Storage::get_field(const std::string &field, unsigned from, unsigned to
     else if (field == "drq") out.values = {drq, bdrq};
     else if (field == "tc") { out.width = 32; out.values = {tc}; }
     else if (field == "transfers") { out.width = 32; out.values = {reads, writes, dacks, bcs}; }
-    else return AddressableDevice::get_field(field, from, to, out);
+    else if (field == "fd_unsupported") { out.width = 32; out.values = {fd_unsupported}; }
+    else if (fd[0] && fdc.field(field, out)) return true;
+    else {
+        out.numeric = false;
+        out.width = 0;
+        return AddressableDevice::get_field(field, from, to, out);
+    }
     return true;
 }
 
@@ -238,6 +299,12 @@ void PK11Storage::save_state(StateWriter &w)
     w.n("dacks", dacks);
     w.n("bcs", bcs);
     w.n("tc", tc);
+    if (fd[0]) {
+        w.n("fd_unsupported", fd_unsupported);
+        w.push("fd");
+        fdc.save(w);
+        w.pop();
+    }
 }
 
 emulator::Result PK11Storage::load_state(const StateReader &r)
@@ -261,7 +328,16 @@ emulator::Result PK11Storage::load_state(const StateReader &r)
         || ((cnt & 020) && (irq_fd || drq)) || irq.value != unsigned(irq_fd || irq_hd)
         || select.value != drive() || side.value != !(sdh & 1) || motor.value != !(sdh & 020))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid PK-11 disk buffer state");
+    r.u("fd_unsupported", fd_unsupported);
+    if (fd[0] && !fdc.load(r.sub("fd")))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid D59 state");
     return emulator::Result::ok();
+}
+
+void PK11Storage::state_restored()
+{
+    AddressableDevice::state_restored();
+    if (fd[0]) fdc.restored();
 }
 
 ComputerDevice *create_pk11_storage(InterfaceManager *im, EmulatorConfigDevice *cd)

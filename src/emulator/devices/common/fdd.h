@@ -48,6 +48,9 @@ private:
     // than that may grow it (max_tracks: MK-DOS lays out 81-83 tracks)
     int m_config_tracks = 0;
     int m_max_tracks = 0;
+    bool m_strict_mfm = false;
+    bool m_external_motion = false, m_at_speed = false, m_index = false;
+    bool flat_mfm_lossless();
 
     Interface i_select;
     Interface i_side;
@@ -135,6 +138,10 @@ public:
 
     bool is_selected();
     bool is_protected();
+    bool strict_mfm() const { return m_strict_mfm; }
+    // A controller which schedules STEP and INDEX publishes the current
+    // head position here. No second clock or delay in the drive.
+    void motion(int cylinder, int head, int byte, bool at_speed, bool index);
     bool is_index();
     bool is_track_00();
     bool is_led_on();
