@@ -218,6 +218,12 @@ protected:
     // device that does not know better, as speaker
     bool m_self_volatile = true;
     void sound_changed() { m_level_dirty = true; }
+    // Keep an interval of constant input from spilling into the next sample.
+    unsigned sample_span(unsigned clocks) const {
+        if (!m_pipeline || m_counts_per_sample <= m_counter) return clocks;
+        const uint64_t left = (m_counts_per_sample - m_counter + 255) >> 8;
+        return left < clocks ? unsigned(left) : clocks;
+    }
     void init_sound(unsigned int clock_freq);
     virtual int16_t calc_sound_value() = 0;
 

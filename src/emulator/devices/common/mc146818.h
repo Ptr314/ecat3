@@ -21,6 +21,7 @@ private:
     bool m_running = true;
     void interface_callback(unsigned id, unsigned value, unsigned old) override;
     unsigned int m_register_step = 2;
+    bool m_continuous_divider = false;
     unsigned int m_sqw_edges = 0;
     unsigned int m_reads = 0, m_writes = 0;
 

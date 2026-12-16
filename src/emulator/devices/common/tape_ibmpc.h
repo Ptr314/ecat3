@@ -219,7 +219,12 @@ namespace ibmpc_tape
             if (bit) {
                 if (m_ones++ == 0) m_run_start = m_rec_bits;
             } else {
-                if (m_ones >= NEXT_LEADER) {
+                // Stopping the PIT between back-to-back records can cut
+                // one half-wave short. Accept one missing bit only directly
+                // after a whole block, never inside a long FF payload.
+                const bool short_leader = m_ones == NEXT_LEADER - 1 &&
+                    m_run_start >= (1 + BLOCK)*8 && (m_run_start - 8) % (BLOCK*8) == 0;
+                if (m_ones >= NEXT_LEADER || short_leader) {
                     // The BIOS writes the next record straight after the
                     // trailer, with no pause to end this one: the record is
                     // cut after the last block that ends where the run began,

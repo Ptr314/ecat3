@@ -12,7 +12,8 @@ LOG display.mode
 LOG pic.imr
 KEY 100,200,f1
 WAIT 500
-TYPE "game1"
+# IRQ6: 65536 / 1250000 = 52,4288 мс. И нажатие, и пауза должны попасть под опрос.
+TYPE "game1", 100, 120
 WAIT 300
 KEY 100,200,ret
 WAIT 1000

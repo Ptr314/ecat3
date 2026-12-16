@@ -31,7 +31,25 @@ VDPINI, пробу банков, PARTBL, две CRC и карту до выде�
 равными 0 и 3 CLC до опроса. [Время и сверка с В1](cpu-timing.md#пк-1116-и-окна-dram).
 
 D16 и D24 получают 1/4 частоты CPU, выходы D16 идут на GATE D24, OUT1
-также на общий такт D17. Моменты фронтов и звук предстоит проверить в S12.
+также на общий такт D17. Оба ПИТ тактирует `pitclk` типа `i8253-clock`.
+`sound` получает длительности уровней через `clock_feed`. Без динамика
+фронты D16 и D24, состояние GATE и передача ВВ51 остаются прежними.
+При p=0 от D55 первый спад ~X2 на T=4, следующие через 8T.
+На границе завершается интеграл старого уровня, D24 считает со старым GATE,
+затем D16 меняет GATE и тактирует ВВ51. При падении GATE в режимах 2/3
+OUT сразу становится высоким, при росте загрузка идёт на следующем спаде CLK.
+Фаза не обнуляется при INIT. Расчёт относится к цифровой модели без задержек
+распространения. Три входа `speaker.mixer` равновесны, постоянную составляющую
+снимает штатный фильтр. `sound.area` доступен и при `--no-sound`.
+
+ВВ51 в режиме 316/005 передаёт 11 бит по 16 тактов. При делителе 13 это
+9152 CLC от загрузки сдвигового регистра до выдачи байта. IR3 означает
+свободный буфер при разрешении передачи, IR2 держится до чтения данных.
+`pk11-loop.ext` замыкает байтовые линии только на стенде. Выборка отдельных
+битов RxD и аналоговые уровни последовательного разъёма не моделируются.
+
+У RTC `continuous_divider = 1` сохраняет старшие разряды при смене RS.
+SQW поступает на IR5 независимо от чтения C и разрешения PIE.
 PC0 запускает RTC через `kick`. Модель принимает первый рост после сброса
 без батареи и сохраняет ход часов при следующих импульсах. Время RC не измерено.
 `pk11-d25` нужен для команд сенсорного режима ВВ79, очистки, EOI и адреса
@@ -130,7 +148,7 @@ WAIT группа проверяет время от повторного чте
 
 - **The Поиск-1 follows MAME (`src/mame/pc/poisk1.cpp`) except for the video memory**: it is the top 32 KB of the board RAM (shared with the processor, hence the wait states), not a separate buffer - but seen by the processor only through the B8000 window (`poisk-vram`), never at its own address. The 1991 BIOS sizes the RAM by probing 16 KB blocks up to the first gap; with the top 32 KB mapped it reported them as free and DOS put COMMAND.COM into the screen. CGA ports and writes to B8000-BBFFF trap through NMI (`poisk-trap`), and the BIOS draws text itself. The floppy cartridge B504 is a КР1818ВГ93 at C0h-C3h plus `poisk-fdc-control` at C4h (drive/motor/side, MR on D6 - a Restore when it goes high, which the ROM waits for; a read of C4h runs the controller to DRQ/INTRQ; a write to C6h restarts the motor one-shot, bit 0 of C6h reads 1 once it has run out). The factory driver ROM waits ~0.25 s for the motor before every operation on A: (its "motor already on" test compares with the drive number, 0 for A:), which is why DOS boots in about a minute; `Poisk-1-fdd302.ext` carries the Moscow v3.02 ROM, which waits only after the one-shot ran out. The factory BIOS INT 16h decrements AH in place and returns it changed for an unknown function, so a program probing for the AT keyboard with `AX=11FFh` (Volkov Commander 4.99) decides it is there and then polls functions 10h/11h that do nothing - an incompatibility of the real BIOS, not of the emulator. `LOG cpu.history` lists the last 256 linear addresses on the 8088 too.
 - **A 20-bit address space needs `address_bits = _20` on the mapper**: the page table is sized from it, and an address above it takes the linear scan.
-- **The cassette is the IBM PC one** (`encoding = ibmpc`, `tape_ibmpc.h`): a bit is one period of the square wave of PIT channel 2 (1184 counts for a 1, 592 for a 0), written to tape from `pit.output[2]` and read back on port 62h bit 4. The BIOS times the halves with channel 0, which is what found two faults of the shared `i8253`: a latch command kept only the low byte (the high byte read was stale), and a count written to a running mode 2/3 channel restarted it and flipped OUT, so every bit got a spurious edge (the write path rewrites channel 2 after each edge). Both are fixed for every machine; the regression suite passed unchanged. A `.cas` is the PCE format - the record's bytes with the leader as FFh and the sync bit as FEh. The BIOS writes records back to back with no pause, so the decoder recognises the next record by its leader: a run of 2080 ones (32 of the trailer + 2048), longer than any block of FFh bytes can give. A `.cas` that does not start with a leader is a bare file (digitised cassettes are often kept so, `TETRIS.CAS`): the loader wraps it into a header (A5h, the file name as is - the BIOS compares it byte for byte, capitals included) and a data record. The BIOS menu runs a loaded file on Enter only; any other key returns to the menu
+- **The cassette is the IBM PC one** (`encoding = ibmpc`, `tape_ibmpc.h`): a bit is one period of the square wave of PIT channel 2 (1184 counts for a 1, 592 for a 0), written to tape from `pit.output[2]` and read back on port 62h bit 4. The BIOS times the halves with channel 0, which is what found two faults of the shared `i8253`: a latch command kept only the low byte (the high byte read was stale), and a count written to a running mode 2/3 channel restarted it and flipped OUT, so every bit got a spurious edge (the write path rewrites channel 2 after each edge). Both are fixed for every machine; the regression suite passed unchanged. A `.cas` is the PCE format - the record's bytes with the leader as FFh and the sync bit as FEh. The BIOS writes records back to back with no pause, so the decoder recognises the next record by its leader: a run of 2080 ones (32 of the trailer + 2048), longer than any block of FFh bytes can give. The cut at GATE can leave one incomplete period between two records. Accept 2079 ones only when the run starts exactly after a whole block and its CRC. IRQ6 scans the keyboard every 65536 / 1250000 s (52.4288 ms), so the menu scripts hold keys for 100 ms and release them for 120 ms. A `.cas` that does not start with a leader is a bare file (digitised cassettes are often kept so, `TETRIS.CAS`): the loader wraps it into a header (A5h, the file name as is - the BIOS compares it byte for byte, capitals included) and a data record. The BIOS menu runs a loaded file on Enter only; any other key returns to the menu
 - **`wd1793` has one slot for a delayed register write**, and a 16-bit OUT of the 8088 writes two registers within one instruction, before the devices are clocked: `set_value()` applies a waiting write before it takes the slot, or the first of the two (a command, a sector number) was lost
 - Tests: `boot-poisk*`, `work-poisk-*` (`work-poisk-tape*`: read, write + read back, bare file) and `state-poisk-tape` / `state-poisk-tape-write` / `state-poisk-disk` (a snapshot in the middle of a tape read and of a tape write - a restored recording must set the decoder up again; graphics plus a sector that lives only in the drive buffer). `Poisk-1-cart-ram.ext` stands on `Poisk-1.cfg` itself and repeats the 128 KB edits: an extension on another extension is not packed for the web
 

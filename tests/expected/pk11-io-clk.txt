@@ -1,0 +1,7 @@
+[cpu.registers] R0=000205 R1=000000 R2=000001 R3=100030 R4=001422 R5=000000 SP=140000 PC=040206 PSW=000200
+[mapper.value] &157700: &000000 &000240
+[mapper.value] &100134: &000000 &000000
+[pic.poll_reads] &002000
+[pic.isr] &000000
+[rtc.sqw_edges] &00000002000
+[cpu.timeouts] &000000

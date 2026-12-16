@@ -2819,6 +2819,7 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("1801vp1-033", create_k1801vp1_033);
     dm->register_device("printer", create_printer);
     dm->register_device("i8253", create_i8253);
+    dm->register_device("i8253-clock", create_i8253_clock);
     dm->register_device("i8259", create_i8259);
     dm->register_device("am9519", create_am9519);
     dm->register_device("scn2661", create_scn2661);

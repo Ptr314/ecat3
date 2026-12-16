@@ -22,9 +22,9 @@ private:
     uint8_t Modes[3];           //Режим работы счетчиков
     uint8_t IsBCD[3];           //Тип загруженных данных
     uint8_t Orders[3];          //Порядок загрузки данных
-    uint8_t Indexes[3];         //Индексы загружаемых в счетчики байтов
+    uint8_t Indexes[3];         //Next byte for a read
     uint8_t Loaded[3];          //Загружены ли счетчики
-    uint8_t Counting[3];        //Идет ли счет: 1 - канал считает, 0 - стоит
+    uint8_t Counting[3];        //0 stopped, 1 active, 2 wrapping after terminal count
     uint8_t StartData[6];       //Начальные данные
     uint8_t LowByte[3];         //Младший байт счета, ждущий старшего (порядок 3)
     uint8_t Counters[6];        //Текущие значения счетчиков
@@ -40,10 +40,21 @@ private:
     bool per_channel_clock;
     unsigned int ext_clock_mask;    //Каналы, у которых подведена своя линия такта
 
+    friend class I8253Clock;
+    unsigned next_output = 7;
+    void publish();
+    unsigned next_event(unsigned ch) const;
+    unsigned ticks_to_edge(unsigned limit) const;
+    void advance(unsigned ticks);
+    uint8_t write_high[3] = {};
+    uint8_t strobe[3] = {};
+    uint32_t rises[3] = {};
+    unsigned count_value(unsigned ch) const;
+    void store_count(unsigned ch, unsigned n);
+    void drive(unsigned ch, bool high);
+    void gated(unsigned ch, bool high);
+    void advance_channel(unsigned ch, unsigned ticks);
     void init();
-    void StartCount(unsigned int A);
-    void SetOut(unsigned int A, unsigned int Mode);
-    void Count(unsigned int A, unsigned int Increment);
     void Reload(unsigned int A);
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;
 
@@ -64,6 +75,7 @@ public:
     unsigned get_direct(unsigned address) override;
     void set_value(unsigned int address, unsigned int value, bool force=false) override;
     void clock(unsigned int counter) override;
+    void state_restored() override;
 
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) override;
@@ -72,3 +84,4 @@ public:
 };
 
 ComputerDevice * create_i8253(InterfaceManager *im, EmulatorConfigDevice *cd);
+ComputerDevice *create_i8253_clock(InterfaceManager *im, EmulatorConfigDevice *cd);

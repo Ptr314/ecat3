@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Exercise the series 1 IR5 handler with its software request off.
+# Requires "../library/souz-neon/rom.bin"
+MACHINE "souz-neon/pk11-16.cfg"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND power.set(0,3)
+COMMAND power.set(0,2)
+COMMAND power.set(0,0)
+COMMAND cpu.until(000504)
+# HALT, HR2=0. Place the test loop in RAM, redirect HR4, set an empty
+# timeout queue. Leave 100134 clear to test the no-software-request path.
+COMMAND ram.set16(000000,012706,140000)
+COMMAND ram.set16(000004,012737,40,161210)
+COMMAND ram.set16(000012,012737,100030,100026)
+COMMAND ram.set16(000020,012737,100030,100030)
+COMMAND ram.set16(000026,005037,100134)
+COMMAND ram.set16(000032,005037,157700)
+COMMAND ram.set16(000036,005004)
+COMMAND ram.set16(000040,012705,2000)
+COMMAND ram.set16(000044,012737,22,161000)
+COMMAND ram.set16(000052,012737,0,161002)
+COMMAND ram.set16(000060,012737,337,161002)
+COMMAND ram.set16(000066,012737,52,161412)
+COMMAND ram.set16(000074,012737,16,161413)
+COMMAND ram.set16(000102,012737,212,161036)
+COMMAND ram.set16(000110,012737,15,161034)
+# Wait for IR5, require Poll 205, call the actual ROM code. R4 counts
+# writes of bit 0200 to 147546. EOI and unmask for the next pulse.
+COMMAND ram.set16(000116,032737,40,161000)
+COMMAND ram.set16(000124,001774)
+COMMAND ram.set16(000126,012737,14,161000)
+COMMAND ram.set16(000134,013700,161000)
+COMMAND ram.set16(000140,022700,205)
+COMMAND ram.set16(000144,001377)
+COMMAND ram.set16(000146,005037,147546)
+COMMAND ram.set16(000152,004737,007116)
+COMMAND ram.set16(000156,032737,200,147546)
+COMMAND ram.set16(000164,001401)
+COMMAND ram.set16(000166,005204)
+COMMAND ram.set16(000170,012737,40,161000)
+COMMAND ram.set16(000176,042737,40,161002)
+COMMAND ram.set16(000204,077534)
+COMMAND ram.set16(000206,000777)
+COMMAND cpu.setreg(PC,040000)
+COMMAND cpu.until(040206)
+LOG cpu.registers
+LOG mapper.value(157700,157701)
+LOG mapper.value(100134,100135)
+LOG pic.poll_reads
+LOG pic.isr
+LOG rtc.sqw_edges
+LOG cpu.timeouts
+EXIT

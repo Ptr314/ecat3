@@ -4,35 +4,10 @@
 // Description: Intel 8253 (КР580ВИ53) programmable timer
 
 #include <cstring>
+#include <algorithm>
 
 #include "i8253.h"
 #include "emulator/utils.h"
-
-//Номера строк в таблице управления режимами
-//Каждая строка соответствует своему событию
-#define MODE_SET_OUT            0		//Значение OUT после установки режима (0, 1)
-#define COUNTER_LOAD_DEC_VALUE  1		//Значение декремента (0=>1, 1=>2)
-#define COUNTER_LOAD_AUTO_START 2       //Автозапуск после загрузки счетчика
-#define COUNTER_START_OUT       3		//Значение OUT после запуска счета (0, 1, инверсия)
-#define COUNTER_END_OUT         4		//Значение OUT после конца счета (0, 1, не влияет)
-#define COUNTER_END_RESTART     5       //Авто-перезапуск счета
-#define GATE_0_OUT              6		//Значение OUT если GATE=0
-#define GATE_0_STOP             7		//Останов счета по GATE=0
-#define GATE_01_OUT             8		//Значение OUT по положительному фронту GATE
-#define GATE_01_RESET           9       //Перезапуск счета по положительному фронту GATE
-
-//Добавляем по два лишних значения, чтобы было по 8 байт
-const uint8_t I8253_MODES[10][8] =
-                                    {{0, 1, 1, 1, 1, 1, 1, 1}, //MODE_SET_OUT
-                                     {0, 0, 0, 1, 0, 0, 0, 1}, //COUNTER_LOAD_DEC_VALUE
-                                     {1, 0, 1, 1, 1, 0, 1, 1}, //COUNTER_LOAD_AUTO_START
-                                     {0, 0, 1, 2, 1, 1, 1, 2}, //COUNTER_START_OUT
-                                     {1, 1, 0, 3, 0, 0, 0, 3}, //COUNTER_END_OUT
-                                     {0, 0, 1, 1, 0, 0, 1, 1}, //COUNTER_END_RESTART
-                                     {3, 3, 1, 1, 3, 3, 1, 1}, //GATE_0_OUT
-                                     {1, 0, 1, 1, 1, 0, 1, 1}, //GATE_0_STOP
-                                     {3, 0, 3, 3, 3, 3, 3, 3}, //GATE_01_OUT
-                                     {0, 1, 1, 1, 0, 1, 1, 1}};//GATE_01_RESET
 
 I8253::I8253(InterfaceManager *im, EmulatorConfigDevice *cd):
       AddressableDevice(im, cd)
@@ -72,6 +47,8 @@ emulator::Result I8253::load_config(SystemData *sd)
                 ch_clock_multiplier[ch] = parse_numeric_value(s);
                 ch_clock_divider[ch] = 1;
             }
+            if (!ch_clock_multiplier[ch] || !ch_clock_divider[ch])
+                return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8253 channel clock");
             per_channel_clock = true;
         }
     }
@@ -87,10 +64,23 @@ void I8253::reset(const bool cold)
 {
     AddressableDevice::reset(cold);
     init();
+    for (unsigned ch = 0; ch < 3; ++ch) Gates[ch] = (i_gate.value >> ch) & 1;
+    next_output = 7;
+    i_output.change(next_output);
+}
+
+void I8253::state_restored()
+{
+    next_output = i_output.value & 7;
+    for (unsigned ch = 0; ch < 3; ++ch) Gates[ch] = (i_gate.value >> ch) & 1;
 }
 
 void I8253::init()
 {
+    memset(write_high, 0, sizeof(write_high));
+    memset(strobe, 0, sizeof(strobe));
+    memset(rises, 0, sizeof(rises));
+    memset(ReadData, 0, sizeof(ReadData));
     memset(&Modes,       0, sizeof(Modes));
     memset(&IsBCD,       0, sizeof(IsBCD));
     memset(&Orders,      0, sizeof(Orders));
@@ -103,73 +93,6 @@ void I8253::init()
     memset(&Loaded,      0, sizeof(Loaded));
     memset(&Latched,     0, sizeof(Latched));
     memset(&ch_clock_stored, 0, sizeof(ch_clock_stored));
-}
-
-void I8253::StartCount(unsigned int A)
-{
-    //A channel its gate holds does not start: OUT keeps the level the gate
-    //gave it, and the rising edge of the gate reloads the count and starts it.
-    //The Микроша ROM loads channel 2 with the gate down, and flipping OUT here
-    //left it stuck at 0 - the level that, ANDed with PC1, silences the speaker
-    if (Gates[A] == 0 && I8253_MODES[GATE_0_STOP][Modes[A]] == 1) {
-        Reload(A);
-        return;
-    }
-    SetOut(A, COUNTER_START_OUT);
-    //Загружаем регистры счетчиков
-    Reload(A);
-    //Разрешаем счет
-    if (Gates[A]==1) Counting[A] = 1;
-}
-
-void I8253::SetOut(unsigned int A, unsigned int Mode)
-{
-    const unsigned int M = I8253_MODES[Mode][Modes[A]];
-    const unsigned int V = i_output.value;
-    const unsigned int Mask = 1 << A;
-    switch (M) {
-        case 0: i_output.change(V & ~Mask); break; //0
-        case 1: i_output.change(V | Mask);  break; //1
-        case 2: i_output.change(V ^ Mask);  break; //Инверсия
-        default: break;
-    }
-}
-
-void I8253::Count(const unsigned int A, const unsigned int Increment)
-{
-    //Проверяем, загружен ли счетчик
-    if (Loaded[A] == 1)
-    {
-        if (NeedRestart[A] == 1)
-        {
-            StartCount(A);
-            NeedRestart[A] = 0;
-        };
-        if (Counting[A] == 1)
-        {
-            unsigned int I2 = Increment;
-            //Умножаем значение на 2 для двойного декремента
-            if (I8253_MODES[COUNTER_LOAD_DEC_VALUE][Modes[A]] == 1)
-                I2 = I2 << 1;
-            const int Ctr = static_cast<int>(Counters[A*2]) + static_cast<int>(Counters[A*2+1])*256;
-            const int V = Ctr - static_cast<int>(I2);
-            if ((V > 0) || (Ctr == 0))
-            {
-                //Сохраняем значение для следующего цикла
-                Counters[A*2] = static_cast<uint8_t>(V);
-                Counters[A*2+1] = static_cast<uint8_t>(V >> 8);
-            } else {
-                //Достигнут конец
-                //Устанавливаем выход
-                SetOut(A, COUNTER_END_OUT);
-                //Запрещаем счет
-                Counting[A] = 0;
-                //Рестарт счета, если надо
-                if (I8253_MODES[COUNTER_END_RESTART][Modes[A]] == 1)
-                    NeedRestart[A] = 1;
-            };
-        };
-    };
 }
 
 void I8253::Reload(unsigned int A)
@@ -188,7 +111,7 @@ unsigned int I8253::get_value(unsigned int address)
         //A latched count stays until the program has read it; without a
         //latch the read sees the counter as it runs
         result = Latched[a] ? ReadData[a*2 + Indexes[a]] : Counters[a*2 + Indexes[a]];
-        Indexes[a] = Indexes[a] ^ 0x01;
+        if (Orders[a] == 3) Indexes[a] ^= 1;
         if (Orders[a] != 3 || Indexes[a] == 0) Latched[a] = 0;
     }
     return result;
@@ -204,131 +127,231 @@ unsigned I8253::get_direct(unsigned address)
     return Latched[a] ? ReadData[a*2 + Indexes[a]] : Counters[a*2 + Indexes[a]];
 }
 
-void I8253::set_value(const unsigned address, const unsigned value, bool force)
+void I8253::set_value(const unsigned address, const unsigned value, MAYBE_UNUSED bool force)
 {
     const unsigned a = address & 0x03;
-    if (a==3) {
-        //control word
-        unsigned int C = (value >> 6) & 0x03;				 	//Номер канала
-        //Каналов три. Слово с номером 3 ВИ53 не принимает (у ВИ54 это команда
-        //обратного чтения), а здесь оно писало бы за массивы каналов
-        if (C == 3) return;
-        if ((value & 0x30) != 0)
-        {
-            IsBCD[C] = value & 0x01;  				//BCD-режим
-            Orders[C] = (value >> 4) & 0x03; //Число байтов
-            Modes[C] = (value >> 1) & 0x07;  //Режим работы канала
-            //Обнуляем счетчик загруженных данных
-            Loaded[C] = 0;
-            Indexes[C] = 0;
-            if (Orders[C] == 2) Indexes[C]++; //Только старший
-            //Запрещаем счет
-            Counting[C] = 0;
-            //Устанавливаем OUT
-            unsigned int V = I8253_MODES[MODE_SET_OUT][Modes[C]];
-            i_output.change( (i_output.value & ~(1 << C)) | (V << C));
-        } else {
-            //Фиксация счетчиков для чтения
-            //Both bytes are latched at once: the Поиск-1 BIOS times the
-            //tape signal with the full count of channel 0
-            ReadData[C*2] = Counters[C*2];
-            ReadData[C*2+1] = Counters[C*2+1];
-            Latched[C] = 1;
-            Indexes[C] = 0;
-            //Следующие строки надо включить если окажется,
-            //что данные не всегда читаются по два, и нужно учесть влияние режима
-            //if (Orders[C] == 2) Indexes[C]++;
+    if (a == 3) {
+        const unsigned ch = (value >> 6) & 3;
+        if (ch == 3) return; // 8254 read-back is not an 8253 command
+        const unsigned order = (value >> 4) & 3;
+        if (!order) {
+            if (Latched[ch]) return;
+            ReadData[2*ch] = Counters[2*ch];
+            ReadData[2*ch+1] = Counters[2*ch+1];
+            Latched[ch] = 1;
+            Indexes[ch] = Orders[ch] == 2;
+            return;
         }
-    } else {
-        //counters. A count of two bytes reaches the counter whole, as on
-        //the chip: a reload between the two writes takes the old count, not
-        //the new low byte with the old high one
-        if (Orders[a] == 3 && Indexes[a] == 0)
-            LowByte[a] = static_cast<uint8_t>(value);
-        else if (Orders[a] == 3) {
-            StartData[a*2] = LowByte[a];
-            StartData[a*2+1] = static_cast<uint8_t>(value);
-        } else
-            StartData[a*2+Indexes[a]] = static_cast<uint8_t>(value);
-        Indexes[a] = Indexes[a] ^ 0x01;
-        //Если надо загрузить только один байт,
-        //или уже загружено два, запускаем процесс
-        if ((Orders[a] != 3) || (Indexes[a]==0))
-        {
-            Loaded[a] = 1;
-            //In modes 2 and 3 a count written while the channel runs waits for
-            //the next reload and leaves OUT alone. Restarting here flipped OUT
-            //on every write: the cassette BIOS of the Поиск-1 writes channel 2
-            //anew after each edge, and every bit got a spurious one
-            if (I8253_MODES[COUNTER_LOAD_AUTO_START][Modes[a]] != 0
-                && !(Counting[a] == 1 && (Modes[a] & 2) != 0))
-                NeedRestart[a] = 1;
-        };
-    }
-}
-
-void I8253::clock(const unsigned counter)
-{
-    if (!per_channel_clock && ext_clock_mask == 0) {
-        Count(0, counter);
-        Count(1, counter);
-        Count(2, counter);
-    } else {
-        for (int ch = 0; ch < 3; ch++) {
-            if (ext_clock_mask & (1u << ch)) continue;
-            if (ch_clock_multiplier[ch] == ch_clock_divider[ch]) {
-                Count(ch, counter);
-            } else {
-                ch_clock_stored[ch] += counter * ch_clock_multiplier[ch];
-                unsigned int ch_clock = ch_clock_stored[ch] / ch_clock_divider[ch];
-                if (ch_clock > 0) {
-                    Count(ch, ch_clock);
-                    ch_clock_stored[ch] -= ch_clock * ch_clock_divider[ch];
-                }
-            }
-        }
-    }
-}
-
-void I8253::interface_callback(unsigned callback_id, const unsigned new_value, const unsigned old_value)
-{
-    //Внешний такт: считаем фронты той линии, что подведена к каналу
-    if (callback_id == 2)
-    {
-        for (unsigned int A=0; A<3; A++)
-        {
-            if (!(ext_clock_mask & (1u << A))) continue;
-            const unsigned C0 = (old_value >> A) & 0x01;
-            const unsigned C1 = (new_value >> A) & 0x01;
-            if (C1 == 1 && C0 == 0) Count(A, 1);
-        }
+        IsBCD[ch] = value & 1;
+        Orders[ch] = order;
+        Modes[ch] = (value >> 1) & 7;
+        if (Modes[ch] >= 6) Modes[ch] -= 4;
+        Indexes[ch] = order == 2;
+        Loaded[ch] = Counting[ch] = NeedRestart[ch] = 0;
+        Latched[ch] = write_high[ch] = strobe[ch] = 0;
+        drive(ch, Modes[ch] != 0);
+        publish();
         return;
     }
 
-    for (unsigned int A=0; A<3; A++)
-    {
-        const unsigned G0 = (old_value >> A) & 0x01;
-        const unsigned G1 = (new_value >> A) & 0x01;
-        if (G1!=G0)
-        {
-            if (G1==0)
-            {
-                SetOut(A, GATE_0_OUT);
-                if (I8253_MODES[GATE_0_STOP][Modes[A]] == 1) Counting[A] = 0;
-            } else {
-                //G1=1
-                Counting[A] = 1;
-                SetOut(A, GATE_01_OUT);
-                if (I8253_MODES[GATE_01_RESET][Modes[A]] == 1) Reload(A);
-            };
-            Gates[A] = G1;
-        };
-    };
+    if (!Orders[a]) return;
+    const unsigned mode = Modes[a];
+    if (Orders[a] == 3 && !write_high[a]) {
+        LowByte[a] = uint8_t(value);
+        write_high[a] = 1;
+        if (mode == 0) {
+            Counting[a] = NeedRestart[a] = 0;
+            drive(a, false);
+            publish();
+        }
+        return;
+    }
+    StartData[2*a] = Orders[a] == 3 ? LowByte[a] : Orders[a] == 1 ? uint8_t(value) : 0;
+    StartData[2*a+1] = Orders[a] == 1 ? 0 : uint8_t(value);
+    write_high[a] = 0;
+    Loaded[a] = 1;
+    // Running generators take the new divisor on reload. Hardware-triggered
+    // channels wait for GATE even when both bytes have arrived.
+    if (mode == 0 || mode == 4 || ((mode == 2 || mode == 3) && !Counting[a]))
+        NeedRestart[a] = 1;
+}
+
+unsigned I8253::count_value(unsigned ch) const
+{
+    const unsigned v = Counters[2*ch] | (Counters[2*ch+1] << 8);
+    if (!IsBCD[ch]) return v ? v : 65536;
+    return v ? (v >> 12)*1000 + ((v >> 8)&15)*100 + ((v >> 4)&15)*10 + (v&15) : 10000;
+}
+
+void I8253::store_count(unsigned ch, unsigned n)
+{
+    if (IsBCD[ch])
+        n = ((n/1000 % 10) << 12) | ((n/100 % 10) << 8) | ((n/10 % 10) << 4) | (n % 10);
+    Counters[2*ch] = uint8_t(n);
+    Counters[2*ch+1] = uint8_t(n >> 8);
+}
+
+void I8253::drive(unsigned ch, bool high)
+{
+    const unsigned mask = 1u << ch;
+    if (high) next_output |= mask;
+    else next_output &= ~mask;
+}
+
+// All counters sharing an edge sample their inputs before any OUT changes.
+void I8253::publish()
+{
+    if (next_output == (i_output.value & 7)) return;
+    const unsigned rising = next_output & ~i_output.value;
+    for (unsigned ch = 0; ch < 3; ++ch) rises[ch] += (rising >> ch) & 1;
+    i_output.change(next_output);
+}
+
+void I8253::gated(unsigned ch, bool high)
+{
+    Gates[ch] = high;
+    const unsigned mode = Modes[ch];
+    if (mode == 2 || mode == 3) {
+        Counting[ch] = 0;
+        NeedRestart[ch] = high && Loaded[ch];
+        if (!high) drive(ch, true);
+    } else if (high && (mode == 1 || mode == 5) && Loaded[ch]) {
+        NeedRestart[ch] = 1;
+    }
+}
+
+// Bound a batch by the first load, terminal count or OUT transition. No
+// channel can change another channel's inputs in the interior of the batch.
+unsigned I8253::next_event(unsigned ch) const
+{
+    if (NeedRestart[ch] || strobe[ch]) return 1;
+    if (Counting[ch] != 1 || (!Gates[ch] && (Modes[ch] == 0 || Modes[ch] == 4))) return UINT_MAX;
+    const unsigned n = count_value(ch);
+    if (Modes[ch] == 2 && n > 1) return n - 1;
+    if (Modes[ch] == 3) return std::max(1u, (n + ((next_output >> ch) & 1)) / 2);
+    return n;
+}
+
+unsigned I8253::ticks_to_edge(unsigned limit) const
+{
+    for (unsigned ch = 0; ch < 3; ++ch)
+        limit = std::min(limit, next_event(ch));
+    return limit;
+}
+
+void I8253::advance_channel(unsigned ch, unsigned ticks)
+{
+    const unsigned mode = Modes[ch];
+    if (NeedRestart[ch]) {
+        NeedRestart[ch] = strobe[ch] = 0;
+        if (!Gates[ch] && (mode == 2 || mode == 3)) return;
+        Reload(ch);
+        Counting[ch] = 1;
+        drive(ch, mode > 1);
+        return;
+    }
+    if (strobe[ch]) {
+        strobe[ch] = 0;
+        drive(ch, true);
+    }
+    if (!Counting[ch] || (!Gates[ch] && (mode == 0 || mode == 4))) return;
+    const unsigned n = count_value(ch);
+    // Modes 0, 1, 4 and 5 keep wrapping after terminal count, but do
+    // not retrigger OUT until a new load or trigger.
+    if (Counting[ch] == 2) {
+        const unsigned modulus = IsBCD[ch] ? 10000 : 65536;
+        store_count(ch, (n + modulus - ticks % modulus) % modulus);
+        return;
+    }
+    if (mode == 3) {
+        // Odd N: first decrement by one on high, three on low, then by two.
+        const bool high = (next_output >> ch) & 1;
+        unsigned dec = ticks*2;
+        if (n & 1) dec = high ? dec - 1 : dec + 1;
+        if (dec < n) store_count(ch, n - dec);
+        else {
+            Reload(ch);
+            drive(ch, !high);
+        }
+    } else if (mode == 2) {
+        if (n == 1) {
+            Reload(ch);
+            drive(ch, true);
+        } else {
+            store_count(ch, n - ticks);
+            if (n - ticks == 1) drive(ch, false);
+        }
+    } else {
+        store_count(ch, n - ticks);
+        if (n == ticks) {
+            strobe[ch] = mode >= 4;
+            drive(ch, !strobe[ch]);
+            Counting[ch] = 2;
+        }
+    }
+}
+
+void I8253::advance(unsigned ticks)
+{
+    for (unsigned ch = 0; ch < 3; ++ch)
+        if (Counting[ch] || NeedRestart[ch] || strobe[ch]) advance_channel(ch, ticks);
+}
+
+void I8253::clock(unsigned counter)
+{
+    while (counter) {
+        if (!per_channel_clock && !ext_clock_mask) {
+            const unsigned step = ticks_to_edge(counter);
+            advance(step);
+            counter -= step;
+        } else {
+            // Convert each next event to whole device clocks, keeping each
+            // channel's fractional remainder. External CLK bypasses this path.
+            unsigned step = counter;
+            for (unsigned ch = 0; ch < 3; ++ch) {
+                if (ext_clock_mask & (1u << ch)) continue;
+                const unsigned event = next_event(ch);
+                if (event == UINT_MAX) continue;
+                const uint64_t need = uint64_t(event)*ch_clock_divider[ch] - ch_clock_stored[ch];
+                const uint64_t clocks = 1 + (need-1)/ch_clock_multiplier[ch];
+                if (clocks < step) step = unsigned(clocks);
+            }
+            for (unsigned ch = 0; ch < 3; ++ch) {
+                if (ext_clock_mask & (1u << ch)) continue;
+                const uint64_t scaled = uint64_t(step)*ch_clock_multiplier[ch] + ch_clock_stored[ch];
+                ch_clock_stored[ch] = unsigned(scaled % ch_clock_divider[ch]);
+                uint64_t ticks = scaled / ch_clock_divider[ch];
+                while (ticks) {
+                    const unsigned n = unsigned(std::min<uint64_t>(next_event(ch), ticks));
+                    advance_channel(ch, n);
+                    ticks -= n;
+                    if (ticks) publish();
+                }
+            }
+            counter -= step;
+        }
+        publish();
+    }
+}
+
+void I8253::interface_callback(unsigned id, unsigned value, unsigned old)
+{
+    const unsigned changed = value ^ old;
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        const unsigned mask = 1u << ch;
+        if (!(changed & mask)) continue;
+        if (id == 1) gated(ch, (value & mask) != 0);
+        else if (value & mask & ext_clock_mask) advance_channel(ch, 1);
+    }
+    publish();
 }
 
 void I8253::save_state(StateWriter &w)
 {
     AddressableDevice::save_state(w);
+    w.array("write_high", write_high, 3);
+    w.array("strobe", strobe, 3);
+    w.array("rises", rises, 3);
     w.array("modes", Modes, 3);
     w.array("is_bcd", IsBCD, 3);
     w.array("orders", Orders, 3);
@@ -365,12 +388,26 @@ emulator::Result I8253::load_state(const StateReader &r)
     r.array("gates", Gates, 3);
     r.array("need_restart", NeedRestart, 3);
     r.array("ch_clock_stored", ch_clock_stored, 3);
+    const bool separate = r.array("write_high", write_high, 3);
+    r.array("strobe", strobe, 3);
+    r.array("rises", rises, 3);
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        // Older snapshots shared the byte index for reads and writes.
+        if (!separate && Orders[ch] == 3) write_high[ch] = Indexes[ch];
+        if (Orders[ch] != 3) Indexes[ch] = Orders[ch] == 2;
+        if (Modes[ch] == 6 || Modes[ch] == 7) Modes[ch] -= 4;
+        if (Indexes[ch] > 1 || Orders[ch] > 3 || Modes[ch] > 5 || write_high[ch] > 1 ||
+            Counting[ch] > 2 || Gates[ch] > 1 || strobe[ch] > 1 || NeedRestart[ch] > 1 ||
+            IsBCD[ch] > 1 || ch_clock_stored[ch] >= ch_clock_divider[ch])
+            return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8253 state");
+    }
     return emulator::Result::ok();
 }
 
 std::vector<DeviceFieldInfo> I8253::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = AddressableDevice::get_device_fields();
+    r.push_back({"rises", "Rising edges of each OUT", false});
     r.push_back({"counters",    "Current values of the three counters",     false});
     r.push_back({"start",       "Initial values of the three counters",     false});
     r.push_back({"modes",       "Operating modes of the three channels",    false});
@@ -381,6 +418,12 @@ std::vector<DeviceFieldInfo> I8253::get_device_fields()
 
 bool I8253::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
+    if (field == "rises") {
+        out.numeric = true;
+        out.width = 32;
+        out.values.assign(rises, rises + 3);
+        return true;
+    }
     //Counters are kept as low/high byte pairs, so they are joined back here
     if (field == "counters" || field == "start")
     {

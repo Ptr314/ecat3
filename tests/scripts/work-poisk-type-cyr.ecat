@@ -7,7 +7,8 @@ MACHINE "../../tests/files/poisk-nofdd.ext"
 WAIT 3000
 KEY 100,200,f1
 WAIT 500
-TYPE "ПрИвЕтЪъ"
+# IRQ6: 65536 / 1250000 = 52,4288 мс. И нажатие, и пауза должны попасть под опрос.
+TYPE "ПрИвЕтЪъ", 100, 120
 WAIT 8000
 LOG keyboard.rus
 SCREEN "../results/work-poisk-type-cyr.png"

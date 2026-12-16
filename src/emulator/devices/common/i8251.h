@@ -11,6 +11,11 @@ class I8251:public AddressableDevice
 {
 private:
     bool m_low_byte = false;
+    bool buffered_tx = false;
+    bool shifting = false;
+    uint8_t tx_shift = 0;
+    bool clear_to_send() const { return !i_cts.linked || !(i_cts.value & 1); }
+    void shift_clock();
     Interface i_address;
     Interface i_data;
     Interface i_txrdy;          // Transmitter ready output

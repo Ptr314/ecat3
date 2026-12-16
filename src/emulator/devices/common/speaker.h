@@ -11,6 +11,8 @@
 class Speaker: public GenericSound
 {
 private:
+    bool timed = false;
+    uint64_t area = 0;
     Interface i_input;
     Interface i_mixer;
     //Lets input through only while every connected bit is 1 (Микроша: PC1)
@@ -32,6 +34,7 @@ private:
 
 public:
     Speaker(InterfaceManager *im, EmulatorConfigDevice *cd);
+    void clock(unsigned counter) override;
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
 

@@ -112,6 +112,12 @@ Cold hardware reset deasserts CPU INIT before a RESET instruction pulses it:
 otherwise a PIC whose IR0 started at the interface's all-ones value loses
 the first rising edge. No CPU RESET clears the PK-11 register file or RAM.
 
+### Shared clock for i8253 timers
+
+Every i8253 uses the same counter transitions, whether driven by the device clock, a divided channel clock, an external line or a shared clock. The first tick loads the counter. A batch ends at a reload, terminal count or output transition. Each channel has independent read and write byte indices.
+
+`i8253-clock` claims its timers during load_config before DeviceManager builds the clock lists. It bounds the batch by the earliest event on any member and advances all counters before publishing outputs downstream first. Calling a whole instruction on each chip in turn can lose a GATE pulse. A `ClockFeed` observer receives the preceding interval at the old levels, including any partial period up to a CPU access. Speaker is an optional observer. Only the clock source owns the divider phase.
+
 ## Memory mapper
 
 - `LOG mapper.crc32(first,last)` computes CRC-32 (as in zlib) over up to 65536 bytes of the current map. Both ends are inclusive. It uses `get_direct` for each byte, including at a device boundary. No guest bus strobes are generated.

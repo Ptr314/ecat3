@@ -84,6 +84,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/common/virq_line.h
     emulator/host_serial.h emulator/host_serial.cpp
     emulator/devices/common/serial_line.h emulator/devices/common/serial_line.cpp
+    emulator/devices/common/clock_feed.h emulator/devices/common/i8253_clock.cpp
     emulator/devices/common/i8253.h emulator/devices/common/i8253.cpp
     emulator/devices/common/i8259.h emulator/devices/common/i8259.cpp
     emulator/devices/common/am9519.h emulator/devices/common/am9519.cpp

@@ -78,6 +78,7 @@ emulator::Result MC146818::load_config(SystemData *sd)
     if (m_register_step != 1 && m_register_step != 2)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "mc146818: register_step must be 1 or 2");
+    m_continuous_divider = read_confg_value(cd, "continuous_divider", false, false);
     m_battery = read_confg_value(cd, "battery", false, false);
     m_valid = m_battery;
     addresable_size = 64 * m_register_step;
@@ -180,8 +181,9 @@ void MC146818::tick(unsigned int ticks)
     const uint32_t period = rate == 0 ? 0 :
         ((rate < 3) ? (1u << (rate + 6)) : (1u << (rate - 1)));
     // A rate change selects a different divider tap without restarting it.
-    // Keep the old periodic phase (including across a temporary stopped base).
-    if (period) m_periodic_ticks %= period;
+    // With a continuous divider RS selects a tap, even after RS=0.
+    // Older profiles freeze at RS=0 and keep only the selected period.
+    if (!m_continuous_divider && period) m_periodic_ticks %= period;
     // Stop only at observable events. Every SQW edge must reach its consumer,
     // even if clock() spans several periods. With SQWE clear skip half-periods.
     while (ticks) {
@@ -190,11 +192,12 @@ void MC146818::tick(unsigned int ticks)
             const unsigned int unit = (m_regs[REG_B] & B_SQWE) ? period / 2 : period;
             step = std::min(step, unit - m_periodic_ticks % unit);
             m_periodic_ticks += step;
-            if (m_periodic_ticks >= period) {
-                m_periodic_ticks -= period;
+            if (m_periodic_ticks % period == 0) {
                 m_regs[REG_C] |= C_PF;
+                if (!m_continuous_divider) m_periodic_ticks = 0;
             }
-        }
+        } else if (m_continuous_divider) m_periodic_ticks += step;
+        if (m_periodic_ticks >= TICKS_HZ) m_periodic_ticks -= TICKS_HZ;
         m_second_ticks += step;
         ticks -= step;
         if (m_second_ticks == TICKS_HZ) {
@@ -401,6 +404,8 @@ emulator::Result MC146818::load_state(const StateReader &r)
     r.n64("fraction", m_fraction);
     r.u("second_ticks", m_second_ticks);
     r.u("periodic_ticks", m_periodic_ticks);
+    if (m_second_ticks >= TICKS_HZ || m_periodic_ticks >= TICKS_HZ || m_fraction >= m_system_clock)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid RTC phase");
     r.u("stalled_ticks", m_stalled_ticks);
     r.u("sqw_edges", m_sqw_edges);
     r.u("reads", m_reads);
