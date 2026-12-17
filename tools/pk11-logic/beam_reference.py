@@ -10,6 +10,7 @@ from struct import pack_into
 from zlib import crc32
 
 from check_video import Beam, FIELD, equal, put, rgba
+from video_reference import dac_line
 
 
 def memory():
@@ -29,7 +30,7 @@ def memory():
 
 
 def run(writes, reference=None, ram=None):
-    b = Beam(memory() if ram is None else ram)
+    b = Beam(memory() if ram is None else ram, dac=True)
     writes = list(writes)
     frames = []
     first = None
@@ -45,18 +46,20 @@ def run(writes, reference=None, ram=None):
                 pack_into('<H', b.ram, pa, word)
             samples.extend(b.advance(end-b.t))
             if line < 12:
+                tail = samples[-2:]
                 continue
-            row = b''.join(rgba(s.color) for s in samples[:832])
+            output = list(dac_line(b, tail, samples))
+            tail = samples[-2:]
+            row = b''.join(rgba(color) for _, color in output)
             if reference and first is None:
                 offset = len(pixels)
                 old = reference[frame][offset:offset+len(row)]
                 if row != old:
                     x = next(i//4 for i, (a, c) in enumerate(zip(row, old)) if a != c)
                     t = end-1024+x
-                    # In this E4 fixture the first difference is at x=0
-                    # or x=14. The latest CAS pair supplies that byte.
+                    # In this E4 fixture the latest CAS pair supplies that byte.
                     source = next(pair for pair in reversed(b.fetches) if pair[0] <= t)
-                    first = t, *source, samples[x].ca ^ 0x30f, int.from_bytes(row[4*x:4*x+4], 'little')
+                    first = t, *source, output[x][0], int.from_bytes(row[4*x:4*x+4], 'little')
             pixels.extend(row)
         equal(len(b.fetches), (frame+1)*18463, 'pairs', b.t)
         frames.append(pixels)
@@ -107,7 +110,9 @@ EXIT
 def generate(write):
     base, _, fetches = run([])
     equal(base[0] == base[1], True, 'steady field')
-    equal(base[0][:8], bytes.fromhex('00 ff 00 ff 00 00 ff ff'), 'E4 at x=0,1', FIELD)
+    for offset in (0, 3328):
+        equal(base[0][offset:offset+16], bytes.fromhex('000000ff ff0000ff 00ff00ff 0000ffff'),
+              'E4 at x=0..3 after vertical or horizontal blank', FIELD+(1024 if offset else 0))
     output(FILES / 'beam.bin', memory()[:0x4108], not write)
     for name, t, pa, value in (
             ('pixels', FIELD+11, 0x4004, 0x5555),

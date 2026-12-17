@@ -2,7 +2,7 @@
 [display.time] 274762 0
 [display.x] 330
 [display.y] 255
-[display.frame_crc] 3522297457
+[display.frame_crc] 127966566
 [pic.poll] 1
 [pic.poll_reads] 0
 [pic.irr] 56
@@ -28,7 +28,7 @@
 [mouse.phase] 1 139 1 0
 [cpu.registers] R0=000000 R1=042270 R2=000000 R3=000000 R4=000205 R5=000000 SP=000000 PC=002072 PSW=000200
 [display.time] 594466 0
-[display.frame_crc] 1222279349
+[display.frame_crc] 3972606779
 [snl.counters] 137 0 38
 [sound.area] 886375 0
 [serial.shift] 0 83 0 176

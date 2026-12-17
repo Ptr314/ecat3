@@ -13,7 +13,7 @@
 [display.y] 511
 [display.dma] 19260 0
 [display.cas] 38520 0
-[display.frame_crc] 613228671
+[display.frame_crc] 1660355659
 [display.trace] 12299 0 16388 3840206052 52 7 13323 0 16388 3840169301 52 7
 [cpu.bus_clocks] 166160 0 166161 0
 [display.time] 332320 0
@@ -26,4 +26,4 @@
 [display.y] 511
 [display.dma] 11558635 0
 [display.cas] 23117270 0
-[display.frame_crc] 1082554204
+[display.frame_crc] 3030144012

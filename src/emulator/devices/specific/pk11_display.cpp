@@ -237,8 +237,11 @@ void PK11Display::palette(unsigned x, unsigned y, unsigned end)
 void PK11Display::shift_pixels(unsigned x, unsigned y, unsigned end)
 {
     const bool visible = y >= 212 && x < Width;
+    const bool output = visible || y == 200 || y > 212;
     // Every mode reloads D34 at x=1022. Earlier blank samples cannot
-    // survive that load. During VSYNC the byte selector still follows X.
+    // survive that load. Use the incoming line's video selector for its
+    // first two samples, also on leaving VSYNC. The palette selector at
+    // x=1022 would still see the high byte of the segment descriptor.
     if (!visible) {
         if (end <= 1022) return;
         x = std::max(x, 1022u);
@@ -250,25 +253,36 @@ void PK11Display::shift_pixels(unsigned x, unsigned y, unsigned end)
     const Step *steps = shifter.steps[b.mode >> 2];
     while (x < end) {
         const Step &s = steps[x & 63];
-        const unsigned data = (b.vrf >> (y <= 210 ? 24 : s.byte_shift)) & 255;
+        const unsigned data = (b.vrf >> (y > 200 && y <= 210 ? 24 : s.byte_shift)) & 255;
         if (s.action == Shift)
             b.shift = (vn & 1) ? 12 | (b.shift >> 2) : 8 | (b.shift >> 1);
         else if (s.action != Hold)
             b.shift = shifter.nibble[s.action - LoadLow][data];
         unsigned n = std::min(unsigned(s.run), end - x);
-        if (!b.gate) {
-            // NET00109 suppresses D39, not the bank bits from D38.
-            const bool middle = visible && (x & 30) == 24;
-            if (middle) n = std::min(n, 26 - (x & 31));
-            b.index = middle ? bank : base;
-        } else if (wide) {
+        // D34 loads at b-2, D68 opens at b-1. Align both to the same
+        // stripe boundary b at the output. The two leading samples come
+        // from the previous line, before /DAC_EN. Never wrap the trailing
+        // prefetch into the visible line.
+        const unsigned dst = (x + 2) & 1023;
+        if (wide) {
             b.index = bank | (data & 240) | b.shift;
         } else {
             const unsigned code = vn == 0 ? 14 | (b.shift & 1) :
                                   vn == 1 ? 12 | (b.shift & 3) : b.shift;
             b.index = base | code;
         }
-        if (visible) std::fill_n(line + x, n, colors[b.index]);
+        if (output && dst < Width)
+            std::fill_n(line + dst, std::min(n, Width - dst), colors[b.index]);
+        if (!b.gate) {
+            // NET00109 suppresses D39, not the bank bits from D38.
+            // The border overrides the pending data one T later. Its
+            // last sample must leave the first pixel of the new stripe.
+            const bool middle = visible && (x & 30) == 24;
+            if (middle) n = std::min(n, 26 - (x & 31));
+            b.index = middle ? bank : base;
+            if (visible && x + 1 < Width)
+                std::fill_n(line + x + 1, std::min(n, Width - x - 1), colors[b.index]);
+        }
         x += n;
     }
 }

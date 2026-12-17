@@ -15,6 +15,7 @@ from PIL import Image
 
 import beam_reference
 from check_video import Beam, FIELD, equal, fixture, patterns, put, rgba
+from video_reference import dac_line
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -107,20 +108,22 @@ EXIT
             equal(im.size, (832, 300), 'surface')
             raw = im.convert('RGBA').tobytes()
 
-    beam = Beam(ram)
-    beam.advance(FIELD)
+    beam = Beam(ram, dac=True)
+    tail = beam.advance(FIELD)[-2:]
     rows = []
     for line in range(300):
         start = beam.t
         samples = beam.advance(1024)
-        row = b''.join(rgba(s.color) for s in samples[:832])
+        pixels = list(dac_line(beam, tail, samples))
+        tail = samples[-2:]
+        row = b''.join(rgba(color) for _, color in pixels)
         rows.append(row)
         actual = raw[line*3328:(line+1)*3328]
         if actual != row:
             x = next(i//4 for i, (a, b) in enumerate(zip(actual, row)) if a != b)
             pa = next(a for t, a in reversed(beam.fetches) if t <= start+x)
             equal(actual[x*4:x*4+4].hex(), row[x*4:x*4+4].hex(),
-                  'RGBA index=%d' % (samples[x].ca ^ 0x30f), start+x, samples[x].mode, pa)
+                  'RGBA index=%d' % pixels[x][0], start+x, samples[x].mode, pa)
         equal(values['line_crc'][line], crc32(row), 'line CRC32', start)
     equal(values['frame_crc'], [crc32(b''.join(rows))], 'frame CRC32')
     trace = values['trace']

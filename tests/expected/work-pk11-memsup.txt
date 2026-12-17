@@ -21,7 +21,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &07577306364
+[display.frame_crc] &22575606371
 [ram.value16] &161000: &016767
 [cpu.registers] R0=024360 R1=157040 R2=000001 R3=002674 R4=002432 R5=154570 SP=001000 PC=001040 PSW=000001
 [cpu.halt_mode] &000000
@@ -65,7 +65,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &26574650153
+[display.frame_crc] &00717527431
 [storage.tc] &00000000201
 [storage.fd_counts] &00000441000 &00000000441 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -80,4 +80,4 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &15064241105
+[display.frame_crc] &30204317760

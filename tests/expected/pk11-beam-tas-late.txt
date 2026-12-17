@@ -2,6 +2,6 @@
 [display.time] 12270 0
 [ram.value16] 8192: 3136
 [cpu.timeouts] 0
-[display.frame_crc] 1805600627
-[display.frame_crc] 1874954426
+[display.frame_crc] 1178076756
+[display.frame_crc] 3346472507
 [display.trace] 12251 0 8192 3072 0 0 320491 0 8192 3136 0 0

@@ -8,7 +8,8 @@
 [display.tas] $00002000
 [display.clut] $0000 $1C18 $E0E0 $0307
 [display.clut_crc] $EC5D8F21 $334B092F
-[display.line_crc] $6FD28EF6 $6FD28EF6 $232DD2C3
-[display.line_crc] $232DD2C3
-[display.frame_crc] $E8F9928C
+[display.line_crc] $6FD28EF6 $6FD28EF6 $9C13DB10
+[display.line_crc] $9C13DB10
+[display.frame_crc] $4796BCFC
 [display.unsupported] $00000000
+[display.line_crc] $6FD28EF6 $FF5DA729

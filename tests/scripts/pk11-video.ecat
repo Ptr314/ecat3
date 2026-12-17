@@ -36,4 +36,18 @@ LOG display.line_crc(_299,_299)
 LOG display.frame_crc
 LOG display.unsupported
 SCREEN "../results/pk11-video.png"
+# VM1/VD1. Row 2 is black. Bit 8 of the second pointer and the first
+# byte beyond the line must not light up x=78 or x=830..831.
+# On row 3 the first and last bits really are set (two T per bit).
+COMMAND ram.set($100F,$E0)
+COMMAND ram.set($110F,$E0)
+COMMAND ram.set16($2008,$C10,0,$C12,0)
+COMMAND ram.set16($3040,$1800,$7500,$1100,$0100,$1400,$0100)
+COMMAND ram.set($4430,$FF)
+COMMAND ram.set($5000,1)
+COMMAND ram.set($5033,$80)
+COMMAND cpu.go()
+WAIT _45
+COMMAND cpu.pause()
+LOG display.line_crc(2,3)
 EXIT

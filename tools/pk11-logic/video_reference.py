@@ -232,12 +232,35 @@ class Sample(NamedTuple):
     color: int
 
 
+def dac_line(beam, tail, row):
+    """Sample D34 two T and the D68 border one T before the output.
+
+    The pin trace itself stays in counter time. CLUT is stable throughout
+    an active line, including the two leading shifts in horizontal blank.
+    """
+    samples = tail + row
+    for x in range(832):
+        data, control = samples[x], samples[x+1]
+        if not control.gate:
+            ca = control.ca
+        elif data.gate and data.y > 210:
+            ca = data.ca
+        else:
+            # The first shift can precede the opening of the gate. Route
+            # the saved nibble and VD4..7 through VA, V9 and VC as pixels.
+            f2 = select(data.x & 63, data.mode, 1, 0)[4]
+            ca = palette(data.x >> 6, data.y & 7, 0, data.mode, 1,
+                         data.c.ll, data.c.hl, f2, data.shift, data.vd >> 4)
+        yield ca ^ 0x30f, (beam.high[ca] << 8) | beam.low[ca]
+
+
 class Beam:
-    def __init__(self, ram, trace=None, direct=0, overlap=True):
+    def __init__(self, ram, trace=None, direct=0, overlap=True, dac=False):
         self.ram = ram
         self.trace = trace
         self.direct = direct
         self.overlap = overlap
+        self.dac = dac
         self.seq = Sequencer()
         self.t = self.md = self.d14 = self.mode = self.shift = self.count = 0
         self.cas = self.clk = self.hl = self.gate = 1
@@ -315,7 +338,10 @@ class Beam:
         if not wr:
             self.vrf[bit(~p, 1)] = self.md
         self.hl = c.hl
-        rb, upper, m0, m1, f2 = select(x & 63, self.mode, self.gate, s.vsync)
+        # For the output projection use VSYNC at the destination pixel
+        # for the byte mux. Keep the raw S09 pin experiment independent.
+        sync = self.slots[((self.t+2)//16) % len(self.slots)].vsync if self.dac else s.vsync
+        rb, upper, m0, m1, f2 = select(x & 63, self.mode, self.gate, sync)
         vd = (self.vrf[rb] >> (8*upper)) & 255
         # NET00063 = BQ2, rises halfway through T.
         self.shift = shift(self.shift, bit(self.mode, 2), m0, m1, vd)
