@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <string>
@@ -65,7 +66,9 @@ private:
     bool write_protect;
     bool loaded;
     unsigned int m_generation = 0;      // bumped on every load/unload so controllers can drop cached tracks
-    bool m_modified = false;            // the disk differs from what was loaded or last taken for saving
+    // The window polls just this flag. Only the emulation thread accesses
+    // the corresponding image and clears the flag after a successful save.
+    std::atomic<bool> m_modified{false};
     bool motor_on = false;
     bool m_motor_was_on = false;
     std::chrono::steady_clock::time_point led_start;
@@ -121,7 +124,7 @@ private:
     {
         if (buffer[offset] == value) return;
         buffer[offset] = value;
-        m_modified = true;
+        m_modified.store(true, std::memory_order_relaxed);
     }
     unsigned int translate_address();
     bool sector_in_range();
@@ -162,8 +165,8 @@ public:
     bool models_change() const { return m_change_clocks > 0; }
     unsigned int get_generation();
     // Rewriting a sector with the same bytes does not count
-    bool is_modified() const { return m_modified; }
-    bool take_modified() { const bool was = m_modified; m_modified = false; return was; }
+    bool is_modified() const { return m_modified.load(std::memory_order_relaxed); }
+    bool take_modified() { return m_modified.exchange(false, std::memory_order_relaxed); }
     int get_position();
     void set_position(int value);
     int SeekSector(int track, int sector);

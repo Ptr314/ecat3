@@ -1288,6 +1288,7 @@ void Emulator::run()
                 if (HostMouse * m = dynamic_cast<HostMouse*>(mouse_devices[i])) mice.push_back(m);
 
             clock_freq = this->cpu->clock;
+            const uint64_t catchup_slice = 2 * ticks_per_ms();
 
             for (size_t i = 0; i < domains.size(); i++) domains[i].norm = 0;
             clock_counter = 0;
@@ -1393,7 +1394,17 @@ void Emulator::run()
                 //a console run that waited forever for a script that could no
                 //longer finish, is all this used to leave behind
                 try {
-                    timer_proc(time_ticks);
+                    //At 1x a slow machine can fall further behind on every pass.
+                    //Keep every tick, but let invoke() and stop reach a boundary
+                    //even when the entire backlog would take seconds to run.
+                    if (m_speed_q == 4) {
+                        while (time_ticks > catchup_slice && m_running) {
+                            timer_proc(catchup_slice);
+                            time_ticks -= catchup_slice;
+                            if (m_calls_pending) run_pending_calls();
+                        }
+                    }
+                    if (m_running) timer_proc(time_ticks);
                 } catch (const std::exception &ex) {
                     busy = false;
                     set_machine_error(ex.what(), true);

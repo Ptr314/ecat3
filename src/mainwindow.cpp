@@ -3050,7 +3050,9 @@ void MainWindow::update_fdds()
         //By the state, not by the moment the lamp goes out: a disk changed
         //before the setting was turned on is saved as well
         if (led) fdd_failed_gen[i] = -1;
-        else fdd_autosave(i);
+        // Avoid a synchronous round trip for every idle drive. The save
+        // rechecks the flag on the emulation thread before using the image.
+        else if (fdds[i]->is_modified()) fdd_autosave(i);
         const char * icon = led ? (fdd_blinker ? ":/icons/floppy_access" : ":/icons/floppy_mount")
                           : !fdds[i]->get_loaded() ? ":/icons/floppy_unmount"
                           : fdds[i]->is_protected() ? ":/icons/floppy_locked"

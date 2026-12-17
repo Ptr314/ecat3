@@ -1583,7 +1583,11 @@ emulator::Result FDD::load_state(const StateReader &r)
     if (m_strict_mfm) r.u("generation", m_generation);
     if (!r.b("loaded", was_loaded) || !was_loaded) return emulator::Result::ok();
     if (!m_strict_mfm) r.u("generation", m_generation);
-    if (m_strict_mfm) r.b("modified", m_modified);
+    if (m_strict_mfm) {
+        bool modified = false;
+        r.b("modified", modified);
+        m_modified = modified;
+    }
 
     uint32_t size = 0;
     if (!r.u("disk_size", size) || size == 0) {
