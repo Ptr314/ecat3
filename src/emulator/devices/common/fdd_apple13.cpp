@@ -161,7 +161,7 @@ static bool decode_53(const uint8_t *nib, uint8_t *sector)
     return true;
 }
 
-emulator::Result FDD::save_d13(const std::string &file_name)
+emulator::Result FDD::save_d13(const std::string &file_name, const ImageWriter &writer)
 {
     const emulator::Result bad = emulator::Result::error(emulator::ErrorCode::ConfigError,
         "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error exporting disk.")) + "} " + file_name);
@@ -194,10 +194,5 @@ emulator::Result FDD::save_d13(const std::string &file_name)
         found += count;
     }
     if (found == 0) return bad;
-    dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-    if (!file.is_open())
-        return emulator::Result::error(emulator::ErrorCode::ConfigError,
-            "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
-    file.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
-    return emulator::Result::ok();
+    return writer(file_name, out.data(), out.size());
 }

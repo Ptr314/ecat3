@@ -94,6 +94,9 @@ void UPD765::reset(bool cold)
 
 void UPD765::select(unsigned drive, unsigned h, bool run, bool slow)
 {
+    // A brief deselect during parameters must survive re-selection before Accept.
+    if (phase == Command && (drive != active || (running && !run && op() != Seek && op() != Recal)))
+        command_valid = false;
     selected = drive;
     side = h;
     slow_rate = slow;
@@ -125,7 +128,7 @@ void UPD765::set_reset(bool asserted)
     delay = event = received = left = next = queued = 0;
     mode &= 0xfe;
     active = head = generation = byte_time = offset = length = size = index = sectors = comparison = 0;
-    terminal = fifo = data_irq = false;
+    command_valid = terminal = fifo = data_irq = false;
     std::fill_n(cmd, sizeof cmd, 0);
     std::fill_n(res, sizeof res, 0);
     std::fill_n(id, sizeof id, 0);
@@ -188,7 +191,7 @@ void UPD765::ready(unsigned i)
 void UPD765::seek(unsigned i)
 {
     Drive &v = d[i];
-    const bool present = disk[i]->is_ready();
+    const bool present = disk[i]->is_ready() && disk[i]->get_generation() == v.seek_generation;
     if (present && v.cylinder != v.target) {
         if (v.cylinder < v.target) ++v.cylinder;
         else --v.cylinder;
@@ -228,6 +231,7 @@ uint8_t UPD765::peek() const
 
 uint8_t UPD765::read()
 {
+    if (fifo) check_media();
     const uint8_t value = peek();
     if (phase == Result) {
         data_irq = false;
@@ -242,13 +246,20 @@ void UPD765::write(uint8_t value)
 {
     if (held || phase == Result) return;
     if (phase == Execute) {
-        if (fifo && !output()) transfer(value, false);
+        if (fifo && !output()) {
+            check_media();
+            if (fifo) transfer(value, false);
+        }
         return;
     }
     if (delay) return;
     if (phase == Idle) {
         received = next = 0;
         std::fill_n(cmd, sizeof cmd, 0);
+        // Bind before the first RQM delay, not after the final parameter.
+        active = selected & 1;
+        generation = disk[active]->get_generation();
+        command_valid = selected < 2;
         phase = Command;
         signal();
     }
@@ -271,7 +282,7 @@ void UPD765::accept()
     if (received < command_size()) return;
     std::fill_n(res, sizeof res, 0);
     const unsigned unit = cmd[1] & 7;
-    const unsigned i = selected & 1;
+    const unsigned i = active;
     Drive &v = d[i];
     switch (op()) {
     case Specify:
@@ -294,9 +305,10 @@ void UPD765::accept()
         return result(2);
     case Seek: case Recal:
         // STEP and TRK0 operate even with RUN off during firmware discovery.
-        if (selected > 1 || (unit & 3) > 1 || v.step)
+        if (!command_valid || selected != i || generation != disk[i]->get_generation() || (unit & 3) > 1 || v.step)
             enqueue(0x68 | unit, v.cylinder);
         else {
+            v.seek_generation = generation;
             v.unit = unit;
             v.target = op() == Seek ? cmd[2] : 0;
             v.period = v.step = (16 - (timing >> 4)) * ms();
@@ -311,9 +323,7 @@ void UPD765::accept()
         }
     }
 
-    active = i;
     head = side;
-    generation = disk[i]->get_generation();
     byte_time = (slow_rate ? 32 : 16) * us;
     phase = Execute;
     index = size = length = offset = sectors = 0;
@@ -324,7 +334,8 @@ void UPD765::accept()
         id[2] = 1;
         id[3] = cmd[2];
     }
-    if (!running || !disk[i]->is_ready() || (unit & 3) > 1) return finish(0, 0, true);
+    if (!command_valid || !running || selected != i || (unit & 3) > 1 ||
+        !disk[i]->is_ready() || generation != disk[i]->get_generation()) return finish(0, 0, true);
     if (v.step || head != unit >> 2) return finish(ND);
     if (!(cmd[0] & 0x40)) {
         unsupported("fd-fm");
@@ -356,8 +367,8 @@ void UPD765::search()
 {
     Drive &v = d[active];
     FDD &drive = *disk[active];
-    std::vector<uint8_t> track;
-    if (!drive.read_track(v.cylinder, head, track) || track.empty()) {
+    std::vector<uint8_t> track, special;
+    if (!drive.read_track(v.cylinder, head, track, &special) || track.empty()) {
         res[1] |= ND;
         return schedule(Missing, turn * 2);
     }
@@ -369,11 +380,6 @@ void UPD765::search()
         size = length = cmd[3] * 4;
         return schedule(Byte, 162 * byte_time);
     }
-    std::vector<int> marks;
-    drive.read_track_marks(v.cylinder, head, marks);
-    std::vector<uint8_t> special(track.size());
-    for (int p : marks)
-        if (p >= 0 && size_t(p)+2 < track.size()) special[p+2] = 1;
     dsk_tools::IbmTrackFields fields;
     dsk_tools::ibm_track_fields(track.data(), track.size(), special.data(), true, fields);
     const dsk_tools::IbmSectorField *match = nullptr;
@@ -602,15 +608,20 @@ void UPD765::tick()
     }
 }
 
+// A host eject or protection change can occur between RQM and an NDMA
+// register access, without a controller clock in between.
+void UPD765::check_media()
+{
+    FDD *drive = disk[active];
+    if (!drive->is_ready() || drive->get_generation() != generation) finish(0, 0, true);
+    else if ((writing() || op() == Format) && drive->is_protected()) finish(NW);
+}
+
 void UPD765::clock(unsigned clocks)
 {
     if (!running && !delay && !d[0].step && !d[1].step) return;
     while (clocks) {
-        if (phase == Execute) {
-            FDD *drive = disk[active];
-            if (!drive->is_ready() || drive->get_generation() != generation) finish(0, 0, true);
-            else if ((writing() || op() == Format) && drive->is_protected()) finish(NW);
-        }
+        if (phase == Execute) check_media();
         unsigned dt = clocks;
         if (delay) dt = std::min(dt, delay);
         for (auto &v : d) {
@@ -659,6 +670,7 @@ std::vector<DeviceFieldInfo> UPD765::get_device_fields()
     list.push_back({"fd_sis", "SIS byte count followed by ST0/PCN pairs", false});
     list.push_back({"fd_phase", "Phase, event, clocks left, received, result bytes left, FIFO, byte, length", false});
     list.push_back({"fd_motion", "Cylinder, angle, spin, step, ready per drive in CPU clocks", false});
+    list.push_back({"fd_media", "Command drive, generation, selection retained, seek generations", false});
     list.push_back({"fd_counts", "Bytes and sectors from disk, bytes and sectors to disk", false});
     return list;
 }
@@ -680,6 +692,8 @@ bool UPD765::get_field(const std::string &name, unsigned from, unsigned to, Devi
         else if (name == "fd_motion")
             for (const auto &v : d)
                 out.values.insert(out.values.end(), {v.cylinder,v.angle,v.spin,v.step,v.ready});
+        else if (name == "fd_media")
+            out.values = {active,generation,command_valid,d[0].seek_generation,d[1].seek_generation};
         else if (name == "fd_counts") out.values = {bytes_out,sectors_out,bytes_in,sectors_in};
         else return FDC::get_field(name, from, to, out);
     }
@@ -703,6 +717,7 @@ void UPD765::save_state(StateWriter &w)
     w.n("active", active);
     w.n("head", head);
     w.n("generation", generation);
+    w.b("command_valid", command_valid);
     w.n("byte_time", byte_time);
     w.n("offset", offset);
     w.n("length", length);
@@ -731,6 +746,7 @@ void UPD765::save_state(StateWriter &w)
         w.n_at("spin", i, v.spin);
         w.n_at("unload", i, v.unload);
         w.n_at("step", i, v.step);
+        w.n_at("seek_generation", i, v.seek_generation);
         w.n_at("period", i, v.period);
         w.n_at("target", i, v.target);
         w.n_at("unit", i, v.unit);
@@ -764,6 +780,8 @@ bool UPD765::read_state(const StateReader &r)
     r.u("active", active);
     r.u("head", head);
     r.u("generation", generation);
+    command_valid = false; // old snapshots did not bind pending parameters
+    r.b("command_valid", command_valid);
     r.u("byte_time", byte_time);
     r.u("offset", offset);
     r.u("length", length);
@@ -792,6 +810,8 @@ bool UPD765::read_state(const StateReader &r)
         r.u_at("spin", i, v.spin);
         r.u_at("unload", i, v.unload);
         r.u_at("step", i, v.step);
+        v.seek_generation = 0;
+        r.u_at("seek_generation", i, v.seek_generation);
         r.u_at("period", i, v.period);
         r.u_at("target", i, v.target);
         r.u_at("unit", i, v.unit);

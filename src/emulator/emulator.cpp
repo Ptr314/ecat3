@@ -279,6 +279,20 @@ emulator::Result Emulator::load_config(std::string file_name)
     return res;
 }
 
+namespace {
+// A MACHINE command can leave a script active through construction, reset
+// and restore. Only explicit script commands should see its directory.
+struct StateFileScope {
+    SystemData &sd;
+    const bool previous;
+    StateFileScope(SystemData &data, bool state) : sd(data), previous(data.state_files_only)
+    {
+        sd.state_files_only = state;
+    }
+    ~StateFileScope() { sd.state_files_only = previous; }
+};
+}
+
 emulator::Result Emulator::build_machine(const std::string &file_name)
 {
     dm = new DeviceManager();
@@ -348,6 +362,7 @@ emulator::Result Emulator::build_machine(const std::string &file_name)
             if (!res) return res;
         }
     }
+    StateFileScope files(sd, m_source.is_state);
     res = dm->load_devices_config(&sd);
     if (!res) return res;
     apply_saved_device_options();
@@ -400,6 +415,7 @@ emulator::Result Emulator::save_state(const std::string &file_name)
     for (size_t i = 0; i < domains.size(); i++)
         request.domains.push_back(domains[i].norm - base);
 
+    StateFileScope files(sd, m_source.is_state);
     return write_state_file(request);
 }
 
@@ -482,6 +498,7 @@ emulator::Result Emulator::apply_state()
     if (!m_source.is_state || m_source.state.empty()) return emulator::Result::ok();
 
     EmulatorConfig state;
+    StateFileScope files(sd, true);
     emulator::Result res = state.load_from_text(m_source.state);
     if (!res) return res;
 
@@ -1287,11 +1304,12 @@ void Emulator::run()
                 const emulator::Result res = apply_state();
                 if (!res)
                 {
-                    //The same way a device refusing what the guest asked is
-                    //reported: the machine stands still and the message waits
-                    set_machine_error(res.message, false);
-                    for (size_t i = 0; i < domains.size(); i++)
-                        domains[i].cpu->m_debug = DEBUG_STOPPED;
+                    // Restoration may have stopped halfway through the devices.
+                    // A debugger stop would still let an armed script step or
+                    // save this partial machine. Fail before running any verb.
+                    set_machine_error(res.message, true);
+                    m_running = false;
+                    return;
                 }
             } catch (const std::exception &ex) {
                 set_machine_error(ex.what(), true);

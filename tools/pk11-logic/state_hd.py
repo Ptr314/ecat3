@@ -72,7 +72,9 @@ cpu:stopped = 1
             assert "ERROR" not in log
             return log
 
-        prefix = f"""COMMAND hdd.load("scratch.p11hd")
+        (root/"a.dsk").write_bytes(bytes([29])*819200)
+        prefix = f"""COMMAND fdd0.load("a.dsk")
+COMMAND hdd.load("scratch.p11hd")
 COMMAND power.set(0,1)
 COMMAND power.set(0,0)
 COMMAND cpu.until({end:o})
@@ -107,6 +109,14 @@ LOG storage.unsupported
         plain = run("plain", ext, prefix+tail)
         live = root/"live.ecats.zip"
         disk.rename(root/"unmounted.p11hd")
+        # Same names and sizes by the script must not shadow the bundle.
+        with zipfile.ZipFile(live) as z:
+            floppy = z.read("media/a.dsk")
+            for name in ("media/a.dsk", "media/scratch.p11hd", "rom/guest.bin"):
+                shadow = root/name
+                shadow.parent.mkdir(exist_ok=True)
+                with shadow.open("xb") as f:
+                    f.truncate(z.getinfo(name).file_size)
         restored = run("restored", live, tail+'SAVESTATE "after.ecats.zip"\n')
         assert plain == restored, (plain[:500], restored[:500])
 
@@ -136,6 +146,8 @@ LOG storage.unsupported
                                "pitclk : i8253-clock"):
                     assert config.count(device+" {") == state.count(device+" {") == 1, device
                 assert not re.search(r"^\s*(fd|hd)\.", state, re.M)
+                assert z.read("media/a.dsk") == floppy
+                assert z.read("rom/guest.bin") == rom
                 image = z.read(next(n for n in z.namelist() if n.endswith(".p11hd")))
                 assert image[PAYLOAD:PAYLOAD+8] == bytes((2, 1, 16, 0, 0, 37, 0, 255))
                 assert image[:1024] == bytes(512) + expected

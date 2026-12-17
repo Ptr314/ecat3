@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <functional>
 #include <QComboBox>
 #include <QImage>
 #include <QLabel>
@@ -228,8 +229,10 @@ private:
     void disk_changed(ComputerDevice * dev);
     //Puts a disk the machine changed into its image file, when the setting is
     //on. Called once the lamp is out and before the disk leaves the drive
-    void fdd_autosave(unsigned int n);
-    void fdd_autosave_all();
+    bool fdd_autosave(unsigned int n, const std::function<void()> &after = {});
+    bool fdd_autosave_all(bool leaving);
+    QString fdd_save_modified(unsigned int n, bool backups);
+    std::vector<long long> fdd_failed_gen;
     //A machine a script or a replay drives: as with the remembered disks, what
     //it writes stays in memory, its run must not change the images
     bool fdd_autosave_held = false;

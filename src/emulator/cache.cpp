@@ -4,6 +4,7 @@
 // Description: The cache of unpacked archives and inline data, source
 
 #include "cache.h"
+#include "checked_file.h"
 
 #include <cstring>
 #include <ctime>
@@ -116,14 +117,17 @@ void cache_make_dirs(const std::string &path)
 
 bool cache_write(const std::string &path, const uint8_t * data, size_t size)
 {
-    if (dsk_tools::file_exists(path) && dsk_tools::utf8_file_size(path) == static_cast<long long>(size))
-    {
-        const std::string old = dsk_tools::utf8_read_file(path);
-        if (old.size() == size && (size == 0 || memcmp(old.data(), data, size) == 0)) return true;
-    }
-    dsk_tools::UTF8_ofstream f(path, std::ios::binary);
-    if (!f.good()) return false;
-    if (size > 0) f.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(size));
-    f.close();
-    return true;
+    const auto matches = [&]() {
+        const long long length = dsk_tools::utf8_file_size(path);
+        std::string old;
+        return length >= 0 && static_cast<uint64_t>(length) == size
+            && read_file_exact(path, length, old)
+            && (!size || memcmp(old.data(), data, size) == 0);
+    };
+    if (matches()) return true;
+    StagedFile output;
+    if (!output.stage(path, data, size)) return false;
+    // Another instance may have published and opened the same entry while
+    // we were writing, preventing replacement on Windows.
+    return output.publish() || matches();
 }

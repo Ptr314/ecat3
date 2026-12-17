@@ -3294,7 +3294,7 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>the new image is left in %1</source>
+        <source>the image is mounted in another drive</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

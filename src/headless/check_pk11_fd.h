@@ -7,6 +7,7 @@
 
 #include "headless/check_pk11_storage.h"
 #include "emulator/devices/common/fdd.h"
+#include "dsk_tools/core.h"
 #include <filesystem>
 #include <fstream>
 
@@ -199,6 +200,23 @@ inline bool check(std::string &message)
 
         good(a->save_image(m.path("out.dsk")));
         need(fs::file_size(m.dir/"out.dsk")==819200, "flat length");
+        // Autosave supplies its own open destination. Never reopen the format hint.
+        size_t exported = 0;
+        good(a->save_image(m.path("absent/out.dsk"),
+            [&](const std::string &, const uint8_t *, size_t size) {
+                exported = size;
+                return emulator::Result::ok();
+            }));
+        need(exported==819200, "autosave destination");
+        // Export is only the first part of autosave. A rejected destination
+        // must leave the live disk available for another attempt.
+        need(!a->save_image(m.path("a.dsk"),
+            [](const std::string &, const uint8_t *, size_t) {
+                return emulator::Result::error(emulator::ErrorCode::FileError);
+            }) && a->get_loaded() && a->is_modified() &&
+            std::ifstream(m.dir/"a.dsk",std::ios::binary).get()==0, "failed autosave lost changes");
+        need(!a->save_image(m.path("absent/out.dsk")) && !a->save_image(m.path("absent/out.hfe")),
+             "failed export reported success");
         a->change_protection();
         cmd({4,0}); result({0x78});
         cmd({0105,0,0,0,1,2,037,5,0377}); result({0x40,2,0,0,0,1,2});
@@ -307,6 +325,26 @@ inline bool check(std::string &message)
         cmd({0x49,0,0,0,12,2,037,5,0377}); wait(); result({0,0,0,0,0,13,2});
         need(!a->save_image(m.path("out.dsk")), "lossy DSK export");
         good(a->save_image(m.path("raw.hfe")));
+        {
+            // Simulate a file shortened between the size query and the read.
+            const unsigned gen = a->get_generation();
+            const auto path = a->image_path;
+            const auto bytes = fs::file_size(m.dir/"raw.hfe");
+            need(!a->load_hfe(m.path("raw.hfe"), bytes+512) && a->get_generation()==gen &&
+                 a->image_path==path && a->is_modified(), "short HFE read replaced disk");
+            // The first HFE LUT entry counts encoded bytes on both sides.
+            // 6260 bytes still fit in the same 49 blocks as 6250.
+            std::fstream f(m.dir/"raw.hfe", std::ios::binary|std::ios::in|std::ios::out);
+            auto length = [&](unsigned n) {
+                f.seekp(512+2);
+                f.put(char(4*n)).put(char(4*n>>8)).flush();
+                need(f.good(), "HFE length");
+            };
+            length(6260);
+            need(!a->load_image(m.path("raw.hfe")) && a->get_generation()==gen &&
+                 a->image_path==path && a->is_modified(), "overlong HFE replaced disk");
+            length(6250);
+        }
         good(a->load_image(m.path("raw.hfe")));
         read(1,12); wait(); result({0x40,0,0x40,0,0,12,2});
         s->set_value(cnt,3);
@@ -401,7 +439,122 @@ inline bool check(std::string &message)
         read(1,1);
         result({0x48,0,0,0,0,1,2});
         need(field("fd_unsupported")==1, "only invalid command is unsupported");
-        trace << " NDMA/eject/reset";
+        good(a->load_image(m.path("a.dsk")));
+        dm->clock(0, 2400000);
+        drain();
+        // Unmarked A1s before the real DAM must not redirect a flat export.
+        std::vector<uint8_t> gap;
+        need(a->read_track(0,0,gap) && gap.at(101)==0xfb, "DAM");
+        gap[77]=gap[78]=gap[79]=0xa1;
+        gap[80]=0xfb;
+        need(a->write_track(0,0,gap), "gap");
+        good(a->save_image(m.path("raw.hfe")));
+        good(a->load_image(m.path("raw.hfe")));
+        good(a->save_image(m.path("out.dsk")));
+        {
+            std::ifstream f(m.dir/"out.dsk",std::ios::binary);
+            for (unsigned i=0; i<819200; ++i)
+                need(f.get()==int((i/512 + 7*i)&255), "unmarked DAM in DSK export");
+            need(f.get()==EOF, "trailing DSK bytes");
+        }
+
+        // One missing clock at the decoy, four at the real DAM. Both
+        // used to turn into triples and redirect D59 to byte 80.
+        {
+            std::ifstream file(m.dir/"raw.hfe", std::ios::binary);
+            dsk_tools::BYTES bytes((std::istreambuf_iterator<char>(file)), {});
+            file.close();
+            dsk_tools::HfeImage img;
+            need(bool(dsk_tools::hfe_read(bytes,img)), "read HFE cells");
+            dsk_tools::BYTES track, flags;
+            dsk_tools::mfm_decode(img.cells.at(0),6250,track,flags);
+            track[97]=0xa1;
+            flags[77]=flags[97]=1;
+            dsk_tools::mfm_encode(track.data(),flags.data(),track.size(),img.cells[0]);
+            bytes.clear();
+            dsk_tools::hfe_write(img,bytes);
+            std::ofstream out(m.dir/"raw.hfe",std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+            out.close();
+            need(out.good(), "write HFE cells");
+            good(a->load_image(m.path("raw.hfe")));
+            read(1,1); wait(); result({0,0,0,0,0,2,2});
+            good(a->save_image(m.path("raw.hfe")));
+            good(a->load_image(m.path("raw.hfe")));
+            std::vector<uint8_t> actual;
+            need(a->read_track(0,0,gap,&actual) && actual==flags && gap==track, "HFE A1 positions");
+        }
+
+        // The common HxC writer must respect the buffer bounds even if
+        // the first track is longer than the second.
+        HXC_MFM_TRACK_INFO tracks[] = {{0,0,3,0},{0,1,1,3}};
+        const uint8_t payload[] = {11,22,33,44};
+        std::vector<uint8_t> mfm;
+        need(encode_mfm_file(mfm,2,1,tracks,payload,4) && mfm.size()==2052 &&
+             std::equal(payload,payload+4,mfm.begin()+2048), "MFM track lengths");
+        need(!encode_mfm_file(mfm,2,1,tracks,payload,3), "MFM truncated track");
+
+        auto swap_disk = [&]() {
+            a->unload();
+            good(a->load_image(m.path("b.dsk")));
+        };
+        cmd({003,0341,002});
+        cmd({0106,0,0,0,1,2,037,5});
+        restore(save());
+        s->set_value(cnt,3);
+        cmd({0377}); wait(); result({0,0,0,0,0,2,2});
+        for (unsigned delay : {0u,15u,16u}) {
+            load(1,95);
+            cmd({0105,0,0,0,1,2,037,5});
+            s->set_value(data,0377);
+            dm->clock(0,delay);
+            const auto pending = save();
+            swap_disk();
+            restore(pending);
+            dm->clock(0,4000000);
+            result({0x48,0,0,0,0,1,2});
+            need(!a->is_modified(), "write across Accept");
+        }
+        cmd({0115,0,2});
+        swap_disk();
+        cmd({3,30,0123});
+        result({0x48,0,0,0,0,1,2});
+        need(!a->is_modified(), "format across swap");
+
+        // Last NDMA byte can commit immediately, without an intervening clock.
+        cmd({003,0341,003});
+        cmd({0105,0,0,0,1,2,1,5,0377});
+        for (unsigned i=0; i<512; ++i) {
+            for (int k=0; k<10 && !field("fd_phase",5); ++k) dm->clock(0,field("fd_phase",2));
+            need(field("fd_phase",5), "NDMA byte");
+            if (i==511) swap_disk();
+            s->set_value(data,0x6a);
+        }
+        result({0x48,0,0,0,0,1,2});
+        need(!a->is_modified(), "NDMA into replacement");
+        cmd({003,0341,002});
+        cmd({0105,0,0});
+        s->set_value(sdh,010);
+        s->set_value(sdh,022);
+        restore(save());
+        cmd({0,1,2,037,5,0377});
+        result({0x48,0,0,0,0,1,2});
+        dm->clock(0,2400000);
+        drain();
+        cmd({0x0f,0,4});
+        dm->clock(0,32000);
+        swap_disk();
+        restore(save());
+        dm->clock(0,200000);
+        cmd({8}); result({0x68,1});
+        need(field("fd_motion")==1, "lost physical position");
+        a->unload();
+        m.create("out.dsk", 17);
+        need(!a->save_image(m.path("out.dsk")) && fs::file_size(m.dir/"out.dsk")==17,
+             "empty save overwrote existing file or reported success");
+        fs::remove(m.dir/"out.dsk");
+        need(!a->save_image(m.path("out.dsk")) && !fs::exists(m.dir/"out.dsk"), "empty save");
+        trace << " NDMA/eject/reset/export";
         message = trace.str();
         return true;
     } catch (const std::exception &e) {

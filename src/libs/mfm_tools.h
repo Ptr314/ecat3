@@ -92,7 +92,8 @@ void agat_140_dos_to_prodos(std::vector<uint8_t> & image);
 uint8_t * generate_mfm_agat_840(const std::string &file_name, int & sides, int & tracks, int & disk_size, HXC_MFM_TRACK_INFO track_indexes[], AgatAIMCodes & aim_codes);
 uint8_t * load_aim_image(const std::string &file_name, int & sides, int & tracks, int & disk_size, HXC_MFM_TRACK_INFO track_indexes[], AgatAIMCodes & aim_codes);
 
-void save_mfm_file(const std::string &file_name, int sides, int tracks, int track_size, HXC_MFM_TRACK_INFO track_indexes[], uint8_t * data);
+bool encode_mfm_file(std::vector<uint8_t> &out, int sides, int tracks, const HXC_MFM_TRACK_INFO indexes[],
+                     const uint8_t *data, size_t size);
 
 // Дорожки целиком для режимов привода fdd: раскладка дорожек IBM MFM (БК,
 // УК-НЦ, MY ДВК), IBM 3740 FM (DX) и MX живёт в ядре dsk_tools
@@ -116,7 +117,7 @@ uint8_t * generate_tracks_ibm_fm(const uint8_t * flat, size_t flat_size, int sid
 void decode_tracks_ibm_fm(const uint8_t * buffer, int sides, int tracks, int sectors, int sector_size, bool sides_order,
                           const HXC_MFM_TRACK_INFO track_indexes[], std::vector<uint8_t> & flat);
 // Флаги байтов без синхроимпульса (special) - в карту пометок и обратно
-void marks_from_special(const std::vector<uint8_t> & special, bool mfm, std::map<int, int> & marks);
+void marks_from_special(const std::vector<uint8_t> & special, bool mfm, std::map<int, int> & marks, bool exact_mfm = false);
 void special_from_marks(const std::map<int, int> & marks, const uint8_t * data, size_t len, bool mfm, std::vector<uint8_t> & special);
 void find_marks_ibm_mfm(const uint8_t * data, size_t len, std::map<int, int> & marks);
 void find_marks_ibm_fm(const uint8_t * data, size_t len, std::map<int, int> & marks);

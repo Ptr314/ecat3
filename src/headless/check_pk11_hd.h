@@ -7,6 +7,11 @@
 
 #include "headless/check_pk11_storage.h"
 #include "emulator/devices/common/hdd_unit.h"
+#include "emulator/state_save.h"
+#include "emulator/cache.h"
+#include "emulator/checked_file.h"
+#include "emulator/config_ext.h"
+#include "libs/zip_writer.h"
 #include <filesystem>
 #include <fstream>
 #include <array>
@@ -349,6 +354,195 @@ inline bool check(std::string &message)
         const auto angle = field("hd_motion",1);
         dm->clock(0, 800000000);
         need(field("hd_motion",1)==angle, "6000 turns drift");
+        // A volatile file is read-only on the host, writable by the guest.
+        h->detach();
+        need(h->attach_file(blank.path.generic_string(), false), "volatile attachment");
+        DeviceFieldValue wp;
+        need(h->get_field("protected",0,0,wp) && !wp.values.at(0) && !h->is_protected(), "overlay WP");
+        uint8_t original[512], changed[512];
+        need(h->read_block(0,original), "read backing");
+        std::copy_n(original,512,changed);
+        changed[0] ^= 255;
+        need(h->write_block(0,changed) && h->read_block(0,changed) && changed[0]!=original[0], "overlay write");
+        good(h->send_command("volatile","0"));
+        need(h->read_block(0,changed) && std::equal(original,original+512,changed) &&
+             !h->hdd_image().is_volatile() && !h->is_protected(), "reopen backing");
+        need(h->attach_data("0:/test",std::vector<uint8_t>(512,37)), "memory attachment");
+        need(!h->send_command("volatile","0") && h->hdd_image().is_volatile() &&
+             h->read_block(0,changed) && changed[0]==37, "memory source detached");
+        // One track (18 sectors, ID table, footer), missing the last byte.
+        // Padding it in a snapshot would make the same geometry check succeed.
+        struct Media : StateBlobSink {
+            std::vector<uint8_t> bytes;
+            std::string put(const std::string &file, const uint8_t *p, size_t n) override {
+                bytes.assign(p,p+n);
+                return file;
+            }
+        } media;
+        std::vector<uint8_t> disk(20*512-1);
+        std::copy_n("ECATMF01\x01\x00\x01",11,disk.begin()+19*512);
+        need(h->attach_data("short.p11hd",disk), "short attachment");
+        auto snapshot = [&]() {
+            StateWriter writer(8,&media);
+            h->save_state(writer);
+        };
+        auto reject_short = [&]() {
+            setup(0,0,255,1);
+            start(040,0);
+            need(wait()==128, "short image accepted");
+            ack(4);
+        };
+        reject_short();
+        need(h->write_block(0,changed), "overlay before short sector");
+        std::copy_n(changed,512,disk.begin());
+        snapshot();
+        need(media.bytes==disk && h->blocks()==20, "snapshot padded short image");
+        need(h->attach_data("short.p11hd",media.bytes), "short restore");
+        reject_short();
+        need(h->write_block(19,changed), "last sector overlay");
+        snapshot();
+        need(media.bytes.size()==20*512 && std::equal(changed,changed+512,media.bytes.begin()+19*512),
+             "snapshot lost last sector overlay");
+        // Simulate a host read-only handle independently of OS permissions.
+        for (bool overlay : {false,true}) {
+            h->hdd_image().set_volatile(overlay);
+            StateWriter w(8,&media);
+            w.begin_device("h","hdd-unit");
+            h->save_state(w);
+            w.end_device();
+            EmulatorConfig saved;
+            good(saved.load_from_text(w.text()));
+            bool protect = false;
+            need(StateReader(saved.get_device("h"),&sd).b("write_protect",protect) &&
+                 protect==!overlay, "snapshot effective WP");
+        }
+        EmulatorConfig missing;
+        good(missing.load_from_text("h : hdd-unit { attached = 1 }\n"));
+        need(!h->load_state(StateReader(missing.get_device("h"),&sd)), "missing HDD silently detached");
+
+        StateSaveRequest request{};
+        request.config=&config;
+        request.dm=dm.get();
+        request.sd=&sd;
+        const fs::path zip = blank.path.parent_path()/"disk.ecats.zip";
+        request.file_name=zip.generic_string();
+        need(h->attach_data("unit.img",disk), "snapshot attachment");
+        good(write_state_file(request));
+        auto contents = [](const fs::path &path) {
+            std::ifstream in(path,std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in),{});
+        };
+        auto archive = [&]() { return contents(zip); };
+        const auto previous = archive();
+        // Block the media directory. A failed unpacked save must not
+        // publish a new header referring to files it could not write.
+        const fs::path plain = zip.parent_path()/"disk.ecats";
+        const fs::path blocked = zip.parent_path()/"disk.files";
+        std::ofstream(plain) << "original";
+        std::ofstream(blocked) << "occupied";
+        request.file_name=plain.generic_string();
+        need(!write_state_file(request), "unpacked media failure ignored");
+        {
+            std::string header;
+            std::ifstream(plain) >> header;
+            need(header=="original", "unpacked header replaced before media");
+        }
+        fs::remove(plain);
+        fs::remove(blocked);
+        request.file_name=zip.generic_string();
+#ifdef _WIN32
+        // Deny replacement while the old snapshot is open. The fully
+        // written temporary archive must also disappear on this path.
+        {
+            std::ifstream held(zip,std::ios::binary);
+            need(held.good() && !write_state_file(request), "locked ZIP replaced");
+        }
+        need(archive()==previous && std::distance(fs::directory_iterator(zip.parent_path()),
+             fs::directory_iterator())==2, "failed replacement damaged ZIP or leaked temporary file");
+#endif
+        // A short read must not turn the missing tail into zero bytes.
+        std::string bytes_read;
+        need(!read_file_exact(zip.generic_string(), previous.size()+1, bytes_read)
+             && bytes_read.empty(), "short snapshot read");
+        const auto cached = zip.parent_path()/"cached.img";
+        const uint8_t sample[] = {29, 0, 91};
+        need(cache_write(cached.generic_string(), sample, 3), "cache publish");
+        const auto cached_bytes = contents(cached);
+        need(cached_bytes.size()==3 && cached_bytes[2]==91, "cache data");
+#ifdef _WIN32
+        {
+            std::ifstream held(cached,std::ios::binary);
+            need(held.good() && cache_write(cached.generic_string(), sample, 3)
+                 && !cache_write(cached.generic_string(), sample, 2), "locked cache replacement");
+        }
+        need(contents(cached)==cached_bytes, "cache damaged on failure");
+#endif
+        need(cache_write(cached.generic_string(), sample, 2) && fs::file_size(cached)==2,
+             "cache retry");
+        fs::remove(cached);
+        StateBundle names;
+        need(names.put("unit.dsk",nullptr,0)=="media/unit.dsk" &&
+             names.put("Unit-2.dsk",nullptr,0)=="media/Unit-2.dsk" &&
+             names.put("UNIT.DSK",nullptr,0)=="media/UNIT-3.DSK", "snapshot media name collision");
+
+        request.file_name=plain.generic_string();
+        good(write_state_file(request));
+        const auto header = contents(plain);
+        const auto image = blocked/"media/unit.img";
+        const auto previous_image = contents(image);
+        need(!header.empty() && !previous_image.empty(), "unpacked snapshot");
+        // An older writer could have generated a valid ZIP with ambiguous
+        // filenames. Loading must fail before either file enters the cache.
+        ZipWriter legacy;
+        legacy.add("old.ecats",header);
+        legacy.add("media/unit.dsk","a");
+        legacy.add("media/UNIT.DSK","b");
+        std::string bytes;
+        need(legacy.build(bytes), "legacy snapshot fixture");
+        const auto old = zip.parent_path()/"old.ecats.zip";
+        std::ofstream(old,std::ios::binary) << bytes;
+        MachinePaths paths;
+        paths.cache_path=zip.parent_path().generic_string()+"/cache/";
+        EmulatorConfig loaded;
+        MachineSource source;
+        need(!load_machine_description(old.generic_string(),paths,loaded,source) &&
+             !fs::exists(paths.cache_path), "ambiguous snapshot extracted");
+        fs::remove(old);
+
+        // Fail only at the final rename, after the new media were written.
+        disk[0]^=1;
+        need(h->attach_data("unit.img",disk), "replacement image");
+#ifdef _WIN32
+        {
+            std::ifstream held(plain,std::ios::binary);
+            need(held.good() && !write_state_file(request), "locked header replaced");
+        }
+#else
+        fs::rename(plain,old);
+        fs::create_directory(plain);
+        need(!write_state_file(request), "replaced directory with header");
+        fs::remove(plain);
+        fs::rename(old,plain);
+#endif
+        need(contents(plain)==header && contents(image)==previous_image && !fs::exists(blocked/"v2"),
+             "failed header replacement changed media");
+        need(h->attach_file(image.generic_string(),false), "mount saved HDD");
+        good(write_state_file(request));
+        need(contents(plain).find("disk.files/v2/media/unit.img")!=std::string::npos &&
+             contents(blocked/"v2/media/unit.img")==previous_image, "resave with open HDD");
+        h->detach();
+        fs::remove(plain);
+        fs::remove_all(blocked);
+        request.file_name=zip.generic_string();
+        struct Broken : HddSource {
+            uint64_t size() const override { return 512; }
+            bool read(uint64_t,uint8_t *,size_t) override { return false; }
+        };
+        need(h->hdd_image().open_source(std::unique_ptr<HddSource>(new Broken),"bad.img"),
+             "unreadable attachment");
+        need(!write_state_file(request) && !previous.empty() && previous==archive(),
+             "failed HDD read replaced snapshot");
+        fs::remove(zip);
         trace << ", FD+HD, SRAM 1..4, 128..1024, WP, remount";
         message=trace.str();
         return true;

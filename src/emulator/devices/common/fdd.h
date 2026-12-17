@@ -6,6 +6,7 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,6 +31,9 @@ namespace dsk_tools { struct HfeImage; }
 
 class FDD : public ComputerDevice
 {
+public:
+    // A frontend can write to an already open file without reopening its path.
+    using ImageWriter = std::function<emulator::Result(const std::string &, const uint8_t *, size_t)>;
 private:
     uint8_t * buffer;
     int sides;
@@ -50,7 +54,8 @@ private:
     int m_max_tracks = 0;
     bool m_strict_mfm = false;
     bool m_external_motion = false, m_at_speed = false, m_index = false;
-    bool flat_mfm_lossless();
+    bool export_mfm_sectors(bool layout, std::vector<uint8_t> &flat);
+    static emulator::Result write_image(const std::string &file_name, const uint8_t *data, size_t size);
 
     Interface i_select;
     Interface i_side;
@@ -98,7 +103,7 @@ private:
     int sector_index(int track, int side, int sector);
     void mark_sector(int index, bool value);
     emulator::Result sectors_from_hfe(const dsk_tools::HfeImage &img, const std::string &file_name);
-    emulator::Result sectors_to_hfe(const std::string &file_name);
+    emulator::Result sectors_to_hfe(const std::string &file_name, const ImageWriter &writer = write_image);
 
     // A WOZ image: the disk as the bits under the head, with a track for
     // every quarter-track position the head can stand on (the map). The
@@ -170,19 +175,19 @@ public:
     unsigned int deleted_count() const;
     // Дорожки целиком (режим дорожек: MX, IBM FM/MFM - контроллеры MX, DX, БК)
     bool whole_track() const;
-    bool read_track(int track, int side, std::vector<uint8_t> &out);
+    bool read_track(int track, int side, std::vector<uint8_t> &out, std::vector<uint8_t> *special = nullptr);
     bool write_track(int track, int side, const std::vector<uint8_t> &data);
     void rebuild_dvk_mx();
     void read_track_marks(int track, int side, std::vector<int> &positions);
     void write_track_marks(int track, int side, const std::vector<int> &positions);
     void rebuild_ibm_mfm(const uint16_t * deleted);
     void rebuild_ibm_fm();
-    emulator::Result load_hfe(const std::string &file_name);
-    emulator::Result save_hfe(const std::string &file_name);
+    emulator::Result load_hfe(const std::string &file_name, long long size);
+    emulator::Result save_hfe(const std::string &file_name, const ImageWriter &writer = write_image);
     emulator::Result load_woz(const std::string &file_name);
     emulator::Result load_d13(const std::string &file_name);
-    emulator::Result save_d13(const std::string &file_name);
-    emulator::Result save_woz(const std::string &file_name);
+    emulator::Result save_d13(const std::string &file_name, const ImageWriter &writer = write_image);
+    emulator::Result save_woz(const std::string &file_name, const ImageWriter &writer = write_image);
     // The bits of a WOZ disk: which track the head finds at a quarter-track
     // position (-1: none, the surface is blank), its bits, and what was
     // written there, given back as a whole track (a blank position gets a
@@ -199,7 +204,7 @@ public:
     emulator::Result load_config(SystemData *sd) override;
     void clock(unsigned int counter) override;
     emulator::Result load_image(const std::string &file_name);
-    emulator::Result save_image(const std::string &file_name);
+    emulator::Result save_image(const std::string &file_name, const ImageWriter &writer = write_image);
     void unload();
     void change_protection();
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;

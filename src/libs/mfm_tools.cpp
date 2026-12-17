@@ -209,47 +209,30 @@ uint8_t * generate_mfm_agat_140(const std::string &file_name, int & sides, int &
     return buffer;
 }
 
-void save_mfm_file(const std::string &file_name, int sides, int tracks, int track_size, HXC_MFM_TRACK_INFO track_indexes[], uint8_t * data)
+bool encode_mfm_file(std::vector<uint8_t> &out, int sides, int tracks, const HXC_MFM_TRACK_INFO indexes[],
+                     const uint8_t *data, size_t size)
 {
-    HXC_MFM_HEADER      hxc_mfm_header;
-    HXC_MFM_TRACK_INFO  hxc_mfm_track_info;
+    HXC_MFM_HEADER header = {};
+    strcpy((char*)header.headername, "HXCMFM");
+    header.number_of_track = tracks;
+    header.number_of_side = sides;
+    header.floppyRPM = 300;
+    header.floppyBitRate = 250;
+    header.mfmtracklistoffset = sizeof header;
 
-    dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-    if (file.is_open()){
-        //header
-        strcpy((char*)&hxc_mfm_header.headername, "HXCMFM");
-        hxc_mfm_header.number_of_track = tracks;
-        hxc_mfm_header.number_of_side = sides;
-        int track_offset_mult = (hxc_mfm_header.number_of_side==2)?2:1;
-        hxc_mfm_header.floppyRPM = 300;
-        hxc_mfm_header.floppyBitRate = 250;
-        hxc_mfm_header.floppyiftype = 0;
-        hxc_mfm_header.mfmtracklistoffset = sizeof(HXC_MFM_HEADER);
-
-        file.write((char*)(&hxc_mfm_header), sizeof(HXC_MFM_HEADER));
-
-        //track list
-        for (uint8_t track = 0; track < tracks; track++){
-            for (uint8_t head = 0; head < sides; head++){
-                hxc_mfm_track_info.track_number = track;
-                hxc_mfm_track_info.side_number = head;
-                hxc_mfm_track_info.mfmtracksize = track_size;
-                hxc_mfm_track_info.mfmtrackoffset = 0x800 + (track*track_offset_mult + head)*track_size;
-                file.write((char*)(&hxc_mfm_track_info), sizeof(HXC_MFM_TRACK_INFO));
-            }
-        }
-
-        uint8_t fill = 0;
-        int fill_size = 0x800 - sizeof(HXC_MFM_HEADER) - sizeof(HXC_MFM_TRACK_INFO) * tracks * sides;
-        for (int i=0; i < fill_size; i++){
-            file.write((char*)(&fill), 1);
-        }
-
-        file.write((char*)data, sides*tracks*track_size);
-
-        file.close();
+    const size_t count = size_t(tracks) * sides;
+    const size_t start = std::max<size_t>(0x800, sizeof header + count * sizeof(HXC_MFM_TRACK_INFO));
+    // Loaded HxC tracks may have different lengths and need not be contiguous.
+    out.assign(start + size, 0);
+    memcpy(out.data(), &header, sizeof header);
+    for (size_t i = 0; i < count; ++i) {
+        HXC_MFM_TRACK_INFO info = indexes[i];
+        if (!info.mfmtracksize || uint64_t(info.mfmtrackoffset) + info.mfmtracksize > size) return false;
+        info.mfmtrackoffset += start;
+        memcpy(out.data() + sizeof header + i * sizeof info, &info, sizeof info);
     }
-
+    memcpy(out.data() + start, data, size);
+    return true;
 }
 
 uint8_t agat_840_calc_cs(const uint8_t data[], const int len)
@@ -365,20 +348,36 @@ uint8_t * load_aim_image(const std::string &file_name, int & sides, int & tracks
 
 //------------------------- Дорожки целиком ---------------------------------//
 
-void marks_from_special(const std::vector<uint8_t> & special, bool mfm, std::map<int, int> & marks)
+// Outside the byte-sized AIM command space. Keep one DESYNC per triple
+// as in formatted tracks and older snapshots. A leftover missing clock
+// must not expand onto adjacent ordinary A1 bytes when read back.
+static const int MFM_SINGLE_A1 = 0x100;
+
+void marks_from_special(const std::vector<uint8_t> & special, bool mfm, std::map<int, int> & marks, bool exact_mfm)
 {
     marks.clear();
     for (size_t p = 0; p < special.size(); p++)
-        if (special[p] && !(mfm && p > 0 && special[p - 1]))
-            marks[(int)p] = AIM_CMD_DESYNC;
+        if (special[p]) {
+            if (exact_mfm) {
+                if (p + 2 < special.size() && special[p+1] && special[p+2]) {
+                    marks[(int)p] = AIM_CMD_DESYNC;
+                    p += 2;
+                } else marks[(int)p] = MFM_SINGLE_A1;
+            } else if (!mfm || !p || !special[p - 1]) marks[(int)p] = AIM_CMD_DESYNC;
+        }
 }
 
 void special_from_marks(const std::map<int, int> & marks, const uint8_t * data, size_t len, bool mfm, std::vector<uint8_t> & special)
 {
     special.assign(len, 0);
     for (const auto &e : marks) {
-        if (!aim_is_desync(e.second) || e.first < 0) continue;
+        if (e.first < 0) continue;
         size_t p = (size_t)e.first;
+        if (mfm && e.second == MFM_SINGLE_A1) {
+            if (p < len && data[p] == 0xA1) special[p] = 1;
+            continue;
+        }
+        if (!aim_is_desync(e.second)) continue;
         if (mfm)
             for (int n = 0; n < 3 && p < len && data[p] == 0xA1; n++) special[p++] = 1;
         else if (p < len)

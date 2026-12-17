@@ -877,17 +877,18 @@ emulator::Result DWController::load_state(const StateReader &r)
     bool attached = false;
     if (r.b("attached", attached) && attached) {
         std::string file;
-        if (r.s("image", file) && !file.empty()) {
-            const std::string path = find_file_location(sd, file);
-            if (path.empty())
-                return emulator::Result::error(emulator::ErrorCode::FileError,
-                    "{MachineState|Saved state} " + name + ": file not found: " + file);
-            res = open_image(path);
-            if (!res) return res;
-            // Копия из снимка и его ОЗУ сняты вместе: запись в файл их
-            // рассогласовала бы, поэтому восстановленный диск пишет в память
-            m_image.set_volatile(true);
-        }
+        if (!r.s("image", file) || file.empty())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{MachineState|Saved state} " + name + ": missing disk image");
+        const std::string path = find_file_location(sd, file);
+        if (path.empty())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{MachineState|Saved state} " + name + ": file not found: " + file);
+        res = open_image(path);
+        if (!res) return res;
+        // Копия из снимка и его ОЗУ сняты вместе: запись в файл их
+        // рассогласовала бы, поэтому восстановленный диск пишет в память
+        m_image.set_volatile(true);
     }
 
     r.u("err", m_err);

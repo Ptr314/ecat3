@@ -61,6 +61,7 @@ public:
     bool open_source(std::unique_ptr<HddSource> source, const std::string &name);
     void close();
 
+    bool file_backed() const { return m_file != nullptr; }
     bool attached() const { return m_file != nullptr || m_source; }
     const std::string & file_name() const { return m_file_name; }
     // Размер, округленный вверх до сектора, или больше - после extend()
@@ -95,7 +96,8 @@ public:
     // Образ вместе с записанными секторами - в снимок под ключом key. Снимок
     // кладёт копию файла в свой архив; при восстановлении устройство
     // открывает эту копию и пишет уже только в память (set_volatile)
-    void save_state(StateWriter &w, const char * key, const std::string &device_name);
+    void save_state(StateWriter &w, const char * key, const std::string &device_name,
+                    bool preserve_length = false);
 
 private:
     std::FILE * m_file = nullptr;

@@ -61,6 +61,7 @@ private:
     struct Drive {
         unsigned cylinder = 0, angle = 0, spin = 0, unload = 0;
         unsigned step = 0, period = 0, target = 0, unit = 0;
+        unsigned seek_generation = 0;
         bool ready = false;
     };
     Bus *bus = nullptr;
@@ -77,6 +78,7 @@ private:
     uint8_t timing = 0, mode = 0;
     uint8_t sis[16] = {}; // ST0,PCN pairs
     unsigned queued = 0;
+    bool command_valid = false;
     bool data_irq = false, fifo = false, terminal = false;
     unsigned active = 0, head = 0, generation = 0, byte_time = 0;
     unsigned offset = 0, length = 0, size = 0, index = 0, sectors = 0;
@@ -96,6 +98,7 @@ private:
     void ready(unsigned i);
     void seek(unsigned i);
     void accept();
+    void check_media();
     void result(unsigned count, bool irq = false);
     void finish(unsigned st1 = 0, unsigned st2 = 0, bool nr = false);
     void search();

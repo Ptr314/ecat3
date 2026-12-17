@@ -121,6 +121,7 @@ struct SystemData {
     std::string     system_file;
     std::string     system_path;
     std::string     script_path;    //Directory of the running script, empty if none
+    bool            state_files_only = false; // Resolve relative snapshot members inside ext_path
     std::string     ext_path;       //Directory of the configuration extension, empty for a plain .cfg
     std::string     system_type;
     std::string     system_name;
@@ -544,8 +545,10 @@ public:
     virtual unsigned get_value(unsigned address) = 0;
     virtual unsigned get_direct(unsigned address);
     // LOG value16 historically performs a word cycle (e.g. UKNC HDD).
-    // Devices with a separate word peek may opt in without changing that API.
-    virtual unsigned get_direct_word(unsigned address) { return get_value_word(address); }
+    // On the low byte bus a word peek samples just one register, even at odd addresses.
+    virtual unsigned get_direct_word(unsigned address) {
+        return byte_wide() ? get_direct(address) & 0xff : get_value_word(address);
+    }
     virtual void set_value(unsigned int address, unsigned int value, bool force=false) = 0;
     //Not virtual: no device has ever answered anything but its own size, and
     //Memory::get_value() asks on every byte the CPU reads

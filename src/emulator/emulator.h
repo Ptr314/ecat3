@@ -547,9 +547,8 @@ public:
     //wait for anything (a window posts itself an event). Any thread
     void set_debug_listener(const std::function<void()> &fn);
 
-    //Why the machine stopped by itself: a device refused what the guest asked
-    //of it, the saved state could not be applied, or - fatal - the emulation
-    //thread ended on an exception and nothing runs any more. Empty when none
+    //A device refusal can stop the guest. A failed state restore or an
+    //uncaught emulation error ends the thread (fatal). Empty when none
     //of that happened. The core never prints it (stderr fails every test):
     //the frontend decides whom to tell. Thread safe
     std::string machine_error(bool * fatal = nullptr) const;

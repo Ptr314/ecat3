@@ -783,24 +783,25 @@ emulator::Result UKNCHDD::load_state(const StateReader &r)
         //The state names the copy in its own bundle, and load_image() opens it
         //the way the configuration would have
         std::string file;
-        if (r.s("image", file) && !file.empty()) {
-            const std::string path = find_file_location(sd, file);
-            if (path.empty())
-                return emulator::Result::error(emulator::ErrorCode::FileError,
-                    "{MachineState|Saved state} " + name + ": file not found: " + file);
-            res = load_image(path);
-            if (!res) return res;
-            r.b("inverted", m_inverted);
-            //The file is the snapshot's own copy, and its RAM beside it was
-            //taken against exactly these sectors. Written through, the first
-            //write of the guest would put the two out of step, and opening
-            //the snapshot again would give an inconsistent file system. So a
-            //restored disk keeps its writes in memory, as a floppy does
-            m_image.set_volatile(true);
-            r.u("cylinders", m_cylinders);
-            r.u("heads", m_heads);
-            r.u("sectors", m_sectors);
-        }
+        if (!r.s("image", file) || file.empty())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{MachineState|Saved state} " + name + ": missing disk image");
+        const std::string path = find_file_location(sd, file);
+        if (path.empty())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{MachineState|Saved state} " + name + ": file not found: " + file);
+        res = load_image(path);
+        if (!res) return res;
+        r.b("inverted", m_inverted);
+        //The file is the snapshot's own copy, and its RAM beside it was
+        //taken against exactly these sectors. Written through, the first
+        //write of the guest would put the two out of step, and opening
+        //the snapshot again would give an inconsistent file system. So a
+        //restored disk keeps its writes in memory, as a floppy does
+        m_image.set_volatile(true);
+        r.u("cylinders", m_cylinders);
+        r.u("heads", m_heads);
+        r.u("sectors", m_sectors);
     }
 
     r.u("status", m_status);

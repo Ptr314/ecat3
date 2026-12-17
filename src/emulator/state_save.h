@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,7 @@ public:
 
 private:
     std::vector<Member> m_members;
+    std::set<std::string> m_names;
     //Resolved source path to the name it got, so that a ROM two devices share
     //is stored once
     std::vector<std::pair<std::string, std::string>> m_by_source;

@@ -309,7 +309,7 @@ emulator::Result FDD::load_woz(const std::string &file_name)
     return emulator::Result::ok();
 }
 
-emulator::Result FDD::save_woz(const std::string &file_name)
+emulator::Result FDD::save_woz(const std::string &file_name, const ImageWriter &writer)
 {
     std::vector<uint8_t> out;
     if (m_woz)
@@ -333,10 +333,5 @@ emulator::Result FDD::save_woz(const std::string &file_name)
         }
         write_woz(map, bits, write_protect, 32, out);
     }
-    dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-    if (!file.is_open())
-        return emulator::Result::error(emulator::ErrorCode::ConfigError,
-            "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
-    file.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
-    return emulator::Result::ok();
+    return writer(file_name, out.data(), out.size());
 }

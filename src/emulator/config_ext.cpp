@@ -4,6 +4,7 @@
 // Description: Configuration extensions (.ext, .ext.zip), source
 
 #include "config_ext.h"
+#include "checked_file.h"
 #include "base64.h"
 #include "cache.h"
 #include "utils.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 #include "dsk_tools/core.h"
 #include "libs/dsk_tools/src/utils.h"
@@ -92,8 +94,7 @@ emulator::Result read_extension_text(const std::string &file, ZipReader &zip,
 
     if (!ends_with_ci(file, suffix + ".zip"))
     {
-        text = dsk_tools::utf8_read_file(file);
-        if (text.empty())
+        if (!read_file_exact(file, dsk_tools::utf8_file_size(file), text) || text.empty())
             return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading config file"), file);
         return emulator::Result::ok();
     }
@@ -105,8 +106,7 @@ emulator::Result read_extension_text(const std::string &file, ZipReader &zip,
         return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading config file"), file);
     if (static_cast<uint64_t>(archive_size) > ARCHIVE_UNPACKED_LIMIT)
         return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "The archive is too large"), file);
-    archive = dsk_tools::utf8_read_file(file);
-    if (archive.empty())
+    if (!read_file_exact(file, archive_size, archive) || archive.empty())
         return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading config file"), file);
     if (!zip.open(archive))
         return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading the archive"), file + ": " + zip.error());
@@ -128,9 +128,15 @@ emulator::Result read_extension_text(const std::string &file, ZipReader &zip,
     //The text itself is the one member with that suffix at the top of the
     //archive; everything else beside it is a file the machine loads
     int ext_index = -1;
+    std::set<std::string> state_names;
     for (size_t i = 0; i < zip.entries().size(); i++)
     {
         const std::string &n = zip.entries()[i].name;
+        // Old state writers could give two drives names differing only in
+        // case. Refuse the ambiguous archive before writing either cache file.
+        if (suffix == ".ecats" && !zip.entries()[i].is_dir() &&
+            !state_names.insert(str_tolower(n)).second)
+            return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading the archive"), file + ": " + n);
         if (n.find('/') == std::string::npos && ends_with_ci(n, suffix))
         {
             if (ext_index >= 0)
@@ -939,8 +945,8 @@ emulator::Result load_extension_chain(const ConfigExtension &ext, const MachineP
             if (seen[i] == key)
                 return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "The extensions are built on each other in a loop"), base);
         seen.push_back(key);
-        const std::string text = dsk_tools::utf8_read_file(base);
-        if (text.empty())
+        std::string text;
+        if (!read_file_exact(base, dsk_tools::utf8_file_size(base), text) || text.empty())
             return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading config file"), base);
         ConfigExtension parent;
         res = parent.parse(text, base);

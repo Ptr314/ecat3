@@ -365,7 +365,7 @@ inline void test_shared_clock()
     h.snd->set_value(2, 0); h.snd->set_value(2, 0);
     h.dm->clock(0, 2+4*257);
     h.snd->set_value(3, 0200);
-    need(h.snd->get_direct(2) == 0377 && h.snd->get_value_word(2) == 0377, "latch LSB");
+    need(h.snd->get_direct(2) == 0377 && h.snd->get_direct_word(2) == 0377 && h.snd->get_value_word(2) == 0377, "latch LSB");
     h.snd->set_value(2, 0123);
     const std::string mid = h.save();
     for (int pass = 0; pass < 2; ++pass) {
@@ -450,6 +450,7 @@ inline void test_loop(unsigned divisor, bool speaker = true)
     r.dm->clock(0, period);
     need(r.at(r.serial, "traffic", 5) == 1 && (r.serial->get_direct(1)&026) == 026,
          "CTS interrupted shift or missed overrun");
+    need(r.serial->get_direct_word(0) == 0123 && (r.serial->get_direct(1)&2), "RxRDY word peek");
     need(r.serial->get_value_word(0) == 0123 && !(r.serial->get_direct(1)&2), "RxRDY read");
     r.serial->set_value(1, 025);
     need(!(r.serial->get_direct(1)&020), "error reset");
@@ -686,7 +687,7 @@ inline bool check(std::string &message) {
         const std::string armed = r.save();
         need(r.map->read(0161002) == 0 && r.field(r.pic, "poll") == 1, "IMR consumed Poll");
         for (int i = 0; i < 3; ++i)
-            need(r.map->get_direct(0161000) == 0201 && r.field(r.pic, "poll") == 1 &&
+            need(r.map->get_direct(0161000) == 0201 && r.map->get_direct_word(0161000) == 0201 && r.field(r.pic, "poll") == 1 &&
                 r.field(r.pic, "irr") == 022 && r.field(r.pic, "isr") == 0, "peek acknowledged Poll");
         need(r.map->read_word(0161000) == 0201 && r.field(r.pic, "poll") == 0, "IR1 Poll word");
         need(r.field(r.pic, "isr") == 2 && r.field(r.pic, "irr") == 020, "IR1 acceptance");
@@ -753,7 +754,7 @@ inline bool check(std::string &message) {
         bulk.map->write_word_odd(0161413, 0116); // PIE, SQWE, binary, 24h
         need(bulk.rtc->get_direct(12) == 0320, "PIE did not assert IRQ");
         const unsigned int edges = bulk.edges->rises;
-        need(bulk.map->get_direct(0161414) == 0320 && bulk.rtc->get_direct(12) == 0320, "C mapper peek");
+        need(bulk.map->get_direct(0161414) == 0320 && bulk.map->get_direct_word(0161414) == 0320 && bulk.rtc->get_direct(12) == 0320, "C mapper peek");
         need(bulk.map->read_word(0161414) == 0320 && bulk.field(bulk.rtc, "reads") == 1 &&
             bulk.rtc->get_direct(12) == 0 && bulk.edges->rises == edges, "C read strobe/SQW");
         bulk.rtc->clock(62500 - 17823); need(bulk.edges->rises == edges + 1, "C read changed SQW phase");

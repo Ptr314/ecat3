@@ -3920,8 +3920,8 @@
     </message>
     <message>
         <location line="+2"/>
-        <source>the new image is left in %1</source>
-        <translation>новый образ остался в %1</translation>
+        <source>the image is mounted in another drive</source>
+        <translation>образ уже вставлен в другой дисковод</translation>
     </message>
     <message>
         <location line="+109"/>

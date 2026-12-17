@@ -146,6 +146,10 @@ public:
     //base64 when there is no archive
     void blob(const char * key, const std::string &suggested, const uint8_t * data, size_t size);
 
+    // A missing live medium would make the entire snapshot inconsistent.
+    void media_error(const std::string &device) { if (m_failed_media.empty()) m_failed_media = device; }
+    const std::string & failed_media() const { return m_failed_media; }
+
     //An interface, written by ComputerDevice::save_state() for all of them at
     //once - a device never writes its own lines
     void iface(const Interface &i);
@@ -162,6 +166,7 @@ public:
 
 private:
     std::string     m_text;
+    std::string     m_failed_media;
     std::string     m_device;       //Open block, empty when none
     std::string     m_prefix;
     std::vector<std::string> m_stack;

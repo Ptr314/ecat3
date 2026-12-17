@@ -12,6 +12,7 @@
 set(ECAT_CORE_SOURCES
     emulator/config.cpp emulator/config.h
     emulator/config_ext.cpp emulator/config_ext.h
+    emulator/checked_file.cpp emulator/checked_file.h
     emulator/cache.cpp emulator/cache.h
     emulator/host_dir.cpp emulator/host_dir.h
     emulator/video_recorder.cpp emulator/video_recorder.h

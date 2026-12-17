@@ -29,6 +29,7 @@
 #include <cstring>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <iostream>
 #include <QCursor>
 #include <QMouseEvent>
@@ -544,7 +545,7 @@ void MainWindow::start_script(bool from_cmdline)
 {
     if (!e->loaded) return;
 
-    fdd_autosave_all();
+    if (!fdd_autosave_all(false)) return;
     fdd_autosave_held = true;
 
     //Whatever ran before is no launch of a program any more
@@ -1369,6 +1370,7 @@ void MainWindow::UpdateToolbar()
         fdd_show(i);
     }
     fdd_backup_gen.assign(fdds_found, -1);
+    fdd_failed_gen.assign(fdds_found, -1);
     //Винчестеры. Образ - файл на сотни мегабайт, с машиной он не поставляется,
     //поэтому гнездо обычно пустое, и вставляют образ отсюда
     std::vector<ComputerDevice*> hdd_devices = e->dm->find_devices_by_class("hdd");
@@ -2073,6 +2075,10 @@ void MainWindow::load_config(QString file_name, bool set_default, bool run_embed
             return;
         }
 
+        if (!fdd_autosave_all(true)) {
+            no_disk_restore = false;
+            return;
+        }
         if (fdd_timer != nullptr) fdd_timer->stop();
 
         //The mouse the pointer was captured for is about to be deleted
@@ -2084,7 +2090,6 @@ void MainWindow::load_config(QString file_name, bool set_default, bool run_embed
         e->script_recorder()->invalidate();
         e->stop_script();
 
-        fdd_autosave_all();
         e->stop_emulation();
 
         //Which of them were open goes to the machine that is leaving
@@ -2516,7 +2521,10 @@ void MainWindow::closeEvent (QCloseEvent *event)
         return;
     }
 
-    if (e != nullptr && e->loaded) fdd_autosave_all();
+    if (e != nullptr && e->loaded && !fdd_autosave_all(true)) {
+        event->ignore();
+        return;
+    }
 
     fdds_found = 0; // to prevent crashing on buttons update
     hdds_found = 0;
@@ -2618,15 +2626,10 @@ void MainWindow::fdd_open(unsigned int n)
         if (!file_name.isEmpty())
         {
             QFileInfo fi(file_name);
-            fdd_menu[n]->actions().at(0)->setText(fi.fileName());
-            fdd_button[n]->setIcon(QIcon(":/icons/floppy_mount"));
-            fdd_autosave(n);
-            //The controller may be in the middle of a sector of the old disk
             emulator::Result res = emulator::Result::ok();
-            e->invoke([&]() { res = fdds[n]->load_image(file_name.toStdString()); });
+            if (!fdd_autosave(n, [&]() { res = fdds[n]->load_image(file_name.toStdString()); })) return;
+            fdd_show(n);
             if (!res) {
-                //The drive keeps the disk it had: the menu and the button show it again
-                fdd_show(n);
                 QMessageBox::critical(this, tr("Error"), translateResultMessage(res.message));
             } else {
                 e->record_command(fdds[n]->name, "load", format_script_arg(fi.absoluteFilePath().toStdString()));
@@ -2640,10 +2643,8 @@ void MainWindow::fdd_open(unsigned int n)
 
 void MainWindow::fdd_eject(unsigned int n)
 {
-    fdd_menu[n]->actions().at(0)->setText(MainWindow::tr("<Not loaded>"));
-    fdd_button[n]->setIcon(QIcon(":/icons/floppy_unmount"));
-    fdd_autosave(n);
-    e->invoke([&]() { fdds[n]->unload(); });
+    if (!fdd_autosave(n, [&]() { fdds[n]->unload(); })) return;
+    fdd_show(n);
     e->record_command(fdds[n]->name, "eject", "");
     disk_changed(fdds[n]);
 }
@@ -2677,8 +2678,7 @@ void MainWindow::fdd_show(unsigned int n)
 
 void MainWindow::fdd_default(unsigned int n)
 {
-    fdd_autosave(n);
-    e->restore_default_disk(fdds[n]);
+    if (!fdd_autosave(n, [&]() { e->restore_default_disk(fdds[n]); })) return;
     fdd_show(n);
 }
 
@@ -2941,72 +2941,100 @@ static QString fdd_backup_name(const QString &path)
     return name;
 }
 
-//The image goes into a file beside the original first (it keeps the extension,
-//which selects the format): a failure on the way leaves the original as it was.
-//A failure is reported in the status bar, a box would stop whoever is playing.
-//The flag is taken either way, so the next try is the next write of the machine
-void MainWindow::fdd_autosave(unsigned int n)
+// Runs on the emulation thread. A failed export leaves the dirty disk in
+// the drive. Only a completed replacement acknowledges the guest's writes.
+QString MainWindow::fdd_save_modified(unsigned int n, bool backups)
 {
-    FDD * fdd = fdds[n];
-    if (!ui->actionDiskAutosave->isChecked() || fdd_autosave_held ||!fdd->is_modified() || fdd->image_path.empty()) return;
-#ifdef ENABLE_MCP
-    //A session driven from outside must leave the working tree as it found it
-    if (mcp_mode) return;
-#endif
-    const QString path = QFileInfo(QString::fromStdString(fdd->image_path)).absoluteFilePath();
-    const QFileInfo fi(path);
-    const QString tmp = fi.absolutePath() + "/" + fi.completeBaseName() + ".ecat-tmp"
-        + (fi.suffix().isEmpty() ? QString() : "." + fi.suffix());
-    const bool writable = !fi.exists() || fi.isWritable();
-    const auto report = [&](const QString &reason) {
-        statusBar()->showMessage(tr("Disk image %1 was not saved: %2").arg(fi.fileName(), reason), 15000);
+    FDD *fdd = fdds[n];
+    if (!fdd->is_modified() || fdd->image_path.empty()) return {};
+    const QFileInfo fi(QString::fromStdString(fdd->image_path));
+    const QString path = fi.absoluteFilePath();
+    const auto error = [&](const QString &reason) {
+        return tr("Disk image %1 was not saved: %2").arg(fi.fileName(), reason);
     };
 
-    //Between two instructions, not while a sector is going in
-    bool taken = false;
-    emulator::Result res;
-    e->invoke([&]() {
-        taken = fdd->take_modified();
-        if (taken && writable) res = fdd->save_image(tmp.toStdString());
-    });
-    if (!taken) return;
-    if (!writable) { report(tr("the file is read-only")); return; }
-    if (!res) {
-        QFile::remove(tmp);
-        report(translateResultMessage(res.message));
-        return;
+    // Two independently loaded buffers have no common write history. Check
+    // the actual drives here, including defaults and remembered choices.
+    for (FDD *other : fdds) {
+        if (other == fdd || other->image_path.empty()) continue;
+        const QFileInfo peer(QString::fromStdString(other->image_path));
+#ifdef _WIN32
+        const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+        const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+        if (fi == peer || path.compare(peer.absoluteFilePath(), cs) == 0)
+            return error(tr("the image is mounted in another drive"));
     }
-    //save_image() says nothing about a file it could not open
-    if (QFileInfo(tmp).size() == 0) {
-        QFile::remove(tmp);
-        report(tr("could not write the file"));
-        return;
-    }
+    if (fi.exists() && !fi.isWritable()) return error(tr("the file is read-only"));
 
-    const bool had_original = QFile::exists(path);
+    QSaveFile file(path);
+    const emulator::Result res = fdd->save_image(fdd->image_path,
+        [&](const std::string &, const uint8_t *data, size_t size) {
+            if (!size || !file.open(QIODevice::WriteOnly)
+                || file.write(reinterpret_cast<const char *>(data), size) != qint64(size)
+                || !file.flush())
+                return emulator::Result::error(emulator::ErrorCode::FileError);
+            return emulator::Result::ok();
+        });
+    if (!res || !file.isOpen())
+        return error(res.message.empty() ? tr("could not write the file") : translateResultMessage(res.message));
+
     const long long generation = fdd->get_generation();
-    const bool backup = had_original && fdd_backup_gen[n] != generation
-        && (ui->actionDiskBackups->isChecked() || fdd_image_shipped(path));
-    const QString backup_name = backup ? fdd_backup_name(path) : QString();
-    if (backup ? !QFile::rename(path, backup_name) : (had_original && !QFile::remove(path))) {
-        QFile::remove(tmp);
-        report(tr("could not replace the file"));
-        return;
+    if (fi.exists() && fdd_backup_gen[n] != generation && (backups || fdd_image_shipped(path))) {
+        if (!QFile::copy(path, fdd_backup_name(path))) return error(tr("could not replace the file"));
+        fdd_backup_gen[n] = generation;
     }
-    if (backup) fdd_backup_gen[n] = generation;
-    if (!QFile::rename(tmp, path)) {
-        if (backup && QFile::rename(backup_name, path)) {
-            fdd_backup_gen[n] = -1;
-            QFile::remove(tmp);
-            report(tr("could not replace the file"));
-        } else
-            report(tr("the new image is left in %1").arg(QFileInfo(tmp).fileName()));
-    }
+    if (!file.commit()) return error(tr("could not replace the file"));
+    fdd->take_modified();
+    return {};
 }
 
-void MainWindow::fdd_autosave_all()
+// n == fdds_found means all drives. No guest instruction can finish a
+// write between the final export and the change of medium.
+bool MainWindow::fdd_autosave(unsigned int n, const std::function<void()> &after)
 {
-    for (unsigned int i = 0; i < fdds_found; i++) fdd_autosave(i);
+    bool enabled = ui->actionDiskAutosave->isChecked() && !fdd_autosave_held;
+#ifdef ENABLE_MCP
+    if (mcp_mode) enabled = false;
+#endif
+    if (!enabled) {
+        if (after && n != fdds_found) e->invoke(after);
+        return true;
+    }
+    const bool backups = ui->actionDiskBackups->isChecked();
+    const bool all = n == fdds_found;
+    QString error;
+    e->invoke([&]() {
+        for (unsigned i = all ? 0 : n; i < (all ? fdds_found : n + 1); ++i) {
+            // Do not repeat a failing export every 100 ms. A user action
+            // always retries, even without another write from the machine.
+            if (!all && !after && fdd_failed_gen[i] == fdds[i]->get_generation()) continue;
+            error = fdd_save_modified(i, backups);
+            if (!error.isEmpty()) {
+                fdd_failed_gen[i] = fdds[i]->get_generation();
+                return;
+            }
+            fdd_failed_gen[i] = -1;
+        }
+        if (after) {
+            after();
+            std::fill(fdd_failed_gen.begin(), fdd_failed_gen.end(), -1);
+        }
+    });
+    if (error.isEmpty()) return true;
+    statusBar()->showMessage(error, 15000);
+    return false;
+}
+
+bool MainWindow::fdd_autosave_all(bool leaving)
+{
+    if (!fdds_found) return true;
+    if (!leaving) return fdd_autosave(fdds_found);
+    return fdd_autosave(fdds_found, [&]() {
+        for (FDD *drive : fdds)
+            if (drive->get_loaded()) drive->unload();
+    });
 }
 
 void MainWindow::update_fdds()
@@ -3021,7 +3049,8 @@ void MainWindow::update_fdds()
         const bool led = fdds[i]->is_led_on();
         //By the state, not by the moment the lamp goes out: a disk changed
         //before the setting was turned on is saved as well
-        if (!led) fdd_autosave(i);
+        if (led) fdd_failed_gen[i] = -1;
+        else fdd_autosave(i);
         const char * icon = led ? (fdd_blinker ? ":/icons/floppy_access" : ":/icons/floppy_mount")
                           : !fdds[i]->get_loaded() ? ":/icons/floppy_unmount"
                           : fdds[i]->is_protected() ? ":/icons/floppy_locked"
@@ -3817,7 +3846,7 @@ void MainWindow::on_actionRecPlay_triggered()
         if (!e->loaded || !rec_machine_matches(machine)) return;
     }
 
-    fdd_autosave_all();
+    if (!fdd_autosave_all(false)) return;
     fdd_autosave_held = true;
 
     s->resume(e->clock_now());
@@ -3855,6 +3884,7 @@ void MainWindow::on_actionRecPanel_toggled(bool checked)
 
 void MainWindow::on_actionDiskAutosave_toggled(bool checked)
 {
+    std::fill(fdd_failed_gen.begin(), fdd_failed_gen.end(), -1);
     if (e != nullptr) e->write_setup("Core", "disk_autosave", checked?"1":"0");
 }
 

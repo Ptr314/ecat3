@@ -189,7 +189,7 @@ inline void check_xp(const std::string &data_path)
     mouse->move(2,-3,3);
     m->clock(1);
     pa(0360);
-    need(p->get_direct(2) == 0375 && !mouse->mouse_used(), "peek polled mouse");
+    need(p->get_direct(2) == 0375 && p->get_direct_word(2) == 0375 && !mouse->mouse_used(), "peek polled mouse");
     need(pc() == 0375 && pc() == 0375 && !phase() && mouse->mouse_used(), "XH");
     need(p->get_value(0) == 0220 && Rig::field(p,"a") == 0360, "live buttons vs latch");
     mouse->move(130,-130,2);
@@ -410,7 +410,7 @@ inline void check_input(const std::string &data_path)
     cmd(0237); d->set_value(0,0123); d->set_value(0,0321);
     cmd(0250); cmd(0217); d->set_value(0,0254);
     cmd(0177);
-    need(d->get_direct(0) == 0134 && d->get_value(0) == 0134 && d->get_value(0) == 0321,
+    need(d->get_direct(0) == 0134 && d->get_direct_word(0) == 0134 && d->get_value(0) == 0134 && d->get_value(0) == 0321,
          "display inhibit, peek or wrap");
     cmd(0323); d->clock(127);
     need(d->get_value(1) == 0200, "early display clear");

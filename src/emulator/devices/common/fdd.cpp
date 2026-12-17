@@ -3,6 +3,7 @@
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
 // Description: FDD device, source
 
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
@@ -186,7 +187,7 @@ emulator::Result FDD::load_image(const std::string &file_name)
             && fdd_mode != FDD_MODE_DVK_MX && fdd_mode != FDD_MODE_AGAT_840 && fdd_mode != FDD_MODE_AGAT_140)
             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "HFE images are not supported for this drive")) + "}");
-        emulator::Result r = load_hfe(file_name);
+        emulator::Result r = load_hfe(file_name, dsk_tools::utf8_file_size(file_name));
         if (!r) return r;
         this->file_name = base_name;
     } else
@@ -711,9 +712,9 @@ static int hfe_buffer_bytes(int mode, const dsk_tools::DiskFormatParams &format)
 // Дорожки в ячейках - как они проходят под головкой. Пометки синхро
 // становятся байтами без синхроимпульса: у MFM вся серия A1 от пометки, у
 // FM каждая метка. Слово MX уходит старшим разрядом вперёд
-emulator::Result FDD::save_hfe(const std::string &file_name)
+emulator::Result FDD::save_hfe(const std::string &file_name, const ImageWriter &writer)
 {
-    if (fdd_mode == FDD_MODE_LOGICAL) return sectors_to_hfe(file_name);
+    if (fdd_mode == FDD_MODE_LOGICAL) return sectors_to_hfe(file_name, writer);
     dsk_tools::DiskFormatParams format;
     format.layout = hfe_layout(fdd_mode);
     const bool agat = (fdd_mode == FDD_MODE_AGAT_840);
@@ -779,17 +780,11 @@ emulator::Result FDD::save_hfe(const std::string &file_name)
         }
     dsk_tools::BYTES out;
     dsk_tools::hfe_write(img, out);
-    dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-    if (!file.is_open())
-        return emulator::Result::error(emulator::ErrorCode::ConfigError,
-            "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
-    file.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
-    return emulator::Result::ok();
+    return writer(file_name, out.data(), out.size());
 }
 
-emulator::Result FDD::load_hfe(const std::string &file_name)
+emulator::Result FDD::load_hfe(const std::string &file_name, long long size)
 {
-    const long long size = dsk_tools::utf8_file_size(file_name);
     if (size <= 0 || size > 64ll * 1024 * 1024)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect disk image size for")) + "} " + file_name);
@@ -800,6 +795,10 @@ emulator::Result FDD::load_hfe(const std::string &file_name)
             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
         file.read(reinterpret_cast<char*>(in.data()), (std::streamsize)in.size());
+        // A zero-filled tail can still decode as a valid HFE with missing sectors.
+        if (!file.good())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
     }
     dsk_tools::HfeImage img;
     const dsk_tools::Result res = dsk_tools::hfe_read(in, img);
@@ -849,6 +848,13 @@ emulator::Result FDD::load_hfe(const std::string &file_name)
     if (track_bytes <= 0)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Unrecognized MFM format")) + "} " + file_name);
+    // D59 has a fixed byte budget per revolution. Clipping even the last
+    // CRC byte here would corrupt an untouched side on the next autosave.
+    if (m_strict_mfm)
+        for (const auto &cells : img.cells)
+            if (cells.size() > 2u * static_cast<size_t>(track_bytes))
+                return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                    name + ": HFE track exceeds one MFM revolution: " + file_name);
     const int new_size = img.tracks * new_sides * track_bytes;
     uint8_t * new_buffer = new uint8_t[new_size];
     for (size_t i = 0; i < table; i++) aim_codes[i].clear();
@@ -887,7 +893,7 @@ emulator::Result FDD::load_hfe(const std::string &file_name)
             memcpy(new_buffer + (size_t)i * track_bytes, data.data(), track_bytes);
             // Пометка у MFM - первый байт серии синхро, у FM - каждая метка
             special.resize(track_bytes);
-            marks_from_special(special, fdd_mode == FDD_MODE_IBM_MFM, aim_codes[i]);
+            marks_from_special(special, fdd_mode == FDD_MODE_IBM_MFM, aim_codes[i], m_strict_mfm);
             track_indexes[i].track_number = (uint16_t)t;
             track_indexes[i].side_number = (uint8_t)s;
             track_indexes[i].mfmtracksize = track_bytes;
@@ -965,7 +971,7 @@ emulator::Result FDD::sectors_from_hfe(const dsk_tools::HfeImage &img, const std
     return emulator::Result::ok();
 }
 
-emulator::Result FDD::sectors_to_hfe(const std::string &file_name)
+emulator::Result FDD::sectors_to_hfe(const std::string &file_name, const ImageWriter &writer)
 {
     const emulator::Result unsupported = emulator::Result::error(emulator::ErrorCode::ConfigError,
         "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "HFE images are not supported for this drive")) + "}");
@@ -996,12 +1002,7 @@ emulator::Result FDD::sectors_to_hfe(const std::string &file_name)
         }
     dsk_tools::BYTES out;
     dsk_tools::hfe_write(img, out);
-    dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-    if (!file.is_open())
-        return emulator::Result::error(emulator::ErrorCode::ConfigError,
-            "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
-    file.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
-    return emulator::Result::ok();
+    return writer(file_name, out.data(), out.size());
 }
 
 bool FDD::whole_track() const
@@ -1012,7 +1013,7 @@ bool FDD::whole_track() const
 // Дорожка целиком - для контроллера, который пишет и читает её от индекса до
 // индекса сам. Сторона задана явно: у одностороннего привода её выбирает
 // контроллер (head_side), линию стороны привод не слушает
-bool FDD::read_track(int track, int side, std::vector<uint8_t> &out)
+bool FDD::read_track(int track, int side, std::vector<uint8_t> &out, std::vector<uint8_t> *special)
 {
     out.clear();
     if (!whole_track() || track < 0 || track >= tracks || side < 0 || side >= sides) return false;
@@ -1021,6 +1022,8 @@ bool FDD::read_track(int track, int side, std::vector<uint8_t> &out)
     const HXC_MFM_TRACK_INFO &ti = track_indexes[i];
     if ((uint64_t)ti.mfmtrackoffset + ti.mfmtracksize > (uint64_t)disk_size) return false;
     out.assign(buffer + ti.mfmtrackoffset, buffer + ti.mfmtrackoffset + ti.mfmtracksize);
+    if (special)
+        special_from_marks(aim_codes[i], out.data(), out.size(), fdd_mode == FDD_MODE_IBM_MFM, *special);
     // Головка привода - над этой дорожкой (поля track и side)
     this->track = track;
     this->side = side;
@@ -1217,11 +1220,32 @@ void FDD::change_protection()
     write_protect = !write_protect;
 }
 
+// Check the exact byte count and the final flush. On MinGW the UTF8 stream
+// wrapper does not expose short writes or close errors.
+emulator::Result FDD::write_image(const std::string &file_name, const uint8_t *data, size_t size)
+{
+#ifdef _WIN32
+    std::FILE *file = _wfopen(dsk_tools::utf8_to_wide(file_name).c_str(), L"wb");
+#else
+    std::FILE *file = std::fopen(file_name.c_str(), "wb");
+#endif
+    if (!file)
+        return emulator::Result::error(emulator::ErrorCode::FileError,
+            "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
+    const bool written = size && std::fwrite(data, 1, size, file) == size && !std::ferror(file);
+    if (std::fclose(file) != 0 || !written)
+        return emulator::Result::error(emulator::ErrorCode::FileError,
+            "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error exporting disk.")) + "} " + file_name);
+    return emulator::Result::ok();
+}
+
 // Refuse a lossy sector export before opening the destination. Flat DSK
 // has no deleted marks, CRC errors, missing or reordered sector IDs.
-bool FDD::flat_mfm_lossless()
+bool FDD::export_mfm_sectors(bool layout, std::vector<uint8_t> &flat)
 {
     if (!whole_track()) return false;
+    const size_t track_bytes = size_t(sectors) * sector_size;
+    flat.resize(tracks * sides * track_bytes);
     for (int t = 0; t < tracks; ++t) for (int h = 0; h < sides; ++h) {
         const unsigned i = image_track(t, h, false);
         if (i >= sizeof(track_indexes)/sizeof(track_indexes[0])) return false;
@@ -1236,19 +1260,28 @@ bool FDD::flat_mfm_lossless()
         for (int j = 0; j < sectors; ++j) {
             const auto &id = fields.sectors[j];
             if (id.track != t || id.side != h || id.sector != j + 1 || id.size_code > 7 ||
-                id.size() != sector_size || !id.id_crc_ok || !id.data_crc_ok || id.deleted) return false;
+                id.size() != sector_size || !id.id_crc_ok || !id.data_crc_ok || id.deleted ||
+                id.data_pos >= ti.mfmtracksize || ti.mfmtracksize - id.data_pos <= size_t(sector_size)) return false;
+            // Use the very DAM validated with missing-clock marks. An ordinary
+            // A1 A1 A1 FB in the gap must not replace it on a second decode.
+            memcpy(flat.data() + image_track(t, h, layout) * track_bytes + j * sector_size,
+                   data + id.data_pos + 1, sector_size);
         }
     }
     return true;
 }
 
-emulator::Result FDD::save_image(const std::string &file_name)
+emulator::Result FDD::save_image(const std::string &file_name, const ImageWriter &writer)
 {
     if (loaded)
     {
         std::string ext = dsk_tools::get_file_ext(file_name); // returns ".ext" lowercase
-        if (m_strict_mfm && ext != ".hfe" && (ext != ".dsk" || !flat_mfm_lossless()))
-            return emulator::Result::error(emulator::ErrorCode::FileError, name + ": use HFE to preserve track fields");
+        if (m_strict_mfm && ext != ".hfe") {
+            std::vector<uint8_t> flat;
+            if (ext != ".dsk" || !export_mfm_sectors(layout_for_file(file_name), flat))
+                return emulator::Result::error(emulator::ErrorCode::FileError, name + ": use HFE to preserve track fields");
+            return writer(file_name, flat.data(), flat.size());
+        }
 
         //As in load_image(): whatever is not one of the formats below is sectors
         bool is_raw = (ext != ".hfe" && ext != ".mfm" && ext != ".woz" && ext != ".d13"
@@ -1260,11 +1293,7 @@ emulator::Result FDD::save_image(const std::string &file_name)
                 dsk_tools::BYTES raw_data;
                 const dsk_tools::Result decode_res = dsk_tools::decode_agat_840_image(raw_data, encoded_data);
                 if (decode_res) {
-                    dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-                    if (file.is_open()){
-                        file.write(reinterpret_cast<char*>(raw_data.data()), raw_data.size());
-                        file.close();
-                    }
+                    return writer(file_name, raw_data.data(), raw_data.size());
                 } else {
                     return emulator::Result::error(emulator::ErrorCode::ConfigError,
                         "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error exporting disk.")) + "} " + dsk_tools::decode_error(decode_res) + " : " + decode_res.message);
@@ -1277,11 +1306,7 @@ emulator::Result FDD::save_image(const std::string &file_name)
                 if (decode_res) {
                     // Сектора приходят в порядке DOS 3.3, а .po хранит их в порядке ProDOS
                     if (ext == ".po") agat_140_dos_to_prodos(raw_data);
-                    dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-                    if (file.is_open()){
-                        file.write(reinterpret_cast<char*>(raw_data.data()), raw_data.size());
-                        file.close();
-                    }
+                    return writer(file_name, raw_data.data(), raw_data.size());
                 } else {
                     return emulator::Result::error(emulator::ErrorCode::ConfigError,
                         "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error exporting disk.")) + "} " + dsk_tools::decode_error(decode_res) + " : " + decode_res.message);
@@ -1297,61 +1322,49 @@ emulator::Result FDD::save_image(const std::string &file_name)
                 else
                     decode_tracks_ibm_mfm(buffer, sides, tracks, sectors, sector_size, layout_for_file(file_name),
                                           track_indexes, flat);
-                dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-                if (file.is_open()) {
-                    file.write(reinterpret_cast<char*>(flat.data()), (std::streamsize)flat.size());
-                    file.close();
-                }
+                return writer(file_name, flat.data(), flat.size());
             } else
             if (fdd_mode == FDD_MODE_DVK_MX && track_mode == FDD_MODE_WHOLE_TRACK) {
                 // Сектора дорожек по синхрослову; служебные слова и
                 // нестандартная разметка в плоский образ не попадают
                 std::vector<uint8_t> flat;
                 decode_tracks_dvk_mx(buffer, sides, tracks, track_indexes, flat);
-                dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-                if (file.is_open()) {
-                    file.write(reinterpret_cast<char*>(flat.data()), (std::streamsize)flat.size());
-                    file.close();
-                }
+                return writer(file_name, flat.data(), flat.size());
             } else
             if (fdd_mode == FDD_MODE_LOGICAL) {
                 //The marks stay in memory and in a snapshot; a flat file has no place for them
                 if (deleted_count() != 0) note_unsupported("fdd: deleted data marks in a flat image");
-                dsk_tools::UTF8_ofstream file(file_name, std::ios::binary);
-                if (file.is_open()){
-                    bool target_layout = layout_for_file(file_name);
-                    if (target_layout == sides_layout || sides < 2 || track_mode != FDD_MODE_SECTORS) {
-                        file.write(reinterpret_cast<char*>(buffer), disk_size);
-                    } else {
-                        // The target extension keeps its tracks in the other
-                        // order: reshuffle them on the way out, the image in
-                        // memory stays as it is
-                        std::vector<uint8_t> out(disk_size, 0);
-                        const size_t track_bytes = static_cast<size_t>(sectors) * sector_size;
-                        for (int t = 0; t < tracks; t++)
-                            for (int s = 0; s < sides; s++)
-                                memcpy(&out[image_track(t, s, target_layout) * track_bytes],
-                                       buffer + image_track(t, s, sides_layout) * track_bytes,
-                                       track_bytes);
-                        file.write(reinterpret_cast<char*>(out.data()), disk_size);
-                    }
-                    file.close();
-                }
+                const bool target_layout = layout_for_file(file_name);
+                if (target_layout == sides_layout || sides < 2 || track_mode != FDD_MODE_SECTORS)
+                    return writer(file_name, buffer, disk_size);
+
+                // Reorder only the output copy.
+                std::vector<uint8_t> out(disk_size, 0);
+                const size_t track_bytes = static_cast<size_t>(sectors) * sector_size;
+                for (int t = 0; t < tracks; t++)
+                    for (int s = 0; s < sides; s++)
+                        memcpy(&out[image_track(t, s, target_layout) * track_bytes],
+                               buffer + image_track(t, s, sides_layout) * track_bytes, track_bytes);
+                return writer(file_name, out.data(), out.size());
             } else {
                 return emulator::Result::error(emulator::ErrorCode::ConfigError,
                     "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "FDD is working in a physical mode now, generating of DSK images is not supported yet.")) + "}");
             }
         } else if (ext == ".hfe") {
-            return save_hfe(file_name);
+            return save_hfe(file_name, writer);
         } else if (ext == ".d13") {
-            return save_d13(file_name);
+            return save_d13(file_name, writer);
         } else if (ext == ".woz") {
-            return save_woz(file_name);
+            return save_woz(file_name, writer);
         } else if (ext == ".mfm") {
             if (fdd_mode == FDD_MODE_AGAT_140
                 || ((fdd_mode == FDD_MODE_DVK_MX || fdd_mode == FDD_MODE_IBM_MFM || fdd_mode == FDD_MODE_IBM_FM)
                     && track_mode == FDD_MODE_WHOLE_TRACK)) {
-                save_mfm_file(file_name, sides, tracks, track_indexes[0].mfmtracksize, track_indexes, buffer);
+                std::vector<uint8_t> out;
+                if (!encode_mfm_file(out, sides, tracks, track_indexes, buffer, disk_size))
+                    return emulator::Result::error(emulator::ErrorCode::FileError,
+                        "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error exporting disk.")) + "} " + file_name);
+                return writer(file_name, out.data(), out.size());
             } else {
                 return emulator::Result::error(emulator::ErrorCode::ConfigError,
                     "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Saving images for this type of drive is not supported yet.")) + "}");
@@ -1361,7 +1374,7 @@ emulator::Result FDD::save_image(const std::string &file_name)
                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Saving images for this type of drive is not supported yet.")) + "}");
         }
     }
-    return emulator::Result::ok();
+    return emulator::Result::error(emulator::ErrorCode::FileError, name + ": no disk inserted");
 }
 
 void FDD::ConvertStreamFormat()

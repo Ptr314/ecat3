@@ -151,7 +151,7 @@ CPU holds a direct pointer `mm` to `MemoryMapper` (set in `CPU::load_config()`).
 - **`state_pages = 1` on a `ram` saves only its non-zero 4 KB pages**: a bitmap (`pages`) and one blob (`page_data`) instead of the hex dump - still the whole memory, since the load clears it before putting the pages back. The load accepts either form whatever the parameter says. Meant for the 32 MB of the AZBK, of which a program fills a part; the hex dump folds repeated lines, but megabytes of a game's data in it would be tens of megabytes of text
 - **A write reaches only the first matching range, unless it is `through = 1`**: `@memory[177714-177715] = ay {mode = w, through = 1}` followed by `port-ppi-out {mode = w}` delivers the write to both. Reads are unaffected; `LOG mapper.map` marks such ranges with `through`
 - **Bus timeout is a feature, not an error**: `k1801vm1` aborts the current instruction and traps through vector 004 when an address matches no range. The БК0011М ROM probes for installed memory blocks exactly this way, and without the trap it never starts БЕЙСИК. `MemoryMapper::responds()` answers whether anything is mapped.
-- **A register whose read does something must override `get_direct()`**: the dump window, `LOG dev.value` and `MemoryMapper::get_direct()` (which the debugger's dump goes through) read with it, and the default forwards to `get_value()`. Without an override, looking at a channel data register takes the byte, a timer read reloads the counter. `value16` uses `get_direct_word`, including through the mapper. The default still calls `get_value_word` with its side effects (e.g. the UKNC HDD tests depend on it). Override it for a separate word peek, as in `pk11-storage` where reading the data port would advance D61 and reading status would acknowledge HD
+- **A register whose read does something must override `get_direct()`**: the dump window, `LOG dev.value` and `MemoryMapper::get_direct()` (which the debugger's dump goes through) read with it, and the default forwards to `get_value()`. Without an override, looking at a channel data register takes the byte, a timer read reloads the counter. `value16` uses `get_direct_word`, including through the mapper. For `byte_wide()` devices the default samples the low byte once via `get_direct`, including odd ports. Other devices retain `get_value_word` with its side effects (e.g. the UKNC HDD tests depend on it). Override it for a separate word peek, as in `pk11-storage` where reading the data port would advance D61 and reading status would acknowledge HD
 
 `pk11-mmu` (`specific/pk11_mmu.*`) reuses a plain `ram`, the ordinary mapper
 and a separate `rom` range. It owns HR/UR and two cached 4 KiB bases per
@@ -175,6 +175,17 @@ The optional `fdd` setting `strict_mfm = 1` uses full cylinders and a
 uniform sector grid on DSK import. Only the PK-11 profile enables it.
 An export which would lose CHRN, deleted marks or CRC errors fails
 before opening the file. HFE and the live state retain these fields.
+All drives check the stream after reading the advertised HFE length.
+A short read leaves the mounted disk and its generation intact. The HFE
+decoder alone can accept a zero-filled tail and silently lose sectors.
+All floppy formats use the supplied image writer for export. Saving an
+empty drive returns a file error without invoking the writer.
+Copy DSK payloads from those same validated fields. Decoding again
+without the clock marks can mistake ordinary A1 bytes for a sync mark.
+All floppy exporters check the byte count and close result before
+the window may replace the original image. For HxC MFM the track table
+gives each track's length and offset. The first track need not be
+representative of the rest.
 The PK-11 has three devices with separate state sections. `PK11Storage`
 owns D61 and the shared interrupt line. It attaches to `UPD765` (`FDC`)
 and `WD1010` (`AddressableDevice`) in `load_config()`. The device manager
@@ -182,12 +193,20 @@ clocks and resets each controller. Each saves its own command in progress.
 The board supplies both bus interfaces for transfers to and from D61.
 `UPD765` calls `FDD::motion` to publish position, INDEX and spin-up state.
 
-`WD1010` uses a standard `hdd-unit`.
+`WD1010` uses a standard `hdd-unit`. Its `protected` field reports guest
+write protection. A volatile overlay accepts writes on a read-only file
+unless explicitly protected. Switching off volatile mode discards the
+overlay and reopens the backing file using a copy of its path. An
+in-memory source has no backing path, so this command fails there
+and leaves the source attached.
 `HddImage::generation()` changes when the media is closed or replaced.
 An outstanding write belongs to the original mount, even if a file of
 the same name is reinserted. For strict formats, check `file_bytes()`
 before using the rounded block count. The drive snapshot includes
-the live track ID records together with the data.
+the live track ID records together with the data. For `hdd-unit`, omit
+the implicit padding at the end of a partial last sector from the snapshot.
+Keep the full sector if written in the overlay. DW and UKNC continue to
+save their full logical size, including any extension.
 
 **Reserved device names:** Every config MUST have a device named `"cpu"` and one named `"mapper"`. The emulator also looks up `"display"` and `"keyboard"` by name. These four names are hardcoded in `Emulator`; everything else is found by class (`find_devices_by_class()`): the drives (`fdd`), the tape (`tape`), the audio outputs the volume control reaches (`sound`, set by `GenericSound`). `"cpu"` is the *master* processor — its frequency is the machine's time base (`clock_counter`, script delays, `WAIT`) — and `"mapper"` is the default address space a processor gets. A machine may declare more processors; see Clock domains below.
 

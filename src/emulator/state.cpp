@@ -4,6 +4,7 @@
 // Description: Saved machine state (.ecats), reading and writing the text
 
 #include "state.h"
+#include "checked_file.h"
 
 #include <cstdio>
 #include <cstring>
@@ -642,7 +643,11 @@ bool StateReader::blob(const char * key, std::vector<uint8_t> &out) const
     //An ordinary member of the archive, found next to the state
     const std::string path = find_file_location(m_sd, p->value);
     if (path.empty()) { set_error(full, "file not found: " + p->value); return false; }
-    const std::string data = dsk_tools::utf8_read_file(path);
+    std::string data;
+    if (!read_file_exact(path, dsk_tools::utf8_file_size(path), data)) {
+        set_error(full, "cannot read " + p->value);
+        return false;
+    }
     out.assign(data.begin(), data.end());
     return true;
 }

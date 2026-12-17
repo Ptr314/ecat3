@@ -220,7 +220,7 @@ bool HddImage::write(uint64_t offset, const uint8_t * buffer)
     }
     if (std::fseek(m_file, (long)offset, SEEK_SET) != 0) return false;
     if (std::fwrite(buffer, 1, SECTOR_SIZE, m_file) != SECTOR_SIZE) return false;
-    std::fflush(m_file);
+    if (std::fflush(m_file) != 0 || std::ferror(m_file)) return false;
     if (offset + SECTOR_SIZE > m_file_size) m_file_size = offset + SECTOR_SIZE;
     return true;
 }
@@ -250,11 +250,20 @@ bool HddImage::contents(std::vector<uint8_t> &image)
     return contents_locked(image);
 }
 
-void HddImage::save_state(StateWriter &w, const char * key, const std::string &device_name)
+void HddImage::save_state(StateWriter &w, const char * key, const std::string &device_name,
+                          bool preserve_length)
 {
     compat_lock_guard lock(m_mutex);
     std::vector<uint8_t> image;
-    if (!contents_locked(image)) return;
+    if (!contents_locked(image)) {
+        w.media_error(device_name);
+        return;
+    }
+    // WD1010 checks the physical byte count. Omit only the implicit padding
+    // of a partial sector, never an extended disk or a sector written in RAM.
+    if (preserve_length && m_size > m_file_size && m_size - m_file_size < SECTOR_SIZE &&
+        m_size % SECTOR_SIZE == 0 && !m_overlay.count(m_size - SECTOR_SIZE))
+        image.resize(static_cast<size_t>(m_file_size));
     w.blob(key, dsk_tools::get_filename(m_file_name.empty() ? (device_name + ".img") : m_file_name),
            image.data(), image.size());
 }

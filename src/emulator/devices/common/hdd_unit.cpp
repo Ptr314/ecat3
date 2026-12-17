@@ -133,10 +133,12 @@ void HddUnit::save_state(StateWriter &w)
     ComputerDevice::save_state(w);
     w.n("reads", m_reads);
     w.n("writes", m_writes);
-    w.b("write_protect", m_image.write_protect());
+    // A restored image always uses an overlay. Preserve the guest's view
+    // even when only the permissions on the original file prevented writes.
+    w.b("write_protect", m_image.attached() ? is_protected() : m_image.write_protect());
     if (!m_image.attached()) return;
     w.b("attached", true);
-    m_image.save_state(w, "image", name);
+    m_image.save_state(w, "image", name, true);
 }
 
 emulator::Result HddUnit::load_state(const StateReader &r)
@@ -147,17 +149,18 @@ emulator::Result HddUnit::load_state(const StateReader &r)
     bool attached = false;
     if (r.b("attached", attached) && attached) {
         std::string file;
-        if (r.s("image", file) && !file.empty()) {
-            const std::string path = find_file_location(sd, file);
-            if (path.empty())
-                return emulator::Result::error(emulator::ErrorCode::FileError,
-                    "{MachineState|Saved state} " + name + ": file not found: " + file);
-            res = load_image(path);
-            if (!res) return res;
-            // Копия образа в снимке пишется только в память, как у
-            // винчестера УК-НЦ: иначе файл и память снимка разойдутся
-            m_image.set_volatile(true);
-        }
+        if (!r.s("image", file) || file.empty())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{MachineState|Saved state} " + name + ": missing disk image");
+        const std::string path = find_file_location(sd, file);
+        if (path.empty())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{MachineState|Saved state} " + name + ": file not found: " + file);
+        res = load_image(path);
+        if (!res) return res;
+        // Копия образа в снимке пишется только в память, как у
+        // винчестера УК-НЦ: иначе файл и память снимка разойдутся
+        m_image.set_volatile(true);
     }
     r.u("reads", m_reads);
     r.u("writes", m_writes);
@@ -196,7 +199,7 @@ bool HddUnit::get_field(const std::string &field, unsigned int from, unsigned in
     out.width = 32;
     if (field == "attached")  { out.values.push_back(m_image.attached() ? 1 : 0); return true; }
     if (field == "blocks")    { out.values.push_back((unsigned int)blocks()); return true; }
-    if (field == "protected") { out.values.push_back(m_image.is_protected() ? 1 : 0); return true; }
+    if (field == "protected") { out.values.push_back(is_protected() ? 1 : 0); return true; }
     if (field == "volatile")  { out.values.push_back(m_image.is_volatile() ? 1 : 0); return true; }
     if (field == "reads")     { out.values.push_back(m_reads); return true; }
     if (field == "writes")    { out.values.push_back(m_writes); return true; }
@@ -241,9 +244,16 @@ emulator::Result HddUnit::send_command(const std::string &command, const std::st
         const bool on = (p.empty() || p[0].empty()) ? !m_image.is_volatile()
                                                      : parse_numeric_value(p[0], 10) != 0;
         const bool reopen = !on && m_image.is_volatile() && m_image.attached();
+        // An AZBK in-memory source has a display name, not a host path.
+        if (reopen && !m_image.file_backed())
+            return emulator::Result::error(emulator::ErrorCode::CommandFailed, name + ": no backing file");
         m_image.set_volatile(on);
         // Образ был открыт только на чтение ради записи в память
-        if (reopen) return load_image(m_image.file_name());
+        if (reopen) {
+            // open() closes the previous image and clears its file name.
+            const std::string path = m_image.file_name();
+            return load_image(path);
+        }
         return emulator::Result::ok();
     }
     return ComputerDevice::send_command(command, parameters);

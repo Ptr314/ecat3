@@ -4,8 +4,10 @@
 // Description: Writing a saved state (.ecats / .ecats.zip), source
 
 #include "state_save.h"
+#include "checked_file.h"
 
 #include <algorithm>
+#include <cerrno>
 
 #include "config_ext.h"
 #include "core.h"
@@ -18,7 +20,57 @@
 #include "libs/dsk_tools/src/utils.h"
 #include "libs/zip_writer.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
+#endif
+
 namespace {
+
+// The text file is the commit point. Never write through a name that an
+// earlier snapshot (or a running machine with an open HDD) may still use.
+struct StateDirectory
+{
+    std::string root;
+    std::set<std::string> folders;
+    std::vector<std::string> files;
+
+    bool reserve(const std::string &dir, std::string &prefix)
+    {
+        const std::string base = prefix;
+        for (size_t n = 1; ; ++n) {
+            if (n > 1) prefix = base + "/v" + std::to_string(n);
+            if (dsk_tools::utf8_mkdir(dir + prefix) == 0) {
+                root = dir + prefix;
+                return true;
+            }
+            if (errno != EEXIST) return false;
+        }
+    }
+
+    static void remove_empty(const std::string &path)
+    {
+#ifdef _WIN32
+        RemoveDirectoryW(dsk_tools::utf8_to_wide(path).c_str());
+#else
+        rmdir(path.c_str());
+#endif
+    }
+
+    ~StateDirectory()
+    {
+        if (root.empty()) return;
+        for (const auto &file : files) dsk_tools::utf8_remove(file);
+        for (const auto &folder : folders) remove_empty(folder);
+        remove_empty(root);
+    }
+};
 
 emulator::Result save_error(const char * message, const std::string &detail)
 {
@@ -86,24 +138,19 @@ bool looks_like_a_file(const EmulatorConfigDevice * d, const EmulatorConfigParam
 
 std::string StateBundle::unique_name(const std::string &wanted)
 {
-    bool taken = false;
-    for (size_t i = 0; i < m_members.size() && !taken; i++)
-        if (m_members[i].name == wanted) taken = true;
-    if (!taken) return wanted;
+    // A snapshot can move to a case-insensitive volume after it is written.
+    if (m_names.insert(str_tolower(wanted)).second) return wanted;
 
     //Two different files of the same name from different directories
     const size_t dot = wanted.find_last_of('.');
-    const std::string base = (dot == std::string::npos) ? wanted : wanted.substr(0, dot);
-    const std::string ext  = (dot == std::string::npos) ? std::string() : wanted.substr(dot);
-    for (unsigned int n = 2; n < 1000; n++)
+    const bool has_ext = dot != std::string::npos && dot > wanted.find_last_of('/');
+    const std::string base = has_ext ? wanted.substr(0, dot) : wanted;
+    const std::string ext = has_ext ? wanted.substr(dot) : std::string();
+    for (size_t n = 2; ; n++)
     {
         const std::string candidate = base + "-" + std::to_string(n) + ext;
-        bool used = false;
-        for (size_t i = 0; i < m_members.size() && !used; i++)
-            if (m_members[i].name == candidate) used = true;
-        if (!used) return candidate;
+        if (m_names.insert(str_tolower(candidate)).second) return candidate;
     }
-    return wanted;
 }
 
 std::string StateBundle::add_file(const std::string &path, const std::string &folder)
@@ -111,8 +158,8 @@ std::string StateBundle::add_file(const std::string &path, const std::string &fo
     for (size_t i = 0; i < m_by_source.size(); i++)
         if (m_by_source[i].first == path) return m_by_source[i].second;
 
-    const std::string data = dsk_tools::utf8_read_file(path);
-    if (data.empty() && dsk_tools::utf8_file_size(path) != 0)
+    std::string data;
+    if (!read_file_exact(path, dsk_tools::utf8_file_size(path), data))
     {
         if (m_error.empty()) m_error = "cannot read " + path;
         return std::string();
@@ -146,8 +193,15 @@ emulator::Result write_state_file(const StateSaveRequest &request)
     const std::string stem = machine_file_stem(request.file_name);
     const std::string base = dsk_tools::get_filename(stem);
 
+    const std::string dir = dsk_tools::get_file_path(request.file_name);
+    StateDirectory generation;
     StateBundle bundle;
-    if (!packed) bundle.set_prefix(base + ".files/");
+    if (!packed) {
+        std::string prefix = base + ".files";
+        if (!generation.reserve(dir, prefix))
+            return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), dir + prefix);
+        bundle.set_prefix(prefix + "/");
+    }
 
     //-------- The configuration, with every file it names taken along -------//
     //Written from a copy, so that the running machine keeps pointing at the
@@ -211,6 +265,8 @@ emulator::Result write_state_file(const StateSaveRequest &request)
             w.n_at("option", options[k].id, options[k].current);
 
         d->save_state(w);
+        if (!w.failed_media().empty())
+            return save_error(QT_TRANSLATE_NOOP("MachineState", "Error reading file"), w.failed_media());
         w.end_device();
     }
 
@@ -229,6 +285,7 @@ emulator::Result write_state_file(const StateSaveRequest &request)
         + "\n@state " + std::to_string(ECATS_STATE_VERSION) + "\n\n" + w.text();
 
     //------------------------------ Out it goes -----------------------------//
+    StagedFile main_file;
     if (packed)
     {
         ZipWriter zip;
@@ -241,42 +298,35 @@ emulator::Result write_state_file(const StateSaveRequest &request)
         if (!zip.build(archive))
             return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), request.file_name + ": " + zip.error());
 
-        dsk_tools::UTF8_ofstream f(request.file_name, std::ios::binary);
-        if (!f.good()) return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), request.file_name);
-        f.write(archive.data(), static_cast<std::streamsize>(archive.size()));
-        f.close();
-        return emulator::Result::ok();
+        if (!main_file.stage(request.file_name, archive.data(), archive.size()))
+            return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), request.file_name);
+        return main_file.publish();
     }
 
     //Unpacked: the text, and a directory of its own beside it holding what it
     //needs - which is what makes a state editable without repacking it every
     //time. The member names already carry that directory, so they are written
     //next to the text and resolve from there
-    const std::string dir = dsk_tools::get_file_path(request.file_name);
-    {
-        dsk_tools::UTF8_ofstream f(request.file_name, std::ios::binary);
-        if (!f.good()) return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), request.file_name);
-        f.write(text.data(), static_cast<std::streamsize>(text.size()));
-        f.close();
-    }
+    if (!main_file.stage(request.file_name, text.data(), text.size()))
+        return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), request.file_name);
     const std::vector<StateBundle::Member> &members = bundle.members();
-    for (size_t i = 0; i < members.size(); i++)
+    for (const auto &member : members)
     {
-        const std::string out = dir + members[i].name;
-        const std::string folder = dsk_tools::get_file_path(out);
-        for (size_t k = 1; k <= folder.size(); k++)
-            if (k == folder.size() || folder[k] == '/' || folder[k] == '\\')
-            {
-                const std::string part = folder.substr(0, k);
-                if (part.size() == 2 && part[1] == ':') continue;
-                dsk_tools::utf8_mkdir(part);
-            }
-        dsk_tools::UTF8_ofstream f(out, std::ios::binary);
-        if (!f.good()) return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), out);
-        if (!members[i].data.empty())
-            f.write(reinterpret_cast<const char *>(members[i].data.data()),
-                    static_cast<std::streamsize>(members[i].data.size()));
-        f.close();
+        const std::string out = dir + member.name;
+        const std::string folder = out.substr(0, out.find_last_of('/'));
+        if (!generation.folders.count(folder)) {
+            if (dsk_tools::utf8_mkdir(folder) != 0)
+                return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), folder);
+            generation.folders.insert(folder);
+        }
+        StagedFile output;
+        if (!output.stage(out, member.data.data(), member.data.size()))
+            return save_error(QT_TRANSLATE_NOOP("MachineState", "Error writing file"), out);
+        res = output.publish();
+        if (!res) return res;
+        generation.files.push_back(out);
     }
-    return emulator::Result::ok();
+    res = main_file.publish();
+    if (res) generation.root.clear();
+    return res;
 }

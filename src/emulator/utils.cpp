@@ -353,6 +353,12 @@ std::string find_file_location(SystemData * sd, const std::string &file_name)
         if (is_absolute_path(file_name))
             return file_present(file_name) ? file_name : "";
 
+        if (sd->state_files_only)
+        {
+            file = sd->ext_path + file_name;
+            return file_present(file) ? file : "";
+        }
+
         // A script sets script_path while running, so files referenced by
         // COMMAND dev.load("...") are looked up next to the script first.
         if (!sd->script_path.empty())
