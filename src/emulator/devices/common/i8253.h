@@ -52,6 +52,9 @@ private:
     void drive(unsigned ch, bool high);
     void sample_device_clock();
     void clock_channels(uint64_t units, unsigned scale);
+    // Derived interval strictly before the next OUT, reload or strobe.
+    unsigned linear_ticks = 0;
+    unsigned decrement[3] = {};
     void advance_channel(unsigned ch, unsigned ticks);
     void init();
     void Reload(unsigned int A);
@@ -61,7 +64,7 @@ public:
     // Shared clock source. Advance all counters before exposing any OUT.
     unsigned attach_clock(CPU *source, unsigned period);
     void sample_gates();
-    unsigned ticks_to_edge(unsigned limit) const;
+    unsigned ticks_to_edge(unsigned limit);
     void advance(unsigned ticks);
     void publish();
 

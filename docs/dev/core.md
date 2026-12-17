@@ -123,6 +123,15 @@ the first rising edge. No CPU RESET clears the PK-11 register file or RAM.
 
 Every i8253 uses the same counter transitions, whether driven by the device clock, a divided channel clock, an external line or a shared clock. The first tick loads the counter. A batch ends at a reload, terminal count or output transition. Each channel has independent read and write byte indices.
 
+Between events on a common CLK, the three binary counters can have fixed
+decrements. `ticks_to_edge` caches these only up to the tick **before**
+the nearest load, strobe or output change. `advance` always updates the
+actual counter bytes. Writes, pin callbacks, reset and restore discard
+the interval. It is derived from the counters and pins and has no snapshot
+field. BCD, the first decrement of an odd square wave and an outstanding
+GATE sample use the ordinary transitions. The independent channel clock
+path is also the comparator in `test_timer_intervals`.
+
 Every CLK samples GATE on its rising edge and advances the counter on its falling edge. For an internal divider the rise occurs at half the denominator in accumulator units. `I8253::system_clock` handles partial device periods, including a slice ending at the rise. For independent channels, `clock_channels` combines the channel remainder at the last whole device tick with the elapsed fraction of the current tick. Both edges use the product of the two clock ratios. Both remainders belong to the clock source. They start at zero on construction, survive soft and cold PIT resets and retain their original snapshot units. The sample and any pending trigger are saved separately from the physical pin. A tied clock suppresses internal ticks for that channel. A free-running `generator` propagates every start and end inside a batch. Two synchronous timers still need to sample their inputs together.
 
 After every device has run `load_config`, DeviceManager calls `wiring_complete()` before building its clock lists. Use this hook to validate connections or cache masks that can depend on links declared on either end. `i8253-clock` claims each timer through `attach_clock` here. It bounds the batch by the earliest event on any member and advances all counters before publishing outputs downstream first. Calling a whole instruction on each chip in turn can lose a GATE pulse. A `ClockFeed` observer receives the preceding interval at the old levels, including any partial period up to a CPU access. Speaker is an optional observer. Only the clock source owns the divider phase. It samples GATE half a period before the count edge (rounded down in CPU clocks). If GATE changes between edges, the first fall uses the saved sample and ends the batch. Modes 2 and 3 still force OUT high immediately when GATE goes low.

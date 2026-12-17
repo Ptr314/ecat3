@@ -80,12 +80,14 @@ void I8253::reset(const bool cold)
 
 void I8253::state_restored()
 {
+    linear_ticks = 0;
     next_output = i_output.value & 7;
     for (unsigned ch = 0; ch < 3; ++ch) Gates[ch] = (i_gate.value >> ch) & 1;
 }
 
 void I8253::init()
 {
+    linear_ticks = 0;
     memset(write_high, 0, sizeof(write_high));
     memset(strobe, 0, sizeof(strobe));
     memset(rises, 0, sizeof(rises));
@@ -137,6 +139,7 @@ unsigned I8253::get_direct(unsigned address)
 
 void I8253::set_value(const unsigned address, const unsigned value, MAYBE_UNUSED bool force)
 {
+    linear_ticks = 0;
     const unsigned a = address & 0x03;
     if (a == 3) {
         const unsigned ch = (value >> 6) & 3;
@@ -228,14 +231,29 @@ unsigned I8253::next_event(unsigned ch) const
     return n;
 }
 
-unsigned I8253::ticks_to_edge(unsigned limit) const
+unsigned I8253::ticks_to_edge(unsigned limit)
 {
+    if (linear_ticks) return std::min(limit, linear_ticks + 1);
     // A pin changed after the rise. Only the first fall can still use
     // the old sample, even if the next counter event is far away.
     if (pending_samples()) return 1;
-    for (unsigned ch = 0; ch < 3; ++ch)
-        limit = std::min(limit, next_event(ch));
-    return limit;
+    unsigned edge = UINT_MAX;
+    bool linear = true;
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        edge = std::min(edge, next_event(ch));
+        if (edge == 1) return 1;
+        const unsigned mode = Modes[ch];
+        // An odd square-wave count has a special first decrement. A low
+        // periodic gate can still cancel the count on the next rising edge.
+        if (IsBCD[ch] || (mode == 3 && (Counters[2*ch] & 1))) linear = false;
+        if ((mode == 2 || mode == 3) && !Gates[ch] &&
+            (Counting[ch] || !(next_output & (1u << ch)))) linear = false;
+        const bool paused = !enabled(ch) && (mode == 0 || mode == 4);
+        const unsigned stride = (mode == 3 && Counting[ch] == 1) ? 2 : 1;
+        decrement[ch] = (!Counting[ch] || paused) ? 0 : stride;
+    }
+    if (linear) linear_ticks = edge - 1;
+    return std::min(limit, edge);
 }
 
 void I8253::advance_channel(unsigned ch, unsigned ticks)
@@ -293,6 +311,19 @@ void I8253::advance_channel(unsigned ch, unsigned ticks)
 
 void I8253::advance(unsigned ticks)
 {
+    // Update the actual CE bytes even inside an event-free interval:
+    // reads, latches and snapshots can observe them after any call.
+    if (ticks <= linear_ticks) {
+        linear_ticks -= ticks;
+        for (unsigned ch = 0; ch < 3; ++ch) {
+            const unsigned value = Counters[2*ch] | (Counters[2*ch+1] << 8);
+            const unsigned next = value - decrement[ch]*ticks;
+            Counters[2*ch] = uint8_t(next);
+            Counters[2*ch+1] = uint8_t(next >> 8);
+        }
+        return;
+    }
+    linear_ticks = 0;
     for (unsigned ch = 0; ch < 3; ++ch) {
         if (Counting[ch] || NeedRestart[ch] || strobe[ch]) advance_channel(ch, ticks);
         if (!Gates[ch] && (Modes[ch] == 2 || Modes[ch] == 3)) drive(ch, true);
@@ -428,11 +459,13 @@ void I8253::sample_gate(unsigned ch)
 
 void I8253::sample_gates()
 {
+    if (linear_ticks) return;
     for (unsigned ch = 0; ch < 3; ++ch) sample_gate(ch);
 }
 
 void I8253::interface_callback(unsigned id, unsigned value, unsigned old)
 {
+    linear_ticks = 0;
     const unsigned changed = value ^ old;
     for (unsigned ch = 0; ch < 3; ++ch) {
         const unsigned mask = 1u << ch;
@@ -486,6 +519,7 @@ void I8253::save_state(StateWriter &w)
 
 emulator::Result I8253::load_state(const StateReader &r)
 {
+    linear_ticks = 0;
     clock_stored = 0; // zero phase is omitted from snapshots
     emulator::Result res = AddressableDevice::load_state(r);
     if (!res) return res;

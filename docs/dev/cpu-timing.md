@@ -36,6 +36,12 @@ The КЦГД processor and both УК-НЦ processors are timed like the БК (`V
 - **RESET takes about 1042 CLC between opcode fetches on the ВМ2** (chip model, IRQ.SAV on the УК-НЦ gives 153 RESETs in 20 ms, about 1060 clocks, UKNCBTL 1073). The batch path uses `C_RESET_VM2`. The synchronous path times INIT separately (104 CLC, 102 when overlapping a final DOUT).
 - MUL and DIV take constant time (DIV with V set is its own form, `m_last_div_v`), ASH/ASHC 4 clocks a shift step on top (`m_last_shift`: left n - n, right n - n-1). `eCat3-headless --selftest` checks five loops against the chip, static and КЦГД memory.
 
+On the UKNC the batch path calls `Vm1BusTiming::finish` on both CPUs.
+In speed optimised GNU builds the `flatten` attribute lets the compiler
+inline the steps of `Vm2Plan` within that function. The live bus keeps
+the same plan with separate calls around the actual transfer. Both
+paths still use the generated step table and the selected wait source.
+
 ### ВМ2: SEL=0 и отсутствие ответа IAKO
 
 `pdp11core::vm2_sel()` различает наличие `sel` и его значение: явный ноль

@@ -365,6 +365,11 @@ int Vm1BusTiming::Vm2Plan::finish(Vm1BusTiming &bus, unsigned extra_tail)
     return (int)clocks;
 }
 
+// Keep the batch walk in registers. Without inlining, the UKNC pays for
+// several out-of-line Vm2Plan calls per bus cycle on both processors.
+#if defined(__GNUC__) && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+__attribute__((flatten))
+#endif
 int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, bool skip_opcode,
                        WaitSource * prefetch_wait, unsigned int prefetch_address, unsigned int extra_tail,
                        bool iako_timeout)

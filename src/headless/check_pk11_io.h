@@ -129,6 +129,70 @@ struct Rig {
     }
 };
 
+// An explicit channel ratio selects clock_channels even at 1:1. Compare
+// that independent scheduler with a divided chip across event-free spans,
+// GATE sampling, odd reloads and writes between the two edges.
+inline void test_timer_intervals()
+{
+    Rig r(1, false, false, "pins : port { default = 7 }\n"
+        "pit : i8253 { clock = 1/4\n ~gate = pins.value[0-2] }\n"
+        "reference : i8253 { clock = 1/4\n clock0 = 1/1\n ~gate = pins.value[0-2] }\n");
+    auto pit = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pit"));
+    auto ref = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("reference"));
+    auto pins = dynamic_cast<AddressableDevice*>(r.dm->get_device_by_name("pins"));
+    auto write = [&](unsigned a, unsigned v) {
+        pit->set_value(a, v);
+        ref->set_value(a, v);
+    };
+    auto step = [&](unsigned clocks) {
+        r.dm->clock(0, clocks);
+        for (auto field : {"counters", "outputs", "rises"})
+            for (unsigned ch = 0; ch < 3; ++ch)
+                need(r.at(pit, field, ch) == r.at(ref, field, ch), "PIT interval vs channel clock");
+    };
+    for (unsigned mode = 0; mode < 6; ++mode) {
+        for (unsigned ch = 0; ch < 3; ++ch) {
+            write(3, ch*64 + 060 + 2*((mode+ch)%6));
+            write(ch, ch ? 37+ch : 0);
+            write(ch, 0);
+        }
+        pins->set_value(0, 0);
+        step(4);
+        pins->set_value(0, 7);
+        step(4);
+        step(12);
+        step(47);
+        write(3, 0);  // a latch must see the current count
+        step(5);
+        for (unsigned i = 0; i < 2; ++i)
+            need(pit->get_value(0) == ref->get_value(0), "PIT interval latch");
+        step(18);
+        pins->set_value(0, 2);
+        step(2);
+        step(79);
+        pins->set_value(0, 7);
+        step(8);
+        write(1, 17);
+        step(9);
+        write(1, 0);
+        step(193);
+    }
+    // Save within a square wave, restore the old interval
+    // over a different one, then approach the next transition one CLC at a time.
+    write(3, 066);
+    write(0, 64); write(0, 0);
+    step(32);
+    const auto mid = r.save();
+    r.dm->clock(0, 100);
+    const auto end = r.save();
+    pit->set_value(3, 064);
+    pit->set_value(0, 0); pit->set_value(0, 0);
+    r.dm->clock(0, 16);
+    r.restore(mid);
+    for (unsigned i = 0; i < 100; ++i) r.dm->clock(0, 1);
+    need(r.save() == end, "PIT interval split after restore");
+}
+
 inline void test_independent_clocks()
 {
     Rig bulk, split;
@@ -839,6 +903,7 @@ inline bool check(std::string &message) {
         need(date.rtc->get_direct(7) == 29 && date.rtc->get_direct(4) == 0, "leap day");
         stage = "standalone PIT";
         test_independent_clocks();
+        test_timer_intervals();
         test_gate_phase();
         stage = "shared PIT clock";
         test_shared_clock();
