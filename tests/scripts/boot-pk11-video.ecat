@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
 # Description: Series 1 indicator, SETTAS and a VM8 view via USER WCSR.
-# Requires "../library/souz-neon/rom.bin"
 # @timeout 50
 MACHINE "souz-neon/pk11-16.cfg"
 COMMAND cpu.pause()

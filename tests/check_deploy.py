@@ -4,6 +4,7 @@
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
 # Description: Static checks of key tables, keyboard pictures and platform launch files.
 
+import hashlib
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -107,9 +108,37 @@ def platforms(root):
     return launches
 
 
+def pk11_profiles(root):
+    # The entire directory ships on desktop. Catch extra images and test
+    # programs even when no config refers to them.
+    folder = root / "computers" / "souz-neon"
+    if not folder.exists() and not (root / "data" / "pk11.keys").exists():
+        return
+    rom = folder / "files" / "pk11.rom"
+    if hashlib.sha256(rom.read_bytes()).hexdigest() != "9f7b303605c91469144e92b94a663cc95d667f878c34c983e3a91d76025f8a16":
+        raise ValueError(f"{rom}: expected PK-11/16 series 1 firmware")
+    expected = {rom}
+    for size in (512, 1024, 2048, 4096):
+        stem = "pk11-16" if size == 1024 else f"pk11-16-{size}"
+        profile = folder / (stem + (".cfg" if size == 1024 else ".ext"))
+        source = text(profile)
+        if re.search(r"(?m)^\s*(?:system:)?debug\s*=\s*1\b|@script|\{base64:", source):
+            raise ValueError(f"{profile}: hidden profile, startup script or embedded data")
+        expected.add(profile)
+        for suffix in (".md", ".en.md", ".bg.md"):
+            doc = folder / (stem + suffix)
+            if not text(doc).strip():
+                raise ValueError(f"{doc}: empty machine description")
+            expected.add(doc)
+    extra = [p for p in folder.rglob("*") if p.is_file() and p not in expected]
+    if extra:
+        raise ValueError(f"Unexpected PK-11 distribution files: {extra}")
+
+
 def check(root):
     root = Path(root)
     try:
+        pk11_profiles(root)
         print(f"Keyboard pictures: {keyboards(root)}, platform mappings: {platforms(root)}")
     except (OSError, ValueError, ET.ParseError) as error:
         sys.exit(str(error))

@@ -243,6 +243,9 @@ def parse_cfg_metadata(cfg_path):
 
 def find_file(filename, search_dirs):
     """Search for a file in multiple directories and their subdirectories."""
+    # Do not pull local files outside deploy into public bundles or emit parent paths.
+    if os.path.isabs(filename) or ".." in filename.replace("\\", "/").split("/"):
+        return None
     for d in search_dirs:
         path = os.path.join(d, filename)
         if os.path.isfile(path):

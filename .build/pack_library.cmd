@@ -5,6 +5,7 @@ REM ---------------------------------------------------------------------------
 REM The software library for the site: ..\library in one zip, the same archive
 REM pack_library.py makes. Inside is the library\ directory itself, so the
 REM archive unpacked into the repository root gives the tests their images.
+REM library\souz-neon\ is private and excluded.
 REM library\README.md stays out (it is about the repository); wav2uknc.py lives
 REM in tools\ and goes next to the UKNC images, where the machine descriptions
 REM point to it.
@@ -25,7 +26,9 @@ SET "_STAGE=%_WORK%\%_NAME%"
 REM Its own call: the "zip" step below is silenced (it names the %TEMP% path)
 call "%~dp0win-common.cmd" find7z || exit /b 1
 call "%~dp0win-common.cmd" reset "%_STAGE%" || exit /b 1
-xcopy "..\library\*" "%_STAGE%\library\" /E /I /Y /Q >nul || goto :fail
+REM Keep working disks out of the site archive.
+robocopy "..\library" "%_STAGE%\library" /E /XA:SH /XJ /XD souz-neon /R:1 /W:1 >nul
+if errorlevel 8 goto :fail
 if exist "%_STAGE%\library\README.md" del /q "%_STAGE%\library\README.md"
 
 REM library\ is not in git: a fresh clone has only its README.md.

@@ -95,7 +95,7 @@ if __name__ == "__main__":
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    rom = ROOT / "library/souz-neon/rom.bin"
+    rom = ROOT / "deploy/computers/souz-neon/files/pk11.rom"
     assert hashlib.sha256(rom.read_bytes()).hexdigest() == (
         "9f7b303605c91469144e92b94a663cc95d667f878c34c983e3a91d76025f8a16")
     if args.output:

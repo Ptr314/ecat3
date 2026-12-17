@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
 # Description: Cold start through DCLO and ACLO, series 1 firmware.
-# Requires "../library/souz-neon/rom.bin"
 MACHINE "souz-neon/pk11-16-512.ext"
 LOGDEFS _16,_8
 COMMAND cpu.pause()

@@ -7,8 +7,8 @@
     python .build/pack_library.py [архив.zip]
 
 По умолчанию пишет .build/release/ecat3-library.zip. В архиве - каталог
-library/ со всеми образами и их .lst; распакованный в корень репозитория, он
-возвращает тестам их образы. README.md каталога в архив не идёт: он про
+library/ с образами и их .lst, кроме личного каталога souz-neon/.
+Распакуйте архив в корень репозитория для запуска тестов. README.md каталога в архив не идёт: он про
 устройство репозитория. Конвертер wav2uknc.py лежит в tools/, а в архив кладётся
 к образам УК-НЦ, куда на него ссылаются описания машин.
 
@@ -32,6 +32,9 @@ EXTRA = {
 def collect():
     entries = {}
     for dirpath, dirnames, filenames in os.walk(LIBRARY):
+        # Working disks and test copies, never for distribution.
+        if dirpath == LIBRARY:
+            dirnames[:] = [d for d in dirnames if d.casefold() != "souz-neon"]
         dirnames.sort()
         for name in filenames:
             path = os.path.join(dirpath, name)

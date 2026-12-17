@@ -218,6 +218,15 @@ def build_environment(exe):
 # Тесты
 # --------------------------------------------------------------------------
 
+def library_hint(missing):
+    hints = []
+    if any(f.startswith("souz-neon/") for f in missing):
+        hints.append("Для ПК-11 нужны локальные файлы вне архива (library/README.md).")
+    if any(not f.startswith("souz-neon/") for f in missing):
+        hints.append("Архив библиотеки — %s, распаковать в корень репозитория (library/README.md)." % LIBRARY_URL)
+    return " ".join(hints)
+
+
 class Test(object):
     # kind: "ecat" - сценарий, "ext" - расширение со своим @script,
     # "error" - расширение, которое не должно загрузиться
@@ -525,9 +534,8 @@ def main():
     no_library = [t for t in tests if t.missing_library()]
     if no_library:
         missing = sorted(set(f for t in no_library for f in t.missing_library()))
-        print("Нет образов library/ (%d): %s\nПропущено тестов: %d. Архив библиотеки - %s,\n"
-              "распаковать в корень репозитория (library/README.md).\n"
-              % (len(missing), ", ".join(missing), len(no_library), LIBRARY_URL))
+        print("Нет образов library/ (%d): %s\nПропущено тестов: %d. %s\n"
+              % (len(missing), ", ".join(missing), len(no_library), library_hint(missing)))
         tests = [t for t in tests if not t.missing_library()]
         if not tests:
             sys.exit("Под условия отбора не подошел ни один тест")

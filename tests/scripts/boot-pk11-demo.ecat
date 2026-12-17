@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
 # Description: boot-pk11-demo on RT-11SJ, series 1.
-# Requires "../library/souz-neon/rom.bin"
 # @timeout 240
 MACHINE "souz-neon/pk11-16.cfg"
 LOGDEFS _16,_8

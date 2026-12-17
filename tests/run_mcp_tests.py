@@ -386,7 +386,7 @@ def run_test(test, exe, env, extra_args, speed):
 
     missing = test.missing_library()
     if missing:
-        result["skipped"] = "нет library/" + ", library/".join(missing) + " (архив - " + rt.LIBRARY_URL + ")"
+        result["skipped"] = "нет library/" + ", library/".join(missing) + ". " + rt.library_hint(missing)
         return result
 
     machine, commands, startup = prepare(test)
