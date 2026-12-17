@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Five VM2 loops on zero-wait RAM, 24 warm-up and 24 timed iterations.
+MACHINE "../tests/files/cpu-static.cfg"
+COMMAND cpu.pause()
+LOGDEFS _16,_10
+COMMAND cpu.setreg(PSW,0)
+COMMAND cpu.setreg(R1,2)
+COMMAND cpu.setreg(R2,060000)
+COMMAND ram.set16(060000,012345)
+# Warm up 24 iterations. Measure 24 more before the final SOB falls through.
+# TST @#167774 / BMI / SOB, 62 clocks per iteration, 1488 clocks total.
+COMMAND ram.set16(001100,005737,167774,100775,077004)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.setreg(R0,_49)
+COMMAND cpu.tstep(_72)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(_72)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG ram.value16(060000)
+# MOV (R2),R4 / SOB, 44 clocks per iteration, 1056 clocks total.
+COMMAND ram.set16(001200,011204,077002)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.setreg(R0,_49)
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG ram.value16(060000)
+# MUL R1,R4 / SOB, 120 clocks per iteration, 2880 clocks total.
+COMMAND ram.set16(001300,070401,077002)
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.setreg(R0,_49)
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG ram.value16(060000)
+# INC (R2) / SOB, 50 clocks per iteration, 1200 clocks total.
+COMMAND ram.set16(001400,005212,077002)
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.setreg(R0,_49)
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG ram.value16(060000)
+# MOV R4,(R2) / SOB, 44 clocks per iteration, 1056 clocks total.
+COMMAND ram.set16(001500,010412,077002)
+COMMAND cpu.setreg(PC,001500)
+COMMAND cpu.setreg(R0,_49)
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(_48)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG ram.value16(060000)
+LOG cpu.timeouts
+EXIT

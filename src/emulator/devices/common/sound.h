@@ -185,6 +185,7 @@ private:
     bool m_pipeline = false;            // m_counts_per_sample и фильтры настроены
     std::string m_capture_file;
     std::vector<int16_t> m_capture_data;    // m_channels to a frame
+    void discard_partial_sample();
     void setup_pipeline();
     emulator::Result write_capture();
 

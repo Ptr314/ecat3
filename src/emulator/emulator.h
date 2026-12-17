@@ -105,6 +105,12 @@ private:
 
     unsigned int clock_freq;
 
+    // Single writer, so no atomic read-modify-write per instruction.
+    void advance_clock(unsigned int cycles)
+    {
+        clock_counter.store(clock_now() + cycles, std::memory_order_relaxed);
+    }
+
     //The speed of emulated time against the wall clock, in quarters (4 = 1x),
     //see set_speed(); the part of a tick a slice left over at another speed
     std::atomic<int> m_speed_q{4};
@@ -115,10 +121,11 @@ private:
     //Master ticks of a wall time slice, see run()
     uint64_t slice_ticks(uint64_t elapsed_us);
 
-    unsigned int screen_sx;
-    unsigned int screen_sy;
+    //Window settings and resize requests share the display surface lock.
+    //Only the renderer knows the dimensions of the current pixel buffer.
+    GenericDisplay * video_display() const;
+    bool resize_pending = false;
     double screen_scale = 1;
-    double pixel_scale;
     int screen_ratio = SCREEN_RATIO_43;
     int screen_filtering = 0;
     bool screen_blending = false;
@@ -297,12 +304,9 @@ public:
 
     bool loaded;
 
-    //Cycles of the master CPU since the machine was started (a restored
-    //state puts back its own count). Written on the emulation
-    //thread for every instruction; the interface thread reads it to time
-    //stamp recorded events, a stale or torn value there costs at most one
-    //delay that is a few milliseconds off
-    uint64_t clock_counter;
+    // Only the emulation thread writes the master cycle count. GUI, video
+    // and MCP sample it independently of the machine and surface locks.
+    std::atomic<uint64_t> clock_counter;
 
     Emulator(std::string work_path, std::string data_path, std::string software_path, std::string ini_file, VideoRenderer * renderer);
     ~Emulator();
@@ -405,9 +409,8 @@ public:
     bool get_frame_blending() const { return screen_blending; }
     int get_persistence() const { return screen_persistence; }
 
-    //Resolution of the machine's screen, 0 until the first frame. Written by
-    //the render thread; a stale value only makes one mouse movement off
-    void get_screen_size(unsigned int * sx, unsigned int * sy) const { *sx = screen_sx; *sy = screen_sy; }
+    //Dimensions of the current renderer surface.
+    void get_screen_size(unsigned int * sx, unsigned int * sy) const;
 
     void timer_proc(uint64_t time_ticks);
     void render_screen();
@@ -598,7 +601,7 @@ public:
     ScriptRecorder * script_recorder();
     void set_script_file(const std::string &file_name);     //Names a recorded buffer after a saved file
 
-    uint64_t clock_now() const { return clock_counter; }
+    uint64_t clock_now() const { return clock_counter.load(std::memory_order_relaxed); }
     //The machine is reset (a saved state applied) and being clocked: before
     //that the clock stands still without anything being wrong
     bool started() const { return m_ready; }

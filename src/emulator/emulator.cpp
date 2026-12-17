@@ -402,7 +402,7 @@ emulator::Result Emulator::save_state(const std::string &file_name)
     request.sd = &sd;
     request.machine = dsk_tools::get_filename(m_source.base_cfg);
     request.version = sd.system_version.empty() ? sd.system_name : sd.system_version;
-    request.clock = clock_counter;
+    request.clock = clock_now();
 
     //The positions are rebased on the one furthest behind. Kept as they are,
     //the first timer_proc() after a restore would find every domain past its
@@ -564,7 +564,8 @@ emulator::Result Emulator::apply_state()
             sd.radix = radix;
             set_default_radix(radix);
         }
-        r.n64("clock", clock_counter);
+        uint64_t restored_clock;
+        if (r.n64("clock", restored_clock)) clock_counter = restored_clock;
         //Rebased by the writer, so the positions are small and the first
         //slice after the restore behaves like any other
         for (size_t k = 0; k < domains.size(); k++)
@@ -1117,17 +1118,17 @@ void Emulator::record_key(unsigned int code, unsigned int native, bool press)
         m_recorded_down.erase(m_recorded_down.begin() + i);
     }
     //The key the machine got, not the one typed: a replay is not remapped
-    recorder->key(keyboard ? keyboard->remap_key(code) : code, native, press, clock_counter);
+    recorder->key(keyboard ? keyboard->remap_key(code) : code, native, press, clock_now());
 }
 
 void Emulator::record_command(const std::string &device, const std::string &member, const std::string &params)
 {
-    if (recorder && recorder->is_recording()) recorder->command(device, member, params, clock_counter);
+    if (recorder && recorder->is_recording()) recorder->command(device, member, params, clock_now());
 }
 
 void Emulator::record_verb(unsigned int verb, const std::vector<std::string> &args)
 {
-    record_verb_at(verb, args, clock_counter);
+    record_verb_at(verb, args, clock_now());
 }
 
 void Emulator::record_verb_at(unsigned int verb, const std::vector<std::string> &args, uint64_t clock)
@@ -1154,7 +1155,7 @@ void Emulator::start_script()
         m_script_state = SCRIPT_NONE;
         if (state == SCRIPT_RUN) return;
     }
-    if (script) script->start(clock_counter);
+    if (script) script->start(clock_now());
 }
 
 void Emulator::stop_script()
@@ -1321,9 +1322,9 @@ void Emulator::run()
             //at whatever moment the frontend gets to call start_script()
             int armed = SCRIPT_ARMED;
             if (script && m_script_state.compare_exchange_strong(armed, SCRIPT_RUN))
-                script->start(clock_counter);
+                script->start(clock_now());
 
-            m_machine_frame_clock = clock_counter;
+            m_machine_frame_clock = clock_now();
             m_ready = true;
 
 #if USE_QT_THREADING
@@ -1829,9 +1830,9 @@ void Emulator::debug_step_slice()
         spent += moved;
         if (mine) m_step_spent += moved;
         if (counter > 0) {
-            if (k == 0) clock_counter += counter;
+            if (k == 0) advance_clock(counter);
             dm->clock((unsigned int)k, counter);
-            if (script) script->tick(clock_counter);
+            if (script) script->tick(clock_now());
         }
         //The script has paused or resumed the machine meanwhile
         if (m_step_cpu == nullptr) return;
@@ -1869,13 +1870,13 @@ void Emulator::timer_proc(uint64_t time_ticks)
         //frequencies interleave by an exact integer ratio and a run stays
         //reproducible to the byte
         const uint64_t target = time_ticks * domains[0].scale;
-        const uint64_t clock_before = clock_counter;
+        const uint64_t clock_before = clock_now();
 
         //The debugger's pause: nothing runs but a step
         if (m_step_cpu != nullptr) debug_step_slice();
         if (m_debug_paused) {
             debug_hold_domains(target);
-            if (script) script->tick(clock_counter);
+            if (script) script->tick(clock_now());
         }
 
         while (true) {
@@ -1894,7 +1895,7 @@ void Emulator::timer_proc(uint64_t time_ticks)
                 //Emulated time of the machine is the master's time: a script
                 //that waits 20 ms means 20 ms of the machine, whatever the
                 //other processors are doing
-                if (k == 0) clock_counter += counter;
+                if (k == 0) advance_clock(counter);
                 dm->clock((unsigned int)k, counter);
 
                 //Scripts are advanced here, on the emulation thread, so they see
@@ -1905,7 +1906,7 @@ void Emulator::timer_proc(uint64_t time_ticks)
                 //A script that pauses the machine (cpu.pause) pauses it here,
                 //at this instruction, not at the end of the slice
                 if (script) {
-                    script->tick(clock_counter);
+                    script->tick(clock_now());
                     if (m_debug_paused.load(std::memory_order_relaxed)) debug_hold_domains(target);
                 }
             } else {
@@ -1915,7 +1916,7 @@ void Emulator::timer_proc(uint64_t time_ticks)
                 if (m_debug_attached && d.cpu->break_hit != BREAK_NONE) {
                     debug_break(d.cpu);
                     debug_hold_domains(target);
-                    if (script) script->tick(clock_counter);
+                    if (script) script->tick(clock_now());
                     continue;
                 }
 
@@ -1946,7 +1947,7 @@ void Emulator::timer_proc(uint64_t time_ticks)
                 }
 
                 if (script) {
-                    script->tick(clock_counter);
+                    script->tick(clock_now());
                     if (m_debug_paused.load(std::memory_order_relaxed)) debug_hold_domains(target);
                 }
             }
@@ -1971,7 +1972,7 @@ void Emulator::timer_proc(uint64_t time_ticks)
 
         //The master stood still for the whole slice: a WAITFOR or a SCREEN
         //would wait for an emulated millisecond that is not coming
-        if (script && time_ticks > 0 && clock_counter == clock_before) script->tick_frozen(clock_counter);
+        if (script && time_ticks > 0 && clock_now() == clock_before) script->tick_frozen(clock_now());
 
         //Pasted text needs no step finer than a slice: nothing measures it
         if (m_paste_active) paste_step();
@@ -1983,9 +1984,10 @@ void Emulator::timer_proc(uint64_t time_ticks)
         //clocked devices for that cost
         if (display != nullptr && !display->own_frames()) {
             const uint64_t period = clock_freq / 50;
-            if (clock_counter < m_machine_frame_clock) m_machine_frame_clock = clock_counter;
-            if (period > 0 && clock_counter - m_machine_frame_clock >= period) {
-                m_machine_frame_clock += (clock_counter - m_machine_frame_clock) / period * period;
+            const uint64_t now = clock_now();
+            if (now < m_machine_frame_clock) m_machine_frame_clock = now;
+            if (period > 0 && now - m_machine_frame_clock >= period) {
+                m_machine_frame_clock += (now - m_machine_frame_clock) / period * period;
                 display->machine_frame();
             }
         }
@@ -1998,15 +2000,37 @@ void Emulator::timer_proc(uint64_t time_ticks)
 }
 
 
+namespace {
+class SurfaceLock
+{
+    GenericDisplay * const device;
+public:
+    explicit SurfaceLock(GenericDisplay * d) : device(d) { if (device) device->lock_surface(); }
+    ~SurfaceLock() { if (device) device->unlock_surface(); }
+    SurfaceLock(const SurfaceLock &) = delete;
+    SurfaceLock & operator=(const SurfaceLock &) = delete;
+};
+
+double pixel_aspect(int ratio, unsigned sx, unsigned sy)
+{
+    if (!sx || !sy || ratio == SCREEN_RATIO_SQ) return 1.0;
+    if (ratio == SCREEN_RATIO_43) return (4.0 / 3.0) / (double(sx) / sy);
+    return double(sy) / sx;
+}
+}
+
+//The window can set up the surface before run() publishes display.
+GenericDisplay * Emulator::video_display() const
+{
+    return dm ? dynamic_cast<GenericDisplay*>(dm->get_device_by_name("display", false)) : nullptr;
+}
+
 void Emulator::init_video(void *p)
 {
-    GenericDisplay * d = dynamic_cast<GenericDisplay*>(dm->get_device_by_name("display"));
-    if (!d) {
-        // qCritical() << "Error: Display device not found or wrong type in init_video";
-        return;
-    }
-
-    d->get_screen_constraints(&screen_sx, &screen_sy);
+    GenericDisplay * d = video_display();
+    if (!d) return;
+    unsigned sx, sy;
+    d->get_screen_constraints(&sx, &sy);
     //The ini is the user's own file: a value left empty or mistyped keeps the
     //default instead of throwing out of the window's slot at every start
     auto video_setting = [this](const char * ident, double def) -> double {
@@ -2016,32 +2040,20 @@ void Emulator::init_video(void *p)
             return def;
         }
     };
-    screen_scale = video_setting("scale", 2);
-    screen_ratio = static_cast<int>(video_setting("ratio", SCREEN_RATIO_43));
+    const double scale = video_setting("scale", 2);
+    const int ratio = static_cast<int>(video_setting("ratio", SCREEN_RATIO_43));
     screen_filtering = static_cast<int>(video_setting("filtering", SCREEN_FILTERING_NONE));
     screen_blending = video_setting("blend_frames", 0) != 0;
     screen_persistence = static_cast<int>(video_setting("persistence", SCREEN_PERSISTENCE_OFF));
 
-    if (screen_ratio == SCREEN_RATIO_SQ)
-        pixel_scale = 1;
-    else
-    if (screen_ratio == SCREEN_RATIO_43)
-        pixel_scale = (4.0 / 3.0) / ((double)screen_sx / (double)screen_sy);
-    else
-        pixel_scale = ((double)screen_sy / (double)screen_sx);
-
-    //Under the surface lock, exactly like the resize in render_screen(): this
-    //runs on the interface thread, and with the MCP server the window is
-    //created when a machine is asked for - by then the render thread may
-    //already be drawing into the buffer this call is about to replace
-    d->lock_surface();
-    renderer->init_screen(p, screen_sx, screen_sy, screen_scale, pixel_scale);
+    //MCP may already be rendering. Publish settings and surface together,
+    //without a second resize that would discard the first frame.
+    SurfaceLock lock(d);
+    screen_scale = scale;
+    screen_ratio = ratio;
+    resize_pending = false;
+    renderer->init_screen(p, sx, sy, scale, pixel_aspect(ratio, sx, sy));
     d->set_renderer(*renderer);
-    d->unlock_surface();
-    //Straight to the renderer: set_filtering() also clears screen_sx, and the
-    //render thread's first pass then replaced the surface just made with a
-    //blank one - the frames drawn into it meanwhile were lost, and a SCREEN
-    //taken in that pass came out black on the УК-НЦ under -j 8
     renderer->set_filtering(screen_filtering);
     renderer->set_frame_blending(screen_blending);
     renderer->set_persistence(screen_persistence);
@@ -2050,10 +2062,8 @@ void Emulator::init_video(void *p)
 void Emulator::stop_video()
 {
     //The renderer frees the surface here, so nothing may be drawing into it
-    GenericDisplay * d = dynamic_cast<GenericDisplay*>(dm->get_device_by_name("display", false));
-    if (d) d->lock_surface();
+    SurfaceLock lock(video_display());
     renderer->stop();
-    if (d) d->unlock_surface();
 }
 
 void Emulator::render_screen()
@@ -2072,55 +2082,33 @@ void Emulator::render_screen()
 
         unsigned int current_sx, current_sy;
         display->get_screen_constraints(&current_sx, &current_sy);
-        if ((current_sx != screen_sx) || (current_sy != screen_sy))
         {
-            screen_sx = current_sx;
-            screen_sy = current_sy;
-            if (screen_ratio == SCREEN_RATIO_SQ)
-                pixel_scale = 1;
-            else
-            if (screen_ratio == SCREEN_RATIO_43)
-                pixel_scale = (4.0 / 3.0) / ((double)screen_sx / (double)screen_sy);
-            else
-                pixel_scale = ((double)screen_sy / (double)screen_sx);
-            display->lock_surface();
-            renderer->resize(screen_sx, screen_sy, screen_scale, pixel_scale);
-            display->set_renderer(*renderer);                                   // We need to update surface
-            display->unlock_surface();
+            //Some displays take this lock themselves in get_screen_constraints().
+            SurfaceLock lock(display);
+            if (resize_pending || int(current_sx) != renderer->width() || int(current_sy) != renderer->height()) {
+                renderer->resize(current_sx, current_sy, screen_scale,
+                                 pixel_aspect(screen_ratio, current_sx, current_sy));
+                display->set_renderer(*renderer);
+                resize_pending = false;
+            }
         }
-
-        display->validate();
-        renderer->set_scan_lines(static_cast<int>(display->get_scan_lines()));
 
 #ifdef WASM_BUILD
-        // Always render: the canvas takes every frame the render loop is woken for,
-        // was_updated or not. A display the window lags on looks right here.
-        renderer->render();
-        display->was_updated = false;
+        display->present(true); // The canvas takes every frame.
 #else
-        bool rendered = false;
-        //A blended picture that still shows the frame before is drawn once
-        //more, or a display that stopped changing would keep it half there
-        if (display->was_updated || renderer->blend_settling())
-        {
-            //Cleared before the frame goes out, not after: the emulation thread
-            //sets it whenever it changes the picture, and clearing afterwards
-            //would drop a change made while render() was running
-            display->was_updated = false;
-            renderer->render();
-            rendered = true;
-        }
+        const bool rendered = display->present();
 
         if (m_video.recording()) {
             //The picture only when it has changed: the recorder repeats the
             //last one for as many frames as pass
             if (!m_video_from_screen && !m_video_locked && (rendered || m_video.frames() == 0)) {
-                std::vector<uint8_t> image = renderer->get_screenshot();
-                if (image.size() >= (size_t)screen_sx * screen_sy * 4)
-                    m_video.set_frame(image.data(), screen_sx, screen_sy);
+                unsigned sx, sy;
+                std::vector<uint8_t> image = grab_screen(&sx, &sy);
+                if (sx && sy && image.size() >= (size_t)sx * sy * 4)
+                    m_video.set_frame(image.data(), sx, sy);
             }
             collect_video_audio(false);
-            m_video.advance(clock_counter);
+            m_video.advance(clock_now());
         }
 #endif
 
@@ -2192,8 +2180,10 @@ bool Emulator::start_video_recording(VideoSettings s, bool from_screen, std::str
     //What only the window adds (its size, the CRT shader) is not in the video
     const bool blended = from_screen && rate && renderer->frame_processing();
     if (blended) from_screen = false;
-    //The pixel aspect of the picture as the window would show it; a picture
-    //taken from the window has it already
+    //Take the aspect and the native recording size from the same surface.
+    unsigned width, height;
+    get_screen_size(&width, &height);
+    const double pixel_scale = pixel_aspect(screen_ratio, width, height);
     s.sar = from_screen ? 1.0 : pixel_scale;
     s.upscale = !from_screen;
     //The rate of the machine: frame by frame from the display when the picture
@@ -2213,10 +2203,8 @@ bool Emulator::start_video_recording(VideoSettings s, bool from_screen, std::str
     //with the size of the surface, not by the first frame on the emulation
     //thread (see VideoRecorder::start())
     if (s.frame_locked) {
-        display->lock_surface();
-        s.width = (unsigned int)std::max(0, renderer->width());
-        s.height = (unsigned int)std::max(0, renderer->height());
-        display->unlock_surface();
+        s.width = width;
+        s.height = height;
     }
     //"As on screen": the pixel aspect of the window goes into the pixels, each
     //axis enlarged a whole number of times without smoothing, so a point of
@@ -2259,7 +2247,7 @@ bool Emulator::start_video_recording(VideoSettings s, bool from_screen, std::str
         invoke([this, locked, blended, frame_s]() {
             std::vector<GenericSound*> outputs = sound_outputs();
             for (size_t i = 0; i < outputs.size(); i++) outputs[i]->begin_video_capture();
-            m_video.set_start(clock_counter);
+            m_video.set_start(clock_now());
             m_video_blended = blended;
             m_video_blender.reset();
             m_video_phosphor.reset();
@@ -2269,11 +2257,9 @@ bool Emulator::start_video_recording(VideoSettings s, bool from_screen, std::str
                     //The surface lock keeps the render thread from resizing
                     //it under the copy
                     if (renderer == nullptr) return;
-                    display->lock_surface();
-                    std::vector<uint8_t> image = renderer->get_screenshot();
-                    const int w = renderer->width(), h = renderer->height();
-                    display->unlock_surface();
-                    if (w <= 0 || h <= 0 || image.size() < (size_t)w * h * 4) return;
+                    unsigned w, h;
+                    std::vector<uint8_t> image = grab_screen(&w, &h);
+                    if (!w || !h || image.size() < (size_t)w * h * 4) return;
                     //Blending or persistence turned off in the window during
                     //the recording is off in the video from that frame on
                     if (m_video_blended && renderer->frame_blending())
@@ -2310,13 +2296,13 @@ void Emulator::stop_video_recording()
             std::vector<GenericSound*> outputs = sound_outputs();
             for (size_t i = 0; i < outputs.size(); i++) outputs[i]->end_video_capture();
             if (display != nullptr) display->set_frame_hook(std::function<void()>());
-            end = clock_counter;
+            end = clock_now();
         });
     } catch (const std::exception &) {
         if (display != nullptr) display->set_frame_hook(std::function<void()>());
         std::vector<GenericSound*> outputs = sound_outputs();
         for (size_t i = 0; i < outputs.size(); i++) outputs[i]->end_video_capture();
-        end = clock_counter;
+        end = clock_now();
     }
     collect_video_audio(true);
     m_video.stop(end);
@@ -2333,17 +2319,25 @@ void Emulator::video_frame(const uint8_t * rgba, unsigned int w, unsigned int h,
     if (m_video_from_screen) m_video.set_frame(rgba, w, h, bottom_up);
 }
 
-std::vector<uint8_t> Emulator::grab_screen(unsigned int * sx, unsigned int * sy)
+void Emulator::get_screen_size(unsigned *sx, unsigned *sy) const
 {
-    std::vector<uint8_t> image;
     *sx = *sy = 0;
-    if (display == nullptr) return image;
-    display->lock_surface();
-    *sx = screen_sx;
-    *sy = screen_sy;
-    image = renderer->get_screenshot();
-    display->unlock_surface();
-    return image;
+    if (!m_ready || !display) return;
+    SurfaceLock lock(display);
+    *sx = std::max(0, renderer->width());
+    *sy = std::max(0, renderer->height());
+}
+
+std::vector<uint8_t> Emulator::grab_screen(unsigned *sx, unsigned *sy)
+{
+    *sx = *sy = 0;
+    if (!m_ready || !display) return {};
+    SurfaceLock lock(display);
+    //The machine may already request a different mode. The old pixels
+    //and their dimensions stay together until resize replaces both.
+    *sx = std::max(0, renderer->width());
+    *sy = std::max(0, renderer->height());
+    return renderer->get_screenshot();
 }
 
 void Emulator::request_screenshot(const std::string &file_name)
@@ -2377,12 +2371,8 @@ void Emulator::store_screenshot()
         file_name = m_screenshot_file;
     }
 
-    //screen_sx/screen_sy are the dimensions the renderer was last resized to,
-    //so they always match the buffer it returns. The display device may already
-    //report a new resolution that has not been applied to the renderer yet.
-    unsigned int sx = screen_sx;
-    unsigned int sy = screen_sy;
-    std::vector<uint8_t> image = renderer->get_screenshot();
+    unsigned int sx, sy;
+    std::vector<uint8_t> image = grab_screen(&sx, &sy);
 
     if (sx == 0 || sy == 0 || image.size() < static_cast<size_t>(sx) * sy * 4)
     {
@@ -2500,7 +2490,7 @@ void Emulator::paste_text(const std::string &text, unsigned int delay_ms, unsign
         if (m_paste_keys.empty()) return;
         m_paste_delay = (uint64_t)delay_ms * ticks_per_ms();
         m_paste_hold = (uint64_t)hold_ms * ticks_per_ms();
-        m_paste_at = clock_counter + m_paste_delay;
+        m_paste_at = clock_now() + m_paste_delay;
         m_paste_active = true;
     });
 }
@@ -2523,13 +2513,13 @@ void Emulator::paste_clear()
 //needs it, since the keyboards watch the Shift key, not a modifier flag
 void Emulator::paste_step()
 {
-    if (clock_counter < m_paste_at) return;
+    if (clock_now() < m_paste_at) return;
 
     if (!m_paste_pressed) {
         if (m_paste_shift[m_paste_index]) key_event(static_cast<int>(EmuKey::Shift), 0, true);
         key_event(static_cast<int>(m_paste_keys[m_paste_index]), 0, true);
         m_paste_pressed = true;
-        m_paste_at = clock_counter + m_paste_hold;
+        m_paste_at = clock_now() + m_paste_hold;
         return;
     }
 
@@ -2540,7 +2530,7 @@ void Emulator::paste_step()
         paste_clear();
         return;
     }
-    m_paste_at = clock_counter + m_paste_delay;
+    m_paste_at = clock_now() + m_paste_delay;
 }
 
 // A key of the machine's own keyboard, pressed on the drawing of it. It carries
@@ -2645,11 +2635,13 @@ uint64_t Emulator::slice_ticks(uint64_t elapsed_us)
 
 void Emulator::set_muted(bool muted)
 {
-    if (loaded)
+    if (!loaded || dm == nullptr) return;
+    invoke([this, muted]() {
         for (ComputerDevice * d : dm->find_devices_by_class("sound")) {
             GenericSound * sound = dynamic_cast<GenericSound*>(d);
             if (sound != nullptr) sound->set_muted(muted);
         }
+    });
 }
 
 void Emulator::set_sound_latency(unsigned int ms)
@@ -2717,44 +2709,33 @@ SystemData * Emulator::get_system_data()
 
 void Emulator::set_scale(int scale)
 {
-    screen_scale = scale;
-    screen_sx = 0;
-
+    {
+        SurfaceLock lock(video_display());
+        screen_scale = scale;
+        resize_pending = true;
+    }
     write_setup("Video", "scale", std::to_string(screen_scale));
 }
 
 void Emulator::set_ratio(int ratio)
 {
-    screen_ratio = ratio;
-    if (ratio == SCREEN_RATIO_SQ)
-        pixel_scale = 1;
-    else
-    if (ratio == SCREEN_RATIO_43)
-        pixel_scale = (4.0 / 3.0) / ((double)screen_sx / (double)screen_sy);
-    else
-        pixel_scale = ((double)screen_sy / (double)screen_sx);
-
-    screen_sx = 0;
-
-    write_setup("Video", "ratio", std::to_string(screen_ratio));
+    {
+        SurfaceLock lock(video_display());
+        screen_ratio = ratio;
+        resize_pending = true;
+    }
+    write_setup("Video", "ratio", std::to_string(ratio));
 }
 
 void Emulator::set_filtering(int filtering)
 {
-    screen_filtering = filtering;
-    renderer->set_filtering(filtering);
+    {
+        SurfaceLock lock(video_display());
+        screen_filtering = filtering;
+        renderer->set_filtering(filtering);
+        resize_pending = true;
+    }
     write_setup("Video", "filtering", std::to_string(filtering));
-    screen_sx = 0;
-// #ifdef RENDERER_SDL2
-//     screen_filtering = filtering;
-//     std::string s = std::to_string(filtering);
-//     char const *pchar = s.c_str();
-//     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, pchar);
-
-//     screen_sx = 0;
-
-//     write_setup("Video", "filtering", std::to_string(filtering));
-// #endif
 }
 
 void Emulator::set_frame_blending(bool on)

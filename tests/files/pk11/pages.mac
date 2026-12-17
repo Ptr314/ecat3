@@ -1,0 +1,72 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+; Part of the eCat3 project: https://github.com/Ptr314/ecat3
+; Description: PK-11 memory diagnostic, runs from the test socket at 162000.
+
+; Script supplies page tags in physical RAM, density mask in MASK,
+; first unpopulated block in LIMIT and the P1/P3 pin table in TABLE.
+; The two low HALT windows always read ROM, even with DIS asserted.
+        . = 162000
+        MOV #161200,R3
+AGAIN:  CLR R0                  ; window base
+        MOV #7,R5
+WINDOW: MOV #TABLE,R1
+        CLR R4                  ; mapping register (base << 4)
+BASE:   MOV R4,(R3)
+HALF:   MOV (R1)+,R2
+        CMP R3,#161204
+        BLO OVER
+        CMP R2,@#LIMIT
+        BHIS EMPTY
+        BIC @#MASK,R2
+        BIS #100000,R2          ; beginning of the page
+        BR CHECK
+EMPTY:  CLR R2
+        BR CHECK
+OVER:   MOV #122645,R2          ; A5A5
+CHECK:  CMP R2,(R0)
+        BNE FAIL
+        SWAB R2
+        CMP R2,7776(R0)         ; last word, including byte 7777
+        BNE FAIL
+        ADD #2,@#COUNT
+        ADD #10000,R0
+        BIT #10000,R0
+        BNE HALF
+        SUB #20000,R0
+        ADD #20,R4
+        CMP R4,#40000
+        BLO BASE
+        ADD #2,R3
+        ADD #20000,R0
+        SOB R5,WINDOW
+        CMP R3,#161216
+        BNE PASS
+        MOV #161220,R3
+        MOV #AGAIN,R0
+        .WORD 32                ; WCPC
+        CLR R0
+        .WORD 34,10             ; WCPS, START in USER
+PASS:   MOV #12345,@#STATUS
+        JMP @#DONE
+FAIL:   MOV R3,@#BADREG
+        MOV R4,@#BADBASE
+        MOV R0,@#BADVA
+        MOV R2,@#WANT
+        MOV (R0),@#GOT
+        MOV 7776(R0),@#TAIL
+DONE:   BR DONE
+
+        . = 163600
+MASK:   .WORD 0
+LIMIT:  .WORD 0
+STATUS: .WORD 0
+COUNT:  .WORD 0
+BADREG: .WORD 0
+BADBASE:.WORD 0
+BADVA:  .WORD 0
+WANT:   .WORD 0
+GOT:    .WORD 0
+TAIL:   .WORD 0
+TABLE = 164000
+        .END

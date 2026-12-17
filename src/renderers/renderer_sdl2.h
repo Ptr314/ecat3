@@ -25,7 +25,7 @@ private:
     SDL_Texture * SDLTexture = nullptr;
     SDL_Surface * device_surface = nullptr;
     SDL_Texture * black_box = nullptr;
-    SDL_Rect render_rect;
+    int shown_w = 0, shown_h = 0; // published with blend_shown under blend_mutex
     int cached_window_w = 0;
     int cached_window_h = 0;
     int filtering = SCREEN_FILTERING_NONE;
@@ -116,8 +116,11 @@ public:
         if (!SDLRendererRef) return;
 
         SDL_RenderCopy(SDLRendererRef, black_box, NULL, NULL);
-        render_rect.w = sx * ss * ps;
-        render_rect.h = sy * ss;
+        {
+            compat_lock_guard lock(blend_mutex);
+            shown_w = sx * ss * ps;
+            shown_h = sy * ss;
+        }
 
         SDL_GetWindowSize(SDLWindowRef, &cached_window_w, &cached_window_h);
 
@@ -190,6 +193,7 @@ public:
             if (SDLRendererRef == nullptr) return;
         }
 
+        SDL_Rect render_rect;
         if (screen_ss == 0) {
             int border = 20;
             int rx2 = rx - 2*border;
@@ -225,6 +229,8 @@ public:
             destroy_blend_surface();
         {
             compat_lock_guard lock(blend_mutex);
+            shown_w = render_rect.w;
+            shown_h = render_rect.h;
             if (blend_surface == nullptr && frame_processing())
                 blend_surface = SDL_CreateRGBSurfaceWithFormat(0, screen_x, screen_y, 32, SDL_PIXELFORMAT_RGBA8888);
             blend_shown = blend_surface != nullptr
@@ -274,13 +280,6 @@ public:
         SDL_DestroyTexture(SDLTexture);
     }
 
-    //The size the picture is drawn at in the window, set by render()
-    void get_render_size(int * w, int * h) const
-    {
-        *w = render_rect.w;
-        *h = render_rect.h;
-    }
-
     uint32_t MapRGB(uint8_t R, uint8_t G, uint8_t B) override
     {
         return SDL_MapRGB(device_surface->format, R, G, B);
@@ -290,9 +289,11 @@ public:
     //screenshot or a video "as on screen" from the GUI thread: the window
     //itself cannot be read back from there. False when the frame shown was
     //the surface itself (blending off), which get_screenshot() gives
-    bool get_blended(std::vector<uint8_t> &image, unsigned int &sx, unsigned int &sy)
+    bool get_blended(std::vector<uint8_t> &image, unsigned int &sx, unsigned int &sy, int &w, int &h)
     {
         compat_lock_guard lock(blend_mutex);
+        w = shown_w;
+        h = shown_h;
         if (!blend_shown || blend_surface == nullptr) return false;
         sx = (unsigned int)blend_surface->w;
         sy = (unsigned int)blend_surface->h;

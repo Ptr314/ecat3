@@ -3102,12 +3102,11 @@ QImage MainWindow::picture_as_shown(const std::vector<uint8_t> &raw, unsigned in
     SDL2Renderer * sdl = static_cast<SDL2Renderer*>(renderer);
     std::vector<uint8_t> blended;
     unsigned int bx = 0, by = 0;
-    const bool use_blend = sdl->get_blended(blended, bx, by);
+    int w, h;
+    const bool use_blend = sdl->get_blended(blended, bx, by, w, h);
     const std::vector<uint8_t> &pixels = use_blend ? blended : raw;
     if (use_blend) { sx = bx; sy = by; }
     if (pixels.size() != (size_t)sx * sy * 4) return QImage();
-    int w, h;
-    sdl->get_render_size(&w, &h);
     if (w <= 0 || h <= 0) return QImage();
     const QImage original(pixels.data(), sx, sy, sx * 4, QImage::Format_RGBA8888);
     return original.scaled(w, h, Qt::IgnoreAspectRatio,
@@ -3121,8 +3120,9 @@ QImage MainWindow::picture_as_shown(const std::vector<uint8_t> &raw, unsigned in
 void MainWindow::on_actionScreenshot_triggered()
 {
     unsigned int sx, sy;
-    e->get_screen_constraints(&sx, &sy);
-    std::vector<uint8_t> image = renderer->get_screenshot();
+    if (!e) return;
+    const std::vector<uint8_t> image = e->grab_screen(&sx, &sy);
+    if (!sx || !sy || image.size() != size_t(sx) * sy * 4) return;
     QImage shown;
     if (screenshot_as_shown) shown = picture_as_shown(image, sx, sy);
 

@@ -1,0 +1,4 @@
+[cpu.clock] 8000000
+[display.time] 274762 0
+[display.time] 8274786 0
+[cpu.bus_clocks] 4137393 0 4137393 0

@@ -1,0 +1,7 @@
+[display.time] 12182 0
+[display.time] 12238 0
+[ram.value16] 8: 2560
+[cpu.timeouts] 0
+[display.frame_crc] 1250295782
+[display.frame_crc] 1250295782
+[display.trace] 12235 0 8 2560 52 7 320475 0 8 2560 0 1

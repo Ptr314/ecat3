@@ -1,0 +1,291 @@
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001002 &000000
+[mmu.writes] &00000000002
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001004 &000000
+[mmu.writes] &00000000004
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001006 &000000
+[mmu.writes] &00000000006
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001010 &000000
+[mmu.writes] &00000000010
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001012 &000000
+[mmu.writes] &00000000012
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001014 &000000
+[mmu.writes] &00000000014
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001016 &000000
+[mmu.writes] &00000000016
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001020 &000000
+[mmu.writes] &00000000020
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001022 &000000
+[mmu.writes] &00000000022
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001024 &000000
+[mmu.writes] &00000000024
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001026 &000000
+[mmu.writes] &00000000026
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001030 &000000
+[mmu.writes] &00000000030
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001032 &000000
+[mmu.writes] &00000000032
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001034 &000000
+[mmu.writes] &00000000034
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001036 &000000
+[mmu.writes] &00000000036
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001040 &000000
+[mmu.writes] &00000000040
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001042 &000000
+[mmu.writes] &00000000042
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001044 &000000
+[mmu.writes] &00000000044
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001046 &000000
+[mmu.writes] &00000000046
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001050 &000000
+[mmu.writes] &00000000050
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001052 &000000
+[mmu.writes] &00000000052
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001054 &000000
+[mmu.writes] &00000000054
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001056 &000000
+[mmu.writes] &00000000056
+[cpu.pc] &002200
+[cpu.halt_mode] &000000
+[cpu.trap_vector] &000010
+[ram.value16] &007774: &001060 &000000
+[mmu.writes] &00000000060
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=007774 PC=002200 PSW=000000
+[cpu.trap_vector] &000004
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=007774 PC=002200 PSW=000000
+[cpu.trap_vector] &000004
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=007774 PC=002200 PSW=000000
+[cpu.trap_vector] &000010
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=007774 PC=002200 PSW=000000
+[cpu.trap_vector] &000014
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=007774 PC=002200 PSW=000000
+[cpu.trap_vector] &000020
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=007774 PC=002200 PSW=000000
+[cpu.trap_vector] &000030
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=007774 PC=002200 PSW=000000
+[cpu.trap_vector] &000034
+[cpu.halt_mode] &000000
+[mmu.writes] &00000000076
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=010000 PC=003000 PSW=000000
+[ram.value16] &010000: &001002 &000020
+[mmu.writes] &00000000100
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=010004 PC=001002 PSW=000020
+[mmu.writes] &00000000100
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=010000 PC=003000 PSW=000000
+[ram.value16] &010000: &001004 &000020
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001002
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001004
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001006
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001010
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001012
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001014
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001016
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001020
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001022
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001024
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001026
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001030
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001032
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001034
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001036
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001040
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001042
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001044
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001046
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001050
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001052
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001054
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001056
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001060
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001062
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001064
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001066
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001070
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001072
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001074
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001076
+[mmu.writes] &00000000102
+[cpu.pc] &006076
+[cpu.halt_mode] &000001
+[cpu.cpc] &001100
+[mmu.writes] &00000000102
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=004004 PC=002000 PSW=000200
+[cpu.psw] &000200
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=004004 PC=160000 PSW=000200
+[cpu.psw] &000600
+[cpu.halt_mode] &000001
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=004004 PC=002000 PSW=000200
+[cpu.psw] &000200
+[cpu.halt_mode] &000000
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=004004 PC=160000 PSW=000200
+[cpu.psw] &000600
+[cpu.halt_mode] &000001
+[cpu.timeouts] &000000

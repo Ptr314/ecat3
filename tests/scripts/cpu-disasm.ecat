@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PDP-11, 8080 and 65C02 instruction boundaries and branch targets.
+MACHINE "../tests/files/cpu-disasm.ext"
+COMMAND cpu.pause()
+# JSR PC,10(PC) targets 001020. BR . lands on itself.
+COMMAND ram.set16(001000,012700,0,004767,10,777)
+LOG cpu.disasm(001000,001010)
+# Little-endian CALL and JMP operands.
+COMMAND ram.set($100,$3E,0,$CD,$34,$12,$C3,0,1)
+LOG i80.disasm($100,$107)
+# BBR0 uses the address after the displacement, not the zero-page operand.
+COMMAND ram.set($200,$0F,$12,$05)
+LOG c02.disasm($200,$202)
+EXIT

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 bus semantics with instruction and synchronous timing.
+# @timeout 20
+MACHINE "../tests/files/pk11-bus-map.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(000000,001000,000600,003000,000600)
+COMMAND rom.set16(000170,001550,000600)
+COMMAND rom.set16(001000,012706,010000,012737,000202,161036,012737,000014,161034,012737,000022,161000,012737,000000,161002,012737,000000,161002,012700,002000,000032,005000,000034,000010)
+COMMAND ram.set16(000004,006000,000000)
+COMMAND control.set(0,1)
+COMMAND control.set(0,0)
+COMMAND cpu.until(002000)
+# JSR SP,(R0) pushes the decremented SP.
+COMMAND ram.set16(002000,004610,000240)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.setreg(R0,003000)
+COMMAND cpu.setreg(SP,004000)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG ram.value16(003776)
+# CLR, SXT and MOV to an unanswered address must stack the old PSW.
+COMMAND ram.set16(002000,005037,160000,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.setreg(R0,0)
+COMMAND cpu.setreg(PSW,3)
+COMMAND cpu.setreg(SP,004000)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.timeouts
+LOG ram.value16(003774,003777)
+COMMAND ram.set16(002000,006737,160000,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.setreg(R0,0)
+COMMAND cpu.setreg(PSW,3)
+COMMAND cpu.setreg(SP,004000)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.timeouts
+LOG ram.value16(003774,003777)
+COMMAND ram.set16(002000,010037,160000,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.setreg(R0,0)
+COMMAND cpu.setreg(PSW,3)
+COMMAND cpu.setreg(SP,004000)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.timeouts
+LOG ram.value16(003774,003777)
+# Two targets participate in DOUT and OR their DIN.
+COMMAND ram.set16(002000,012737,012345,004000,013700,004000,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(1)
+LOG ram.value16(100000)
+LOG ram.value16(004000)
+COMMAND ram.set16(100000,100000)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# Both byte addresses map to a low byte, or to successive lanes.
+COMMAND ram.set16(002000,012737,012345,004011,013700,004011,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(1)
+LOG ram.value16(0)
+COMMAND ram.set16(0,065432)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND ram.set16(002000,012737,012345,004013,013700,004013,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(1)
+LOG ram.value16(2)
+COMMAND ram.set16(2,065432)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND ram.set16(002000,012737,012345,004015,013700,004015,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(1)
+LOG ram.value16(2)
+COMMAND ram.set16(2,065432)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# Odd physical base for a single word, then a whole page.
+COMMAND ram.set16(100000,0,0)
+COMMAND ram.set16(002000,012737,012345,005001,013700,005000,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(1)
+LOG ram.value(100000,100003)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND ram.set16(100000,0,0)
+COMMAND ram.set16(002000,012737,012345,006001,013700,006000,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(1)
+LOG ram.value(100000,100003)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.timeouts

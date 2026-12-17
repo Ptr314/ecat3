@@ -1,0 +1,63 @@
+[tied.active_map] &00000000001
+[tied.halt_req] &00000000001
+[tied.virq_req] &00000000001
+[tied.pb] &007
+[bank.value] &000000
+[buf.value] &000001
+[level.input] &000001
+[edge.value] &000000
+[flip.input] &000000
+[port.value] &000001
+[port.value] &000005
+[port.value] &000011
+[bank.value] &000000
+[buf.value] &000001
+[level.input] &000001
+[edge.value] &000000
+[flip.input] &000000
+[port.value] &000001
+[port.value] &000005
+[port.value] &000011
+[mid0.value] &000001
+[neg0.value] &000000
+[pos0.value] &000000
+[mid1.value] &000001
+[neg1.value] &000000
+[pos1.value] &000000
+[mid2.value] &000001
+[neg2.value] &000000
+[pos2.value] &000000
+[neg0.value] &000001
+[pos0.value] &000000
+[neg1.value] &000001
+[pos1.value] &000000
+[neg2.value] &000001
+[pos2.value] &000000
+[pos0.value] &000001
+[pos1.value] &000001
+[pos2.value] &000001
+[pass0.value] &000001
+[hold0.value] &000000
+[gate0.value] &000000
+[ff0.value] &000000
+[gate0.value] &000001
+[gate0.value] &000001
+[pass0.value] &000000
+[ff0.value] &000000
+[pass1.value] &000001
+[hold1.value] &000000
+[gate1.value] &000000
+[ff1.value] &000000
+[gate1.value] &000001
+[gate1.value] &000001
+[pass1.value] &000000
+[ff1.value] &000000
+[whole.interfaces] address=-, data=-, A=-, B=-, CH=05, CL=FFFFFFF0, CL_output=00
+[pins.interfaces] address=-, data=-, A=-, B=-, CH=05, CL=FFFFFFF0, CL_output=00
+[cpu.registers] R0=000240 R1=000240 R2=000240 R3=000240 R4=000000 R5=000000 SP=000000 PC=001064 PSW=000340
+[cpu.registers] R0=000375 R1=000240 R2=000240 R3=000240 R4=000340 R5=000374 SP=000000 PC=001152 PSW=000340
+[sensor.sensor] &000014 &000010 &000005 &000000 &000000 &000000
+[sensor.sensor] &000014 &000010 &000000 &000000 &000000 &000000
+[sensor.sensor] &000014 &000010 &000005 &000000 &000000 &000000
+[sensor.sensor] &000014 &000010 &000000 &000000 &000000 &000142
+[cpu.timeouts] &000000

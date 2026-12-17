@@ -4,3 +4,6 @@
 === После переключения в цвет ===
 [display.color] 1
 [display.resolution] 256x256
+=== Возврат в монохромный режим ===
+[display.color] 0
+[display.resolution] 512x256

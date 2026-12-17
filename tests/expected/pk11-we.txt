@@ -1,0 +1,6 @@
+[cpu.registers] R0=055400 R1=000400 R2=057776 R3=177532 R4=015400 R5=000000 SP=000000 PC=002170 PSW=000004
+[cpu.halt_mode] 0
+[cpu.timeouts] 0
+[mmu.reads] 1048672
+[mmu.writes] 1048768
+[mmu.register_writes] 100

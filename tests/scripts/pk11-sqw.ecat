@@ -1,0 +1,239 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: MC146818 divider selection and VM2 read-to-clear via D25.
+# @timeout 60
+MACHINE "../tests/files/pk11-io.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+# Hold the divider, select RS through R0 and enable binary, 24h, SQWE.
+# The guest reads register C twice, recording the cleared flags in RAM.
+COMMAND ram.set16(001000,012737,0140,161412,012737,016,161413,010037,161412,000777)
+COMMAND ram.set16(001100,013721,161414,013721,161414,000777)
+COMMAND cpu.setreg(R1,005000)
+# RS 0
+COMMAND cpu.setreg(R0,_32)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 1
+COMMAND cpu.setreg(R0,_33)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 2
+COMMAND cpu.setreg(R0,_34)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 3
+COMMAND cpu.setreg(R0,_35)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 4
+COMMAND cpu.setreg(R0,_36)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 5
+COMMAND cpu.setreg(R0,_37)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 6
+COMMAND cpu.setreg(R0,_38)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 7
+COMMAND cpu.setreg(R0,_39)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 8
+COMMAND cpu.setreg(R0,_40)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 9
+COMMAND cpu.setreg(R0,_41)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 10
+COMMAND cpu.setreg(R0,_42)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 11
+COMMAND cpu.setreg(R0,_43)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 12
+COMMAND cpu.setreg(R0,_44)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 13
+COMMAND cpu.setreg(R0,_45)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 14
+COMMAND cpu.setreg(R0,_46)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+# RS 15
+COMMAND cpu.setreg(R0,_47)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+LOG ram.value16(005000,005077)
+LOG rtc.time
+LOG rtc.control
+LOG rtc.reads
+LOG rtc.writes
+LOG cpu.timeouts
+# SET holds the calendar at 23:59:59 on 28 Feb 1988. PIE and SQWE stay active.
+# Reset only the divider phase. A direct peek of C must not acknowledge IRQ.
+COMMAND ram.set16(001200,012737,0140,161412,012737,0316,161413)
+COMMAND ram.set16(001214,012737,_59,161400,012737,_59,161402,012737,_23,161404)
+COMMAND ram.set16(001236,012737,_28,161407,012737,_2,161410,012737,_88,161411)
+COMMAND ram.set16(001260,012737,052,161412,005737,161414,000777)
+COMMAND ram.set16(001300,012737,0116,161413,000777)
+COMMAND ram.set16(001320,012737,006,161413,000777)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.tstep(_10)
+LOG rtc.sqw_edges
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+LOG rtc.time
+LOG mapper.value16(161414)
+LOG rtc.control
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+LOG rtc.control
+# Release SET. One update crosses midnight into leap day.
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.tstep(1)
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+LOG rtc.time
+LOG rtc.control
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+LOG ram.value16(005100,005107)
+# SQWE off suppresses output edges without stopping time or PF.
+COMMAND cpu.setreg(PC,001320)
+COMMAND cpu.tstep(1)
+COMMAND cpu.go()
+WAIT _1000
+COMMAND cpu.pause()
+LOG rtc.sqw_edges
+LOG rtc.time
+LOG rtc.control
+LOG cpu.timeouts
+EXIT

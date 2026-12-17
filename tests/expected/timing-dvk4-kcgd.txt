@@ -1,0 +1,21 @@
+[kcgd-cpu.bus_clocks] 7703365 0 7703365 0
+[kcgd-cpu.bus_clocks] 7706533 0 7706533 0
+[kcgd-cpu.registers] R0=000001 R1=000002 R2=060000 R3=000000 R4=000000 R5=000000 SP=077774 PC=001100 PSW=000344
+[kcgd.value16] 24576: 5349
+[kcgd-cpu.bus_clocks] 7708837 0 7708837 0
+[kcgd-cpu.bus_clocks] 7711141 0 7711141 0
+[kcgd-cpu.registers] R0=000001 R1=000002 R2=060000 R3=000000 R4=012345 R5=000000 SP=077774 PC=001200 PSW=000340
+[kcgd.value16] 24576: 5349
+[kcgd-cpu.bus_clocks] 7714597 0 7714597 0
+[kcgd-cpu.bus_clocks] 7718053 0 7718053 0
+[kcgd-cpu.registers] R0=000001 R1=000002 R2=060000 R3=000000 R4=000000 R5=000000 SP=077774 PC=001300 PSW=000344
+[kcgd.value16] 24576: 5349
+[kcgd-cpu.bus_clocks] 7720933 0 7720933 0
+[kcgd-cpu.bus_clocks] 7723813 0 7723813 0
+[kcgd-cpu.registers] R0=000001 R1=000002 R2=060000 R3=000000 R4=000000 R5=000000 SP=077774 PC=001400 PSW=000340
+[kcgd.value16] 24576: 5397
+[kcgd-cpu.bus_clocks] 7726117 0 7726117 0
+[kcgd-cpu.bus_clocks] 7728421 0 7728421 0
+[kcgd-cpu.registers] R0=000001 R1=000002 R2=060000 R3=000000 R4=000000 R5=000000 SP=077774 PC=001500 PSW=000344
+[kcgd.value16] 24576: 0
+[kcgd-cpu.timeouts] 0

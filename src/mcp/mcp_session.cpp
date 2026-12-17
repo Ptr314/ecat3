@@ -184,15 +184,16 @@ void McpSession::arm_locked()
     m_armed = false;
     if (e == nullptr || !e->loaded) return;
 
-    ScriptEngine * s = e->script_engine();
-    s->set_sink(&m_sink);
-    //A machine reload stops the engine and restarts the clock from zero, so
-    //the queue is started afresh rather than resumed
-    s->stop();
-    s->clear();
-    s->set_sink(&m_sink);           //clear() drops the log, not the sink, but be explicit
-    s->set_interactive(true);
-    s->start(e->clock_now());
+    //For a startup machine or a bare MACHINE there is no first-clock batch.
+    //Create the engine on its reader thread, after reset and snapshot restore.
+    e->invoke([this]() {
+        ScriptEngine * s = e->script_engine();
+        s->stop();
+        s->clear();
+        s->set_sink(&m_sink);
+        s->set_interactive(true);
+        s->start(e->clock_now());
+    });
     m_sink.drain_all();
     m_armed = true;
 }
@@ -566,12 +567,16 @@ McpResult McpSession::machine_locked(const std::string &config,
     const bool queued = tail != nullptr && !tail->empty() && e != nullptr;
     ScriptEngine * s = (e != nullptr) ? e->script_engine() : nullptr;
 
-    //Detach first: load_config() deletes the device manager and stops the
-    //engine, and the sink must not be written to while that happens
+    //Detach on the old machine's thread. Even on the first request, invoke()
+    //returns only after run() has passed its SCRIPT_ARMED check. Otherwise
+    //that thread can take the new batch and cache the old CPU's ticks/ms.
     if (e != nullptr && e->loaded && s != nullptr)
     {
-        s->set_interactive(false);
-        s->set_sink(nullptr);
+        e->invoke([s]() {
+            s->set_interactive(false);
+            s->set_sink(nullptr);
+            s->stop();
+        });
     }
     m_armed = false;
 
@@ -581,7 +586,6 @@ McpResult McpSession::machine_locked(const std::string &config,
     //queue, and nothing is written to the sink until that first clock
     if (queued && s != nullptr)
     {
-        s->stop();
         s->clear();
         s->set_sink(&m_sink);
         s->set_interactive(true);

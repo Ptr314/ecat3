@@ -330,7 +330,13 @@ def prepare(test):
         s = s.replace('"../../tests/', as_path_prefix(TESTS_DIR))
         commands.append(s)
 
-    return machine, commands
+    # Проверка первого пакета при смене машины сразу после handshake.
+    # Даже пустая строка перед MACHINE была бы командой на старой машине.
+    start = re.search(r"^#[ \t]*@mcp-first[ \t]+(.+)$", text, re.M)
+    if start:
+        while commands and not commands[0]:
+            commands.pop(0)
+    return machine, commands, start.group(1).strip() if start else None
 
 
 # --------------------------------------------------------------------------
@@ -383,10 +389,12 @@ def run_test(test, exe, env, extra_args, speed):
         result["skipped"] = "нет library/" + ", library/".join(missing) + " (архив - " + rt.LIBRARY_URL + ")"
         return result
 
-    machine, commands = prepare(test)
-    platform = machine == PLATFORM_MACHINE
+    machine, commands, startup = prepare(test)
+    direct = startup is not None or machine == PLATFORM_MACHINE
     server_args = list(extra_args)
-    if platform and speed not in ("", "1"):
+    if startup:
+        server_args += ["--config", startup]
+    if direct and speed not in ("", "1"):
         server_args += ["--speed", speed]
     elif speed not in ("", "1"):
         # На место первой пустой строки (комментарий в начале, MACHINE), чтобы
@@ -413,7 +421,7 @@ def run_test(test, exe, env, extra_args, speed):
         server = McpServer(exe, env, server_args)
         server.handshake()
 
-        text, failed = ("", False) if platform else server.tool(
+        text, failed = ("", False) if direct else server.tool(
             "ecat_machine", {"config": machine}, timeout=test.timeout + 15)
         if failed:
             result["problems"].append("ecat_machine: " + text.strip())

@@ -18,7 +18,7 @@ The БК machines time every bus cycle of the processor; the ДВК-3 keeps the 
 - **The Verilog bench is exact on static memory only.** With the ВП1-037 it needs the flip-flop both БК put on the RPLY input (`RSYNC = 1` in `tools/bk-timing/tb_bk.v`), and even then it stays 1-3 windows fast on part of the forms at 3 and 4 MHz. That is why the `bus-timing` numbers are fitted to the measurements of real machines, not taken from the bench: they are a chain-model equivalent that includes the flip-flop, not a description of the chip.
 - **WAIT polls like the chip** (tb_bab.v, interrupt swept over 12 clocks after JMP, BR, MTPS, CLR, INC, SWAB, SEC, NOP): every 3 clocks, the first poll 3 half clocks after the release of the WAIT fetch, 5 after an instruction with a tail; a request is seen by a poll at least half a clock after it, and the entry's first DOUT is 7 clocks after that poll (`Vm1BusTiming::wait_begun()`/`wait_interrupted()`, the anchor saved as `timing_wait_poll`). The idle steps of 8 clocks end on the next device event (`ComputerDevice::clocks_to_event()`, RasterDisplay's line start, sampling point and sync end), so a frame interrupt is not seen up to a step late. Before, Babylona's calibration and picture, the same code entering WAIT at different moments, drew the palette up to 10 clocks apart. On RAM the entry's pushes wait for a 037 window, so the 1-2 clocks of the poll rarely move anything after.
 - **The power-on phase is `phase_offset` + `phase` × `phase_step` ns of `bus-timing`**: it moves the 037 points against the processor's time 0 (`ReplyTicks::shift`). Neither the CPU clock divider nor the 037 window counter has a reset, so a real machine draws the phase at power-on. БК0010: CPU ТИ/4 and the 037 counter on the same 6 MHz edge, two classes on hardware (prcoder-1/bk0010-emulator, both XOP2 tables of one БК0010-01). The chain model rounds RPLY to half clocks, so a shift by a 6 MHz period (6 ticks) changes nothing; the classes come out at shifts 2 and 3-4 ticks (64/64 each), and shifts 5, 0, 1 are Manwe's machine the numbers were fitted to (`phase_step = _28`, one tick). That БК0010-01 also has a read-modify-write no dearer than a write: with `setup_rmw = _400` and `phase = 3` its 45com-lo photo matches 45/45 (`timing-bk0010-phase`). БК0011М: CPU ТИ/3 and 037 ТИ/2, three variants a ТИ (4 ticks, `phase_step = _83`) apart, from 28 ticks (`phase_offset = _583`: by the RTL RASEL rises in the middle of PC=4, 750 ns into the word; the 037 raster and the emulator's beam both start at 0). The window (64 ticks) is not a multiple of the clock, so an even shift is the same chain shifted by whole windows: instruction times do not change (`timing-bk0011m` stays identical), only the place of the code against the beam and IRQ2 does - Babylona: `phase = 0` and `1` give the calibration all yellow and the picture as the reference (gid's snapshot) to the pixel, `phase = 2` red on the right of the calibration and one-byte columns at x = 28, 76, 124, 172, 220 (every 12 bytes, the `MOV Rn,(R0)` palette writes). Before the WAIT and IRQ2 fixes below, no phase gave both. The demo promises both together: its sources (docs-external/BK/sands-and-bomb-babylona/src) give the calibration and the picture the same timing on purpose (7 `MOV #` each, the same delay, the same line code; ←/→ moves the image in memory a byte, not the delay). A picture matching at `phase = 0` was once the 8-clock WAIT step: with WAIT polled as on the chip (below) both draw on the same clocks; with IRQ2 at 44 clocks the second write of a line came at 97/102/103 clocks into it for phases 0/1/2, where both need the window point at 107-108 (the 6th write on byte 56, just right of the frame). The frame interrupt itself (BKDisplay, sheet 1 of docs-external/BK/Bk-0011m-sch.pdf): a detector of missing WTI strobes, D28 (К555ИЕ5) cleared by WTI with CLC, its first stage set and copied into D3:B (К555ТМ2) on the rising edge of SYNCO, the 037's composite sync, which ends the horizontal pulse 68 CLKIN into the line (va_037.v), so the request rises on the first service line; then through D21 to the register D11 (К555ТМ9) that the processor's clock latches for every interrupt input, and the ВМ1 samples it on the next edge (on the RTL bench an input that changes 15 ns after the edge is a clock late). That is 47 clocks into line 257, 3 more than the 44 used before (67 CLKIN, no latch). With it phases 0 and 1 give both the calibration all yellow and the picture equal to the reference to the pixel, phase 2 neither - the "switch off and on" of the demo's text. The whole chain from IRQ2 to the first palette write agrees with the RTL bench (ВМ1 + gate-level 037, same program) within a window: 15893/15898/15899 clocks against 15888/15893/15899. Without the offset no variant (0/4/8 ticks) gave it: the right line stayed red - check the red pixels of a full-size screenshot, not a scaled one. Odd shifts on the БК0011М do change instruction times and are not a power-on variant. The БК0011М default is `phase = 0`. `phase = random` draws one of `phases` at every cold reset (`BusTiming::reset`), keeps it over a soft one and saves it in the state; `Vm1BusTiming::reply_time()` re-derives `ReplyTicks::shift` when `BusReply::phase_ns` changes. A test cannot use it: the draw comes from `getRandomNumber()`.
-- `tests/scripts/timing-bk0010.ecat` / `timing-bk0011m.ecat` run Manwe's speed tests (`tests/files/bk-timing`) and must show the numbers of the real machines; `eCat3-headless --selftest` checks the table and a few forms against the measurements.
+- `tests/scripts/timing-bk0010.ecat` / `timing-bk0011m.ecat` run Manwe's speed tests (`tests/files/bk-timing`) and must show the numbers of the real machines; `tests/check_tables.py` checks every generated template, including the final prefetch. `tests/check_headless.py` measures three zero-wait forms by subtracting the two `timing_now` snapshot values (12 ticks per clock). `eCat3-selftest` calls the compiled form decoder for every opcode.
 
 ## КМ1801ВМ2 bus timing (`timing = vm2`)
 
@@ -34,7 +34,7 @@ The КЦГД processor and both УК-НЦ processors are timed like the БК (`V
 - **A request that comes up during an instruction is taken after the next one** (`pdp11core::m_irq_seen`, ВМ2 only, IRQ2/IRQ3/VIRQ): on the chip model a write that raises VIRQ or EVNT lets exactly one more instruction run before the entry. Patron's JSR test switches the channel transmitter interrupt on and expects the SOB after that write to run; taking it at once made the loop nest into itself with no count («Overrun», on the old timing as well) - now 797 loops a field against 853 and 848 on two boards
 - **SOB that loops fetches its target 15 clocks after the DIN of its prefetch** (`VM2_SOB_TARGET`), not the table's 11 after its release: the microprogram decrements and works out the target while the prefetch waits. On static memory the two are the same; with the УК-НЦ ЦП memory the chip runs SOB R3,. in 28.5 clocks and the gap after the release gave 34 (the machines: 30-31.5). Found by putting the chip and `emu_model.py` side by side on the same memory: every TSSPD form, BR, Bxx and SEC agree within a clock, SOB was the one form that did not. **MARK reads its stack by the same rule** (SP = PC + 2n is worked out while the prefetch waits): 8 clocks slower than RTS R5 on static memory, as fast on the УК-НЦ (the chip on `tb_uknc.v` and Alex_K's CBR/PBR on both machines); the table's 11 after the release made it 7-8 clocks too slow. The table also has that read as a prefetch (MARK 0 reads the word right after it, the prefetch address), so `finish()` treats it as data
 - **RESET takes about 1042 CLC between opcode fetches on the ВМ2** (chip model, IRQ.SAV on the УК-НЦ gives 153 RESETs in 20 ms, about 1060 clocks, UKNCBTL 1073). The batch path uses `C_RESET_VM2`. The synchronous path times INIT separately (104 CLC, 102 when overlapping a final DOUT).
-- MUL and DIV take constant time (DIV with V set is its own form, `m_last_div_v`), ASH/ASHC 4 clocks a shift step on top (`m_last_shift`: left n - n, right n - n-1). `eCat3-headless --selftest` checks five loops against the chip, static and КЦГД memory.
+- MUL and DIV take constant time (DIV with V set is its own form, `m_last_div_v`), ASH/ASHC 4 clocks a shift step on top (`m_last_shift`: left n - n, right n - n-1). `timing-vm2-static.ecat` checks five loops on static memory. `eCat3-selftest` exercises all opcode/branch/overflow combinations. In `tests/check_headless.py`, `test_vm2_iako_timing` varies the initial phase in temporary snapshots. At each of the 16 phases an unanswered IAKO takes 121 clocks longer than an answered one. `timing-dvk4-kcgd.ecat` runs them from the КЦГД video RAM and measures each batch of 24 iterations.
 
 On the UKNC the batch path calls `Vm1BusTiming::finish` on both CPUs.
 In speed optimised GNU builds the `flatten` attribute lets the compiler
@@ -126,7 +126,7 @@ EF уже после опроса. На +35 читается 002022, на +51 и
 Решение о входе остаётся за ядром на следующем шаге. Через снимок
 передаются `bus_poll`, PC и обе очереди.
 
-`priority_windows` в `check_pk11_bus.h` сверяет опрос с cpu11 вокруг
+Прежние измерения окна приоритета сопоставляли опрос с cpu11 вокруг
 границ в той же фазе DRAM. У MOV R0,@#040500 запрос на +20 даёт SEL
 на +35 вместо выборки 002022, при +21 проходит ещё одна запись.
 У JMP (R1) на +20 SEL начинается на +26, у SOB на +12 — на +19.
@@ -194,14 +194,21 @@ PSW=0. При записи по 040500 обе команды устанавли�
 сохраняется, PSW и карта остаются прежними. Инкремент SP каждого начатого
 pop сохранён как в принятой модели ВМ2, без утверждения о физическом кристалле.
 Это исключает лишний автоинкремент приёмника, захват HR на SYNC и
-подтверждение Poll на DIN. Порядок проверяется
-в `check_vm2_console.h` и `check_pk11_halt.h` на уровне обращений к шине.
+подтверждение Poll на DIN. Состояние CPU проверяет `tests/check_headless.py`,
+последствия для машины наблюдают `pk11-halt-faults` и `pk11-bus-map*`.
 До удачной выборки первого opcode обработчика повторная ошибка идёт через
 SEL+174. Эта защёлка сохраняется, в том числе сразу после тайм-аута IAKO.
 Если не отвечает и сам вектор 174, CPU останавливается до аппаратного сброса
-(ограничение модели для неисправной пультовой памяти). `--selftest` проверяет
-синтетические карты и исключения (`headless/check_vm2_console.h`), сценарий
-`pk11-cpu` — действительный mapper, собственную пультовую программу и RTI.
+(ограничение модели для неисправной пультовой памяти). Сценарии `pk11-vm2-*` проверяют
+карты SEL, пультовые команды, FIS, RTI/RTT и ошибки 004/174. В `pk11-cpu`
+пультовая программа обрабатывает безответный IAKO на реальном mapper.
+В `tests/check_headless.py` две карты разнесены по банкам RAM.
+Для ошибки только при чтении служит диапазон `{mode = w, strict = 1}`.
+Это даёт проверить запись кадра 004 поверх стека после неудачного RTI/RTT.
+Снимок между первой ошибкой и выборкой обработчика проверяет сохранение
+`vm2_timeout`, другой снимок сохраняет VIRQ под маской.
+В `tests/selftest/cpu/check_vm2_console.h` остаются порядок транзакций,
+число записей, переключение карты перед чтением 274 и вызовы IAKO и INIT.
 
 ### ПК-11/16 и окна DRAM
 
@@ -258,9 +265,9 @@ RPLY берётся первый ответчик. Время конкуриру
 на втором SYNC у SOB и MARK (13 вместо 15 CLC от DIN, с тем же минимумом
 3 CLC от отпускания). При позднем перечитывании опкода этот выигрыш
 уже исчерпан. У пакетного расчёта осталось старое правило раннего
-старта после команды без данных. В самотесте на 16 смесях по 320 команд
-он проверяет итоговые регистры и память. Время проверяется по сигналам
-и границам обеих очередей.
+старта после команды без данных. В `pk11-mixes` сравниваются итоговые
+регистры, память и счётчики шины после каждой из 16 последовательностей
+по 320 команд. Моменты внутренних сигналов сценарий не видит.
 
 Ещё один случай перекрытия — продолжающийся повторный DIN после
 источника (PC) и приёмника Rn. При задержанном RPLY декодирование
@@ -367,9 +374,9 @@ T508. У TST @#040120 при том же начале SEL идёт уже в T45
 В пакетной модели остаётся форма MOV (R0),R0. Синхронная трасса
 показывает SEL как `R_NONE` с нулевой шириной адресного доступа. Mapper
 и счётчик чтений при этом не затрагиваются. Слово A+2 или его тайм-аут
-остаётся в очереди. В `check_pk11_bus.h` это проверяют одноразовый ответ
-Poll (RTS R0) и восстановление перед входом через 004. Длительность
-цикла SEL на плате пока не измерена.
+остаётся в очереди. Ранее это проверялось одноразовым ответом Poll (RTS R0)
+и восстановлением перед входом через 004. Длительность цикла SEL на плате
+пока не измерена.
 
 При отсутствии RPLY на обязательном слове синхронный ВМ2 удерживает
 DIN 110 CLC или DOUT 109 CLC. Через 8 или 9 CLC соответственно идёт
@@ -437,7 +444,7 @@ INIT во время RESET. Относительное положение фро
 из IMR по 161002 подтверждает Poll по 161004 ещё в USER. Этот DIN бывает
 и при T=0. Внешний запрос HALT такого чтения не вызывает.
 
-Проверка `traced_halt` в `check_pk11_bus.h` опирается на стенд
+Для RTT с последующим HALT использовался стенд
 `tools/vm2-timing/tb_vm2.v` с синхронной моделью cpu11, SEL=0.
 По 002000 лежат 012706 040100 000006 000000 000240, по 040100 —
 002006 и 000020 либо 0. После RTT и HALT в обоих случаях от отпускания
@@ -526,7 +533,7 @@ IR4 с T478 чтение IRR даёт 0, при IR4 с T476 даёт 020.
 SYNC также зависит от ожидания. У JMP до выборки цели 13 CLC при
 немедленном ответе и 11 при задержанном, у JSR до записи связи
 соответственно 11 и 9. У @-(R) до чтения указателя 3 CLC в обоих
-случаях. Эти интервалы проверяет `jump_cycles` в `check_pk11_bus.h`.
+случаях. Нынешние сценарии не измеряют эти отдельные интервалы.
 Пакетный расчёт без `bus_sync` сохраняет исходные шаблоны.
 
 При `bus_sync = 1` двухоперандная команда с источником `-(PC)` или

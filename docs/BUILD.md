@@ -24,14 +24,28 @@
 |---|---|---|
 | `ENABLE_GUI` | `ON` | Оконное приложение. При `OFF` Qt не ищется вовсе, и проект конфигурируется на машине без Qt |
 | `ENABLE_HEADLESS` | `OFF` | Вторая цель `eCat3-headless`: консольное приложение из тех же исходников, без Qt. Прогоняет сценарии `.ecat` и снимает экран, но не показывает его. Требует C++17, поэтому киты для XP и Windows 7 его не собирают |
+| `ENABLE_SELFTEST` | значение `ENABLE_HEADLESS` при первой конфигурации | Отдельная программа `eCat3-selftest` для проверок ядра. Требует C++17. Можно собрать без GUI, консольного фронтенда и MCP. В поставку не входит |
 | `ENABLE_MCP` | `OFF` | Управление эмулятором снаружи по протоколу MCP, см. [MCP.md](MCP.md). Без ключа ни один файл этой возможности не компилируется. В оконном варианте поддерживается только `RENDERER_OPENGL` |
 
 Консольная сборка, заодно с MCP-сервером:
 
 ```
-cmake -S src -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release       -DENABLE_GUI=OFF -DENABLE_HEADLESS=ON -DENABLE_MCP=ON
-cmake --build build-headless
+cmake -S src -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release       -DENABLE_GUI=OFF -DENABLE_HEADLESS=ON -DENABLE_SELFTEST=ON -DENABLE_MCP=ON
+cmake --build build-headless --target eCat3-headless eCat3-selftest
+ctest --test-dir build-headless --no-tests=error --output-on-failure
 ```
+
+CTest запускает общие проверки ядра [eCat3-selftest](../tests/README.md#ecat3-selftest) из `deploy/`.
+Машинные сценарии `.ecat` входят в отдельный прогон `tests/run_tests.py`.
+Если CMake нашёл Python 3, CTest также запускает статические проверки
+`check_deploy` и `check_tables`. При включённом `ENABLE_HEADLESS` добавляется
+`check_headless`, который запускает временные сценарии и проверяет файлы,
+снимки и результаты командной строки. Для всех четырёх проверок нужны обе
+консольные цели. Путь к интерпретатору можно задать при конфигурации
+через `-DPython3_EXECUTABLE=<путь>`. Сценарии запускает
+`python tests/run_tests.py --exe <путь к eCat3-headless>`.
+Для отдельной сборки проверок достаточно `-DENABLE_GUI=OFF -DENABLE_HEADLESS=OFF -DENABLE_SELFTEST=ON`.
+В уже настроенном каталоге значение `ENABLE_SELFTEST` сохраняется в кэше CMake.
 
 Скрипты выпуска для современных платформ собирают вместе с оконными
 вариантами MCP-вариант и консольный, см. [.build/README.md](../.build/README.md).

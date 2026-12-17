@@ -212,6 +212,12 @@ void GenericSound::set_filter(unsigned int hz)
     if (m_pipeline) setup_filter();
 }
 
+void GenericSound::discard_partial_sample()
+{
+    m_counter = 0;
+    m_acc_counter = m_accumulator = m_accumulator_left = m_accumulator_mono = 0;
+}
+
 void GenericSound::init_sound(unsigned int clock_freq)
 {
     if (m_initialized) {
@@ -219,7 +225,7 @@ void GenericSound::init_sound(unsigned int clock_freq)
     }
 
     m_clock_freq = clock_freq;
-    m_counter = 0;
+    discard_partial_sample();
 
 #ifdef USE_SDL_AUDIO
     m_audio_driver = new SDLAudioDriver();
@@ -717,8 +723,7 @@ emulator::Result GenericSound::load_mono_filter(const StateReader &r)
     }
     if (rate != m_sample_rate) {
         // A different host sample grid cannot continue the partial sample.
-        m_counter = 0;
-        m_acc_counter = m_accumulator = m_accumulator_left = 0;
+        discard_partial_sample();
     } else {
         m_last_input = samples[0];
         m_dc_blocker.restore(samples + 1, ready);

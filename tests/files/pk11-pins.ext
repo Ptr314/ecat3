@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Стенд ВМ2 для проверки входов портов, защёлок, ВВ55, ВН59, 8279 и фиксированных линий MMU ПК-11.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version pins
+stim : port { size = _8 }
+ack : port { size = _8
+    default = 0
+}
+pic : i8259 {
+    ~ir[0-4] = stim.value[0-4]
+    ~inta = ack.value[0]
+}
+ppi : i8255 {}
+whole : i8255 { control = &233
+    ~CH = &240
+    ~CL = 0
+}
+pins : i8255 { control = &233
+    ~CH[4-7] = &12
+    ~CL = 0
+}
+buf : register { type = buffer
+    ~in[0] = 1
+}
+bank : register { type = buffer
+    default = 0
+    ~in[0-1] = ppi.CL[2-3]
+}
+edge : register { type = flip-flop-neg
+    ~in = 1
+    ~c = 0
+}
+level : speaker { ~input = 1 }
+flip : speaker { mode = flip
+    ~input = 0
+}
+port : port { default = 2
+    ~data[0] = 1
+    ~data[1] = 0
+    ~data[2] = stim.value[2]
+}
+phys : ram { size = _512k }
+tied : pk11-mmu { ram = phys
+    ~mode = 1
+    ~ioint = 1
+    ~pc[2-3] = 0
+}
+sensor : i8279 {}
+neg0 : register { type = flip-flop-neg
+    ~in = 1
+    ~c = mid0.out[0]
+}
+pos0 : register { type = flip-flop-pos
+    ~in = 1
+    ~c = mid0.out[0]
+}
+mid0 : register { type = buffer
+    ~in[0] = ctl.value[0]
+    ~c = 0
+}
+neg1 : register { type = flip-flop-neg
+    ~in = 1
+    ~c = mid1.out[0]
+}
+pos1 : register { type = flip-flop-pos
+    ~in = 1
+    ~c = mid1.out[0]
+}
+mid1 : register { type = latch-pos
+    ~in[0] = ctl.value[0]
+    ~c = 0
+}
+neg2 : register { type = flip-flop-neg
+    ~in = 1
+    ~c = mid2.out[0]
+}
+pos2 : register { type = flip-flop-pos
+    ~in = 1
+    ~c = mid2.out[0]
+}
+mid2 : register { type = latch-neg
+    ~in[0] = ctl.value[0]
+    ~c = 1
+}
+ctl : port { default = 1 }
+pass0 : register { type = latch-pos
+    ~c = 0
+    ~in[0] = stim.value[0]
+}
+hold0 : register { type = latch-pos
+    ~c = 1
+    ~in[0] = stim.value[0]
+}
+gate0 : register { type = latch-pos
+    ~c = ack.value[0]
+    ~in[0] = stim.value[0]
+}
+ff0 : register { type = flip-flop-pos
+    ~c = 0
+    ~in = 1
+}
+pass1 : register { type = latch-neg
+    ~c = 1
+    ~in[0] = stim.value[0]
+}
+hold1 : register { type = latch-neg
+    ~c = 0
+    ~in[0] = stim.value[0]
+}
+gate1 : register { type = latch-neg
+    ~c = ack.value[0]
+    ~in[0] = stim.value[0]
+}
+ff1 : register { type = flip-flop-neg
+    ~c = 1
+    ~in = 1
+}
+
+@before mapper:@memory[000000-177777]
+mapper:@memory[161000-161000] = pic[0]
+mapper:@memory[161001-161001] = pic[0]
+mapper:@memory[161002-161002] = pic[1]
+mapper:@memory[161003-161003] = pic[1]
+mapper:@memory[161004-161004] = pic[0]
+mapper:@memory[161005-161005] = pic[0]
+mapper:@memory[161006-161006] = pic[1]
+mapper:@memory[161007-161007] = pic[1]
+mapper:@memory[161010-161010] = ppi[0]
+mapper:@memory[161011-161011] = ppi[0]
+mapper:@memory[161012-161012] = ppi[1]
+mapper:@memory[161013-161013] = ppi[1]
+mapper:@memory[161014-161014] = ppi[2]
+mapper:@memory[161015-161015] = ppi[2]
+mapper:@memory[161016-161016] = ppi[3]
+mapper:@memory[161017-161017] = ppi[3]
+mapper:@memory[161020-161020] = whole[0]
+mapper:@memory[161021-161021] = whole[0]
+mapper:@memory[161022-161022] = whole[1]
+mapper:@memory[161023-161023] = whole[1]
+mapper:@memory[161024-161024] = whole[2]
+mapper:@memory[161025-161025] = whole[2]
+mapper:@memory[161026-161026] = whole[3]
+mapper:@memory[161027-161027] = whole[3]
+mapper:@memory[161030-161030] = pins[0]
+mapper:@memory[161031-161031] = pins[0]
+mapper:@memory[161032-161032] = pins[1]
+mapper:@memory[161033-161033] = pins[1]
+mapper:@memory[161034-161034] = pins[2]
+mapper:@memory[161035-161035] = pins[2]
+mapper:@memory[161036-161036] = pins[3]
+mapper:@memory[161037-161037] = pins[3]
+mapper:@memory[161040-161040] = sensor[0]
+mapper:@memory[161041-161041] = sensor[0]
+mapper:@memory[161042-161042] = sensor[1]
+mapper:@memory[161043-161043] = sensor[1]

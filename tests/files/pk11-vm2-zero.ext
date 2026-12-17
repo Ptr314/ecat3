@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: ВМ2 с нулевым SEL и независимым входом HALT.
+@extends ../../tests/files/pk11-cpu.ext
+@version SEL0
+cpu:~halt = !control.value[2]

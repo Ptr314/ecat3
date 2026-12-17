@@ -54,6 +54,7 @@ public:
     unsigned int route(unsigned int address, unsigned int mode) override;
     unsigned int get_value(unsigned int address) override;
     unsigned int get_direct(unsigned int address) override;
+    unsigned int get_direct_word(unsigned int address) override;
     unsigned int get_value_word(unsigned int address) override;
     void set_value(unsigned int address, unsigned int value, bool force = false) override;
     void set_value_word(unsigned int address, unsigned int value, bool force = false) override;

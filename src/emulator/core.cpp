@@ -3566,16 +3566,33 @@ void GenericDisplay::validate(bool force_render)
     // Rendering has to be locked against the resize done by the render thread,
     // otherwise a repaint arriving from the interface thread keeps drawing into
     // a surface that has just been deleted.
-    lock_surface();
+    compat_lock_guard guard(m_surface_mutex);
+    validate_locked(force_render);
+}
 
+void GenericDisplay::validate_locked(bool force_render)
+{
     // A device may change its resolution at any moment, and the surface only
     // follows on the next frame. Until it does, the buffer is still the old,
     // possibly narrower one, so drawing would run past its end.
     if (m_renderer_valid && render_pixels != nullptr && (int)(sx * 4) <= line_bytes) {
         if (!screen_valid || force_render) render_all(force_render);
     }
+}
 
-    unlock_surface();
+// Keep the beam and resize out until the renderer has finished reading.
+// A queued image may share the surface. Reacquire writable storage while
+// still locked so that the next line cannot write through a shared pointer.
+bool GenericDisplay::present(bool force)
+{
+    compat_lock_guard guard(m_surface_mutex);
+    if (!m_renderer_valid || !renderer) return false;
+    validate_locked(false);
+    renderer->set_scan_lines(static_cast<int>(get_scan_lines()));
+    if (!was_updated.exchange(false) && !force && !renderer->blend_settling()) return false;
+    renderer->render();
+    render_pixels = renderer->get_buffer();
+    return true;
 }
 
 void GenericDisplay::reset(bool cold)

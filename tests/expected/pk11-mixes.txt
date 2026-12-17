@@ -1,0 +1,112 @@
+[cpu.bus_accesses] 5 0
+[cpu.bus_clocks] 37 0 33 0
+[cpu.bus_accesses] 543 78
+[cpu.bus_clocks] 7483 0 7483 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000000 R5=177761 SP=000000 PC=003202 PSW=000201
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 545 78
+[cpu.bus_clocks] 7511 0 7511 0
+[cpu.bus_accesses] 1083 156
+[cpu.bus_clocks] 17487 0 17487 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000000 R5=177761 SP=000000 PC=043202 PSW=000201
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 1085 156
+[cpu.bus_clocks] 17507 0 17503 0
+[cpu.bus_accesses] 1621 252
+[cpu.bus_clocks] 25287 0 25286 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177757 SP=000000 PC=004406 PSW=000200
+[ram.value16] 2: 16386 16388
+[cpu.timeouts] 0
+[cpu.bus_accesses] 1623 252
+[cpu.bus_clocks] 25319 0 25319 0
+[cpu.bus_accesses] 2159 348
+[cpu.bus_clocks] 35607 0 35606 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177757 SP=000000 PC=044406 PSW=000200
+[ram.value16] 2: 16386 16388
+[cpu.timeouts] 0
+[cpu.bus_accesses] 2161 348
+[cpu.bus_clocks] 35627 0 35623 0
+[cpu.bus_accesses] 2694 458
+[cpu.bus_clocks] 43575 0 43574 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=177600 R5=177761 SP=000000 PC=005612 PSW=000200
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 2696 458
+[cpu.bus_clocks] 43607 0 43607 0
+[cpu.bus_accesses] 3229 568
+[cpu.bus_clocks] 54103 0 54102 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=177600 R5=177761 SP=000000 PC=045612 PSW=000200
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 3231 568
+[cpu.bus_clocks] 54123 0 54119 0
+[cpu.bus_accesses] 3754 645
+[cpu.bus_clocks] 61315 0 61311 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000002 R5=177753 SP=000000 PC=007016 PSW=000200
+[ram.value16] 2: 16386 515
+[cpu.timeouts] 0
+[cpu.bus_accesses] 3756 645
+[cpu.bus_clocks] 61343 0 61343 0
+[cpu.bus_accesses] 4279 722
+[cpu.bus_clocks] 71015 0 71015 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000002 R5=177753 SP=000000 PC=047016 PSW=000200
+[ram.value16] 2: 16386 515
+[cpu.timeouts] 0
+[cpu.bus_accesses] 4281 722
+[cpu.bus_clocks] 71035 0 71031 0
+[cpu.bus_accesses] 4836 838
+[cpu.bus_clocks] 79395 0 79391 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177762 SP=000000 PC=010222 PSW=000201
+[ram.value16] 2: 16386 16386
+[cpu.timeouts] 0
+[cpu.bus_accesses] 4838 838
+[cpu.bus_clocks] 79423 0 79423 0
+[cpu.bus_accesses] 5393 954
+[cpu.bus_clocks] 90323 0 90319 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177762 SP=000000 PC=050222 PSW=000201
+[ram.value16] 2: 16386 16386
+[cpu.timeouts] 0
+[cpu.bus_accesses] 5395 954
+[cpu.bus_clocks] 90343 0 90339 0
+[cpu.bus_accesses] 5944 1052
+[cpu.bus_clocks] 98357 0 98357 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177750 SP=000000 PC=011426 PSW=000200
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 5946 1052
+[cpu.bus_clocks] 98383 0 98383 0
+[cpu.bus_accesses] 6495 1150
+[cpu.bus_clocks] 108935 0 108935 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177750 SP=000000 PC=051426 PSW=000200
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 6497 1150
+[cpu.bus_clocks] 108955 0 108951 0
+[cpu.bus_accesses] 7046 1248
+[cpu.bus_clocks] 116863 0 116862 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177761 SP=000000 PC=012632 PSW=000200
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 7048 1248
+[cpu.bus_clocks] 116895 0 116895 0
+[cpu.bus_accesses] 7597 1346
+[cpu.bus_clocks] 127383 0 127382 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000100 R5=177761 SP=000000 PC=052632 PSW=000200
+[ram.value16] 2: 16386 16387
+[cpu.timeouts] 0
+[cpu.bus_accesses] 7599 1346
+[cpu.bus_clocks] 127403 0 127399 0
+[cpu.bus_accesses] 8132 1444
+[cpu.bus_clocks] 135039 0 135038 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000000 R5=177755 SP=000000 PC=014036 PSW=000200
+[ram.value16] 2: 16386 16905
+[cpu.timeouts] 0
+[cpu.bus_accesses] 8134 1444
+[cpu.bus_clocks] 135071 0 135071 0
+[cpu.bus_accesses] 8667 1542
+[cpu.bus_clocks] 145279 0 145278 0
+[cpu.registers] R0=040002 R1=040002 R2=040005 R3=161601 R4=000000 R5=177755 SP=000000 PC=054036 PSW=000200
+[ram.value16] 2: 16386 16905
+[cpu.timeouts] 0

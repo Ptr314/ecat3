@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Link the screenshot test main against a Qt 6 MinGW Ninja build.
+
+from pathlib import Path
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+def run(build, work, fixture):
+    subprocess.run(["cmake", "--build", build, "--target", "eCat3", "-j", "4"],
+                   check=True, timeout=900)
+    # Keep the application's resources, moc output and feature switches.
+    ninja = (build / "build.ninja").read_text(encoding="utf-8")
+    main = "CMakeFiles/eCat3.dir/main.cpp.obj"
+    compile_rule = ninja.split("build " + main + ": ", 1)[1].split("  OBJECT_DIR", 1)[0]
+    flags = []
+    for key in ("DEFINES", "FLAGS", "INCLUDES"):
+        flags.extend(shlex.split(compile_rule.split(key + " = ", 1)[1].splitlines()[0]))
+    source = Path(__file__).with_name("screenshot_tests.cpp").resolve()
+    obj, exe = work / "test.obj", work / "test.exe"
+    subprocess.run(["g++", *flags, "-c", source, "-o", obj], cwd=build,
+                   check=True, timeout=120)
+    link = ninja.split("build eCat3.exe: ", 1)[1]
+    objects = link.splitlines()[0].split(" |")[0].split(" ", 1)[1]
+    libs = link.split("LINK_LIBRARIES = ", 1)[1].splitlines()[0]
+    if main not in objects:
+        raise RuntimeError("Cannot locate the GUI entry point")
+    rsp = work / "link.rsp"
+    rsp.write_text(objects.replace(main, '"' + obj.as_posix() + '"') + " " + libs,
+                   encoding="utf-8")
+    subprocess.run(["g++", "@" + str(rsp), "-o", exe], cwd=build, check=True, timeout=120)
+
+    defaults = Path("deploy/.ecat.ini").read_bytes()
+    if b"screenshot=original" not in defaults:
+        raise RuntimeError("Missing screenshot setting")
+    for mode in ("original", "shown"):
+        print(mode, flush=True)
+        (work / "ecat.ini").write_bytes(defaults.replace(b"screenshot=original",
+                                                       b"screenshot=" + mode.encode()))
+        subprocess.run([exe, fixture], cwd="deploy", check=True, timeout=45,
+                       env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+
+
+if __name__ == "__main__":
+    if sys.platform != "win32" or len(sys.argv) not in (2, 3):
+        sys.exit("Usage on Windows: py tests/run_screenshot_tests.py <Qt 6 MinGW Ninja build> [machine file]")
+    with tempfile.TemporaryDirectory() as temp:
+        fixture = Path(sys.argv[2]) if len(sys.argv) == 3 else Path("tests/files/state-pk11.ecats.zip")
+        run(Path(sys.argv[1]).resolve(), Path(temp), fixture.resolve())

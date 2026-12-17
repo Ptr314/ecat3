@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: ВМ2 с ненулевым SEL и отдельным входом HALT для проверки пультовых векторов.
+@extends ../../tests/files/pk11-vm2-zero.ext
+@version SEL
+cpu:sel = 160000

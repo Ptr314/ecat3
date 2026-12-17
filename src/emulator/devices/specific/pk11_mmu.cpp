@@ -207,12 +207,17 @@ unsigned int PK11MMU::get_value(unsigned int address)
     m_last[2] = 8; m_last[3] = get_direct(address); m_last[4] = 0;
     return m_last[3];
 }
+unsigned int PK11MMU::get_direct_word(unsigned int address)
+{
+    if (is_register(address)) return reg(address);
+    return get_direct(address) | (get_direct(address + 1) << 8);
+}
 unsigned int PK11MMU::get_value_word(unsigned int address)
 {
     if (is_register(address)) return reg(address);
     ++m_reads;
     m_last[0] = address; m_last[1] = physical_address(address);
-    m_last[2] = 16; m_last[3] = get_direct(address) | (get_direct(address + 1) << 8); m_last[4] = 0;
+    m_last[2] = 16; m_last[3] = get_direct_word(address); m_last[4] = 0;
     return m_last[3];
 }
 void PK11MMU::write_register(unsigned int address, unsigned int value, unsigned int width)

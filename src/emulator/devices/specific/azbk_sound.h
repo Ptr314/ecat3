@@ -109,9 +109,6 @@ public:
     bool sound_stereo() override { return true; }
     bool sound_volatile() override { return false; }
 
-    // Для самопроверки: IMA ADPCM как у кодировщика MAXIOL
-    static void ima_decode(const uint8_t * data, size_t bytes, bool stereo, int16_t * out);
-
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
 

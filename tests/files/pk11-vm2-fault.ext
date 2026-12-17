@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: ВМ2 с пропусками в карте USER для проверки тайм-аутов в MFUS, MTUS и при чтении вектора.
+@extends ../../tests/files/pk11-cpu.ext
+@version fault
+-mapper:@memory[000000-177777] = ram
+mapper:@memory[000000-000007] = ram
+mapper:@memory[000012-003777] = ram[000012]
+mapper:@memory[004002-005777] = ram[004002]
+mapper:@memory[006002-007757] = ram[006002]
+mapper:@memory[007770-177777] = ram[007770]

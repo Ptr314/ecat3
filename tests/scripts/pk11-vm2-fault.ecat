@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: USER holes during MFUS, MTUS, vector fetch and repeated operand reads.
+# @timeout 15
+MACHINE "../tests/files/pk11-vm2-fault.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND halt-ram.set16(0,001000,000600,003000,000600)
+COMMAND halt-ram.set16(001000,012706,010000,012705,004000,012700,012345,021)
+COMMAND halt-ram.set16(003000,031)
+COMMAND halt-ram.set16(004000,077777)
+COMMAND control.set16(0,2)
+COMMAND control.set16(0,0)
+COMMAND cpu.until(001014)
+# MFUS and MTUS must change R5, preserve R0 and leave SP alone.
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.timeouts
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG halt-ram.value16(004000)
+LOG cpu.timeouts
+# START in USER. A timeout fetching vector 010 under T takes 004.
+COMMAND halt-ram.set16(003000,012700,001000,000032,012700,020,000034,010)
+COMMAND ram.set16(4,002200,0)
+COMMAND ram.set16(001000,010)
+COMMAND cpu.tstep(5)
+LOG cpu.registers
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.trap_vector
+LOG ram.value16(007770,007777)
+LOG cpu.timeouts
+# A successful instruction fetch clears the double timeout latch.
+COMMAND ram.set16(001000,005737,006000)
+COMMAND ram.set16(002200,005737,006000)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.setreg(SP,010000)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.trap_vector
+LOG cpu.timeouts
+# USER trap entry with a missing stack. The second fault takes HALT 174.
+COMMAND halt-ram.set16(174,003000,0600)
+COMMAND halt-ram.set16(003000,010)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.setreg(SP,007770)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.trap_vector
+COMMAND cpu.tstep(1)
+COMMAND ram.set16(001000,3)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.setreg(SP,007770)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.trap_vector
+COMMAND cpu.tstep(1)
+LOG cpu.halt_mode
+LOG cpu.pc
+EXIT

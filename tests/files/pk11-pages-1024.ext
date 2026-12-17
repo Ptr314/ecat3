@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Диагностика MMU ПК-11. Тестовая память в свободном окне 162000–173777, две пары М256.
+@extends ../../tests/files/pk11-mmu.ext
+@version pages-1024
+rom:fill = $A5
+probe : ram {
+    size = _5k
+    fill = 0
+}
+mapper:@memory[162000-173777] = probe

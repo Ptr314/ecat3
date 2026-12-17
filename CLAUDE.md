@@ -45,7 +45,7 @@ from a regression.
   runners skip a test whose `"../library/..."` file is missing. Never commit an image there, and never
   copy one into `tests/files/` or into a committed snapshot (`.ecats.zip` carries its media).
 - Options in `src/CMakeLists.txt`: `ENABLE_GUI` (ON; OFF means no Qt at all), `ENABLE_HEADLESS` (console
-  `eCat3-headless`, C++17 toolchain), `ENABLE_MCP`. A windowed build needs exactly one of `RENDERER_OPENGL`
+  `eCat3-headless`, C++17 toolchain), `ENABLE_SELFTEST` (defaults to the initial `ENABLE_HEADLESS`), `ENABLE_MCP`. A windowed build needs exactly one of `RENDERER_OPENGL`
   (Qt 6 only), `RENDERER_SDL2`, `RENDERER_QT`; Debug defaults to OpenGL on Qt 6, SDL2 on Qt 5.
 - `src/cmake-build-mcp` is headless + MCP (`-DENABLE_GUI=OFF -DENABLE_HEADLESS=ON -DENABLE_MCP=ON`).
 - **One core source list**: `src/emulator_sources.cmake`. A core file goes there and nowhere else;
@@ -92,7 +92,15 @@ from a regression.
 - `py tests/run_mcp_tests.py --exe <MCP build>` replays the suite through MCP. The lines after `MACHINE` in
   one `ecat_run` start at the machine's first clock, so a replay matches the plain run; `# @nomcp <reason>`
   only for a script that still cannot repeat there.
-- `eCat3-headless --selftest` checks extension, state, zip and timing invariants.
+- Run every machine-specific test in `tests/scripts/*.ecat` with the existing language.
+  If needed, load a purpose-written guest program or firmware and check memory or the screen.
+  Document any internal observations that cannot be reproduced. Reserve `tests/selftest/`
+  for machine-independent checks that require direct access to C++ internals.
+  `tests/run_tests.py` runs `check_deploy.py` and `check_tables.py` before the scripts.
+  For public CLI and snapshot checks use `tests/check_headless.py --exe <headless>`.
+  CTest runs all four checks when both console targets and Python 3 are enabled.
+- Build the separate `eCat3-selftest` target and run it in `deploy/` or with `--workdir deploy`.
+  Keep C++ self-tests and vectors in `tests/selftest/` and the console frontend in `src/headless/`.
 
 ## Scripts (`.ecat`, `docs/SCRIPTING.md`)
 
@@ -210,8 +218,8 @@ from a regression.
 `vm*_timing_table.inc` are **generated**: edit `tools/bk-timing` (ВМ1), `tools/vm2-timing`, `tools/vm3-timing`,
 not the `.inc`. A memory answers through the `bus-timing`/`WaitSource` device its `bus_timing` (or `wait`)
 parameter names. Every device the processor can see answering must name one, and on the БК0011М that
-includes the `page-mapper` windows, since `MemoryMapper::last_device` is the window. `tests/scripts/timing-*` and `--selftest` hold the
-measured numbers of real machines. Read `docs/dev/cpu-timing.md` before touching any of it.
+includes the `page-mapper` windows, since `MemoryMapper::last_device` is the window. `tests/scripts/timing-*`
+checks the measured numbers of real machines. Read `docs/dev/cpu-timing.md` before touching any of it.
 
 ## Git
 

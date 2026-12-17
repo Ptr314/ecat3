@@ -1,0 +1,133 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+; Part of the eCat3 project: https://github.com/Ptr314/ecat3
+; Description: PK-11 D61 wrap, D59 sector and D62 format/write/read through the real VM2 bus.
+
+BUF = 161040
+SDH = 161054
+CSR = 161056
+MSR = 161070
+FD  = 161072
+CNT = 161076
+        . = 0
+        .WORD 1000,600
+        . = 1000
+        MOV #57000,SP
+        CLR R2
+        MOV #22,@#SDH           ; FD0, motor on
+        MOV #20,@#CNT
+        CLR @#CNT
+        MOV #4000,R1
+FILL:   MOV R1,R0
+        SWAB R0
+        ADD R1,R0               ; distinct tags in all eight 256-byte halves
+        MOV R0,@#BUF
+        SOB R1,FILL
+        TST @#CSR               ; switch to CPU reads, without rewinding
+        MOV #4000,R1
+CHECK:  MOV R1,R0
+        SWAB R0
+        ADD R1,R0
+        CMPB R0,@#BUF
+        BEQ NEXT
+        INC R2
+NEXT:   SOB R1,CHECK
+        MOV R2,@#40000
+        MOV #12345,@#40002
+
+        MOV #3,@#CNT            ; page 3, TC after 512 bytes
+        MOV #105,@#FD           ; WRITE DATA
+        JSR PC,ARGS
+WRITTEN:BR WRITTEN
+        . = 1200
+        MOV #40010,R4
+        JSR PC,RESULT
+        TST @#SDH               ; clear page 3, then request READ DATA
+        MOV #3,@#CNT
+        MOV #1000,R1
+ZERO:   CLR @#BUF
+        SOB R1,ZERO
+        MOV #3,@#CNT
+        MOV #106,@#FD
+        JSR PC,ARGS
+READ:   BR READ
+        . = 1400
+        MOV #40030,R4
+        JSR PC,RESULT
+        TST @#CSR
+        MOV #3,@#CNT
+        MOV #1000,R1
+        CLR R2
+CHECKF: MOV R1,R0
+        SWAB R0
+        ADD R1,R0
+        CMPB R0,@#BUF
+        BEQ NEXTF
+        INC R2
+NEXTF:  SOB R1,CHECKF
+        MOV R2,@#40004
+        MOV #23456,@#40006
+FDEND:  BR FDEND
+
+        . = 1600
+ARGS:   CLR @#FD                ; unit, C, H, R, N, EOT, GPL, DTL
+        CLR @#FD
+        CLR @#FD
+        MOV #1,@#FD
+        MOV #2,@#FD
+        MOV #37,@#FD
+        MOV #5,@#FD
+        MOV #377,@#FD
+        RTS PC
+RESULT: MOV @#MSR,(R4)+
+        MOV #7,R3
+DRAIN:  MOV @#FD,(R4)+
+        SOB R3,DRAIN
+        RTS PC
+
+        . = 2000
+        MOV #50,@#SDH           ; HD, format two slots, second ID = 377
+        MOV #3,@#CNT
+        CLR @#BUF
+        MOV #45,@#BUF
+        CLR @#BUF
+        MOV #377,@#BUF
+        MOV #2,@#161044
+        MOV #20,@#161046
+        MOV #2,@#CNT
+        MOV #120,@#CSR
+FORMAT: BR FORMAT
+        . = 2200
+        MOV @#CSR,@#40050
+        MOV #50,@#SDH
+        MOV #3,@#CNT
+        MOV #1000,R1
+WRITEH: MOV R1,@#BUF
+        SOB R1,WRITEH
+        MOV #377,@#161046
+        MOV #2,@#CNT
+        MOV #60,@#CSR
+WRITE:  BR WRITE
+        . = 2400
+        MOV @#CSR,@#40052
+        TST @#SDH
+        MOV #3,@#CNT
+        MOV #1000,R1
+ZEROH:  CLR @#BUF
+        SOB R1,ZEROH
+        MOV #3,@#CNT
+        MOV #40,@#CSR
+READH:  BR READH
+        . = 2600
+        MOV @#CSR,@#40054
+        MOV #3,@#CNT
+        MOV #1000,R1
+        CLR R2
+CHECKH: CMPB R1,@#BUF
+        BEQ NEXTH
+        INC R2
+NEXTH:  SOB R1,CHECKH
+        MOV R2,@#40056
+        MOV #34567,@#40060
+HDEND:  BR HDEND
+        .END

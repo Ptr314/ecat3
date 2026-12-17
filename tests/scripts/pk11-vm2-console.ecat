@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 console aliases, normalization, MFUS/MTUS with two maps.
+# @timeout 10
+MACHINE "../tests/files/pk11-cpu.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND halt-ram.set16(0,001000,000600)
+# WCPC/WCPS and all RCPC/RCPS aliases, with distinct shadow and R0.
+COMMAND halt-ram.set16(001000,012706,010000,012700,01234,032,012700,025,034,012700,05670)
+COMMAND halt-ram.set16(001024,022,023,024,025,026,027)
+COMMAND control.set16(0,2)
+COMMAND control.set16(0,0)
+COMMAND cpu.until(001024)
+LOG cpu.cpc
+LOG cpu.cpsw
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# Each write must replace the previous shadow.
+COMMAND halt-ram.set16(001040,032,033,034,035,036,037)
+COMMAND cpu.setreg(R0,05672)
+COMMAND cpu.tstep(1)
+LOG cpu.cpc
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.cpc
+COMMAND cpu.setreg(R0,05672)
+COMMAND cpu.tstep(1)
+LOG cpu.cpsw
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.cpsw
+COMMAND cpu.setreg(R0,05672)
+COMMAND cpu.tstep(1)
+LOG cpu.cpsw
+COMMAND cpu.setreg(R0,05670)
+COMMAND cpu.tstep(1)
+LOG cpu.cpsw
+# Normalize 0200, 0100, zero (sign extension, Z).
+COMMAND halt-ram.set16(001054,030,030,030,021,031)
+COMMAND cpu.setreg(R2,0200)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.setreg(R2,0100)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.setreg(R2,0)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# MFUS and MTUS address only USER RAM and adjust R5.
+COMMAND ram.set16(004000,065432)
+COMMAND halt-ram.set16(004000,077777)
+COMMAND cpu.setreg(R5,004000)
+COMMAND cpu.setreg(R0,012345)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+COMMAND cpu.setreg(R0,012345)
+COMMAND cpu.tstep(1)
+LOG ram.value16(004000)
+LOG halt-ram.value16(004000)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.timeouts
+EXIT

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: МС7007 и датчики ВВ79. ВМ2 считывает все восемь строк матрицы через регистр данных.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version D25
+-keyboard
+keyboard : ms7007 {
+    keys = pk11.keys
+    ~sl = d25.sl
+}
+d25 : i8279 {
+    ~rl = keyboard.rl
+    clock = 1/4
+}
+@before mapper:@memory[000000-177777]
+mapper:@memory[161064-161064] = d25[0]
+mapper:@memory[161066-161066] = d25[1]

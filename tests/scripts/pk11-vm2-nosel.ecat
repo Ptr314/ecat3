@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 without SEL uses the stacked USER 004 path.
+MACHINE "../tests/files/pk11-synthetic.cfg"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND ram.set16(4,002200,0)
+COMMAND ram.set16(001000,0)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.setreg(SP,010000)
+COMMAND cpu.setreg(PSW,0)
+COMMAND cpu.tstep(1)
+LOG cpu.sel_present
+LOG cpu.halt_mode
+LOG cpu.registers
+LOG ram.value16(007774,007777)
+EXIT

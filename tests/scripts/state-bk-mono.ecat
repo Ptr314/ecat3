@@ -28,4 +28,14 @@ PRINT "=== После переключения в цвет ==="
 LOG display.color
 LOG display.resolution
 
+COMMAND cpu.stop()
+SCREEN "../results/state-bk-mono-color.png"
+COMMAND cpu.run()
+COMMAND display.option(_1,_1)
+WAIT _100
+PRINT "=== Возврат в монохромный режим ==="
+LOG display.color
+LOG display.resolution
+COMMAND cpu.stop()
+SCREEN "../results/state-bk-mono-back.png"
 EXIT

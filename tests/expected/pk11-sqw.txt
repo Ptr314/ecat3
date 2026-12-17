@@ -1,0 +1,52 @@
+[rtc.sqw_edges] 0
+[rtc.sqw_edges] 0
+[rtc.sqw_edges] 0
+[rtc.sqw_edges] 256
+[rtc.sqw_edges] 256
+[rtc.sqw_edges] 384
+[rtc.sqw_edges] 384
+[rtc.sqw_edges] 8576
+[rtc.sqw_edges] 8576
+[rtc.sqw_edges] 12672
+[rtc.sqw_edges] 12672
+[rtc.sqw_edges] 14720
+[rtc.sqw_edges] 14720
+[rtc.sqw_edges] 15744
+[rtc.sqw_edges] 15744
+[rtc.sqw_edges] 16256
+[rtc.sqw_edges] 16256
+[rtc.sqw_edges] 16512
+[rtc.sqw_edges] 16512
+[rtc.sqw_edges] 16640
+[rtc.sqw_edges] 16640
+[rtc.sqw_edges] 16704
+[rtc.sqw_edges] 16704
+[rtc.sqw_edges] 16736
+[rtc.sqw_edges] 16736
+[rtc.sqw_edges] 16752
+[rtc.sqw_edges] 16752
+[rtc.sqw_edges] 16760
+[rtc.sqw_edges] 16760
+[rtc.sqw_edges] 16764
+[rtc.sqw_edges] 16764
+[rtc.sqw_edges] 16766
+[ram.value16] 2560: 16 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0
+[rtc.time] 16 0 0 0 0 0 6 1 1 88
+[rtc.control] 47 14 0 0
+[rtc.reads] 32
+[rtc.writes] 48
+[cpu.timeouts] 0
+[rtc.sqw_edges] 16766
+[rtc.sqw_edges] 16830
+[rtc.time] 59 0 59 0 23 0 6 28 2 88
+[mapper.value16] 58124: 192
+[rtc.control] 42 206 192 0
+[rtc.control] 42 206 0 0
+[rtc.sqw_edges] 16894
+[rtc.time] 0 0 0 0 0 0 7 29 2 88
+[rtc.control] 42 78 240 0
+[ram.value16] 2624: 192 0 240 0
+[rtc.sqw_edges] 16894
+[rtc.time] 1 0 0 0 0 0 7 29 2 88
+[rtc.control] 42 6 80 0
+[cpu.timeouts] 0

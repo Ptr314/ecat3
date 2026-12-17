@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 guest strobes, literal and live inputs, transparent latches and 8279 clears.
+MACHINE "../tests/files/pk11-pins.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+LOG tied.active_map
+LOG tied.halt_req
+LOG tied.virq_req
+LOG tied.pb
+# Constants and live inputs after cold and soft reset.
+LOG bank.value
+LOG buf.value
+LOG level.input
+LOG edge.value
+LOG flip.input
+LOG port.value
+COMMAND stim.set(0,4)
+LOG port.value
+COMMAND port.set(0,012)
+LOG port.value
+RESET soft
+COMMAND cpu.pause()
+LOG bank.value
+LOG buf.value
+LOG level.input
+LOG edge.value
+LOG flip.input
+LOG port.value
+COMMAND stim.set(0,4)
+LOG port.value
+COMMAND port.set(0,012)
+LOG port.value
+
+# Buffer, positive and negative latch. No artificial clock edge on reset.
+LOG mid0.value
+LOG neg0.value
+LOG pos0.value
+LOG mid1.value
+LOG neg1.value
+LOG pos1.value
+LOG mid2.value
+LOG neg2.value
+LOG pos2.value
+COMMAND ctl.set(0,0)
+LOG neg0.value
+LOG pos0.value
+LOG neg1.value
+LOG pos1.value
+LOG neg2.value
+LOG pos2.value
+COMMAND ctl.set(0,1)
+LOG pos0.value
+LOG pos1.value
+LOG pos2.value
+
+COMMAND ack.set(0,1)
+COMMAND stim.set(0,1)
+LOG pass0.value
+LOG hold0.value
+LOG gate0.value
+LOG ff0.value
+COMMAND ack.set(0,0)
+LOG gate0.value
+COMMAND ack.set(0,1)
+COMMAND stim.set(0,0)
+LOG gate0.value
+LOG pass0.value
+LOG ff0.value
+
+COMMAND ack.set(0,0)
+COMMAND stim.set(0,1)
+LOG pass1.value
+LOG hold1.value
+LOG gate1.value
+LOG ff1.value
+COMMAND ack.set(0,1)
+LOG gate1.value
+COMMAND ack.set(0,0)
+COMMAND stim.set(0,0)
+LOG gate1.value
+LOG pass1.value
+LOG ff1.value
+
+# Real MOV transactions. Read PC, drive CH as output, then read as input.
+COMMAND ram.set16(001000,013700,161024,013701,161034)
+COMMAND ram.set16(001010,012737,0223,161026,012737,0120,161024)
+COMMAND ram.set16(001024,012737,0223,161036,012737,0120,161034)
+COMMAND ram.set16(001040,012737,0233,161026,012737,0233,161036)
+COMMAND ram.set16(001054,013702,161024,013703,161034)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.until(001040)
+LOG whole.interfaces
+LOG pins.interfaces
+COMMAND cpu.tstep(4)
+LOG cpu.registers
+# Port A, port C and both BSR directions.
+COMMAND ram.set16(001100,012737,0212,161016,012737,0340,161010,012737,015,161014)
+COMMAND ram.set16(001122,012737,0,161016,013704,161010,013705,161014)
+COMMAND ram.set16(001140,012737,1,161016,013700,161014)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_8)
+LOG cpu.registers
+# Sensor row 5. CF and CA both clear the read address.
+COMMAND ram.set16(001200,012737,014,161042,012737,050,161042,012737,0105,161042,010037,161042)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.setreg(R0,0302)
+COMMAND cpu.tstep(3)
+LOG sensor.sensor
+COMMAND cpu.tstep(1)
+LOG sensor.sensor
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.setreg(R0,0301)
+COMMAND cpu.tstep(3)
+LOG sensor.sensor
+COMMAND cpu.tstep(1)
+LOG sensor.sensor
+LOG cpu.timeouts
+EXIT

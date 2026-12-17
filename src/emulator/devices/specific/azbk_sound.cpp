@@ -127,20 +127,6 @@ int32_t AZBKSound::ima_step(int32_t &pred, int32_t &index, unsigned int nibble)
     return pred;
 }
 
-void AZBKSound::ima_decode(const uint8_t * data, size_t bytes, bool stereo, int16_t * out)
-{
-    int32_t pred[2] = { 0, 0 }, index[2] = { 0, 0 };
-    for (size_t i = 0; i < bytes; i++) {
-        if (stereo) {
-            *out++ = (int16_t)ima_step(pred[0], index[0], data[i] & 15);
-            *out++ = (int16_t)ima_step(pred[1], index[1], data[i] >> 4);
-        } else {
-            *out++ = (int16_t)ima_step(pred[0], index[0], data[i] & 15);
-            *out++ = (int16_t)ima_step(pred[0], index[0], data[i] >> 4);
-        }
-    }
-}
-
 //------------------------------------------------------------------ DMA ---
 
 uint8_t AZBKSound::dma_byte(uint32_t offset) const

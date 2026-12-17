@@ -40,7 +40,11 @@ LOG ram.value(000000,000005)
 LOG cpu.timeouts
 # Debug peeks must leave strobes and last access unchanged.
 LOG mmu.reads
+LOG mmu.last
 LOG mapper.value(060002,060003)
+LOG mapper.value16(060002,060003)
+LOG mmu.value16(060002,060003)
+LOG mmu.last
 LOG mmu.physical(000002,000003)
 LOG mmu.reads
 EXIT

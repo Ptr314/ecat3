@@ -1,0 +1,806 @@
+[mapper.value] 57901: 0
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 1
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 2
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 3
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 4
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 5
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 6
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 7
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 8
+[storage.selection] 2 0 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 9
+[storage.selection] 2 1 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 10
+[storage.selection] 2 2 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 11
+[storage.selection] 2 3 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 12
+[storage.selection] 2 4 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 13
+[storage.selection] 2 5 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 14
+[storage.selection] 2 6 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 15
+[storage.selection] 2 7 0 0 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 16
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 17
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 18
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 19
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 20
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 21
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 22
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 23
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 24
+[storage.selection] 2 0 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 25
+[storage.selection] 2 1 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 26
+[storage.selection] 2 2 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 27
+[storage.selection] 2 3 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 28
+[storage.selection] 2 4 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 29
+[storage.selection] 2 5 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 30
+[storage.selection] 2 6 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 31
+[storage.selection] 2 7 0 1 256 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 32
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 33
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 34
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 35
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 36
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 37
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 38
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 39
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 40
+[storage.selection] 2 0 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 41
+[storage.selection] 2 1 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 42
+[storage.selection] 2 2 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 43
+[storage.selection] 2 3 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 44
+[storage.selection] 2 4 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 45
+[storage.selection] 2 5 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 46
+[storage.selection] 2 6 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 47
+[storage.selection] 2 7 0 0 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 48
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 49
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 50
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 51
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 52
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 53
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 54
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 55
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 56
+[storage.selection] 2 0 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 57
+[storage.selection] 2 1 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 58
+[storage.selection] 2 2 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 59
+[storage.selection] 2 3 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 60
+[storage.selection] 2 4 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 61
+[storage.selection] 2 5 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 62
+[storage.selection] 2 6 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 63
+[storage.selection] 2 7 0 1 512 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 64
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 65
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 66
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 67
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 68
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 69
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 70
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 71
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 72
+[storage.selection] 2 0 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 73
+[storage.selection] 2 1 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 74
+[storage.selection] 2 2 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 75
+[storage.selection] 2 3 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 76
+[storage.selection] 2 4 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 77
+[storage.selection] 2 5 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 78
+[storage.selection] 2 6 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 79
+[storage.selection] 2 7 0 0 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 80
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 81
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 82
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 83
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 84
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 85
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 86
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 87
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 88
+[storage.selection] 2 0 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 89
+[storage.selection] 2 1 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 90
+[storage.selection] 2 2 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 91
+[storage.selection] 2 3 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 92
+[storage.selection] 2 4 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 93
+[storage.selection] 2 5 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 94
+[storage.selection] 2 6 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 95
+[storage.selection] 2 7 0 1 1024 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 96
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 97
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 98
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 99
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 100
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 101
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 102
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 103
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 104
+[storage.selection] 2 0 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 105
+[storage.selection] 2 1 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 106
+[storage.selection] 2 2 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 107
+[storage.selection] 2 3 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 108
+[storage.selection] 2 4 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 109
+[storage.selection] 2 5 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 110
+[storage.selection] 2 6 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 111
+[storage.selection] 2 7 0 0 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 112
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 113
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 114
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 115
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 116
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 117
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 118
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 119
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 120
+[storage.selection] 2 0 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 121
+[storage.selection] 2 1 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 122
+[storage.selection] 2 2 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 123
+[storage.selection] 2 3 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 124
+[storage.selection] 2 4 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 125
+[storage.selection] 2 5 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 126
+[storage.selection] 2 6 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 127
+[storage.selection] 2 7 0 1 128 0
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 128
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 129
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 130
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 131
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 132
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 133
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 134
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 135
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 136
+[storage.selection] 2 0 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 137
+[storage.selection] 2 1 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 138
+[storage.selection] 2 2 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 139
+[storage.selection] 2 3 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 140
+[storage.selection] 2 4 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 141
+[storage.selection] 2 5 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 142
+[storage.selection] 2 6 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 143
+[storage.selection] 2 7 0 0 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 144
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 145
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 146
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 147
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 148
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 149
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 150
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 151
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 152
+[storage.selection] 2 0 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 153
+[storage.selection] 2 1 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 154
+[storage.selection] 2 2 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 155
+[storage.selection] 2 3 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 156
+[storage.selection] 2 4 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 157
+[storage.selection] 2 5 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 158
+[storage.selection] 2 6 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 159
+[storage.selection] 2 7 0 1 256 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 160
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 161
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 162
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 163
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 164
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 165
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 166
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 167
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 168
+[storage.selection] 2 0 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 169
+[storage.selection] 2 1 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 170
+[storage.selection] 2 2 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 171
+[storage.selection] 2 3 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 172
+[storage.selection] 2 4 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 173
+[storage.selection] 2 5 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 174
+[storage.selection] 2 6 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 175
+[storage.selection] 2 7 0 0 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 176
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 177
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 178
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 179
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 180
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 181
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 182
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 183
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 184
+[storage.selection] 2 0 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 185
+[storage.selection] 2 1 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 186
+[storage.selection] 2 2 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 187
+[storage.selection] 2 3 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 188
+[storage.selection] 2 4 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 189
+[storage.selection] 2 5 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 190
+[storage.selection] 2 6 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 191
+[storage.selection] 2 7 0 1 512 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 192
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 193
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 194
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 195
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 196
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 197
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 198
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 199
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 200
+[storage.selection] 2 0 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 201
+[storage.selection] 2 1 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 202
+[storage.selection] 2 2 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 203
+[storage.selection] 2 3 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 204
+[storage.selection] 2 4 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 205
+[storage.selection] 2 5 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 206
+[storage.selection] 2 6 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 207
+[storage.selection] 2 7 0 0 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 208
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 209
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 210
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 211
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 212
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 213
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 214
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 215
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 216
+[storage.selection] 2 0 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 217
+[storage.selection] 2 1 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 218
+[storage.selection] 2 2 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 219
+[storage.selection] 2 3 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 220
+[storage.selection] 2 4 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 221
+[storage.selection] 2 5 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 222
+[storage.selection] 2 6 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 223
+[storage.selection] 2 7 0 1 1024 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 224
+[storage.selection] 0 0 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 225
+[storage.selection] 0 1 0 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 226
+[storage.selection] 0 0 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=01
+[mapper.value] 57901: 227
+[storage.selection] 0 1 1 0 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=01
+[mapper.value] 57901: 228
+[storage.selection] 1 0 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 229
+[storage.selection] 1 1 0 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 230
+[storage.selection] 1 0 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=01
+[mapper.value] 57901: 231
+[storage.selection] 1 1 1 0 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=01
+[mapper.value] 57901: 232
+[storage.selection] 2 0 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 233
+[storage.selection] 2 1 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 234
+[storage.selection] 2 2 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 235
+[storage.selection] 2 3 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 236
+[storage.selection] 2 4 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 237
+[storage.selection] 2 5 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 238
+[storage.selection] 2 6 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=01
+[mapper.value] 57901: 239
+[storage.selection] 2 7 0 0 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=01
+[mapper.value] 57901: 240
+[storage.selection] 0 0 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 241
+[storage.selection] 0 1 0 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 242
+[storage.selection] 0 0 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=01, motor_on=00
+[mapper.value] 57901: 243
+[storage.selection] 0 1 1 1 0 0
+[storage.interfaces] irq=00, select=00, side=00, motor_on=00
+[mapper.value] 57901: 244
+[storage.selection] 1 0 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 245
+[storage.selection] 1 1 0 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 246
+[storage.selection] 1 0 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=01, motor_on=00
+[mapper.value] 57901: 247
+[storage.selection] 1 1 1 1 0 0
+[storage.interfaces] irq=00, select=01, side=00, motor_on=00
+[mapper.value] 57901: 248
+[storage.selection] 2 0 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 249
+[storage.selection] 2 1 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 250
+[storage.selection] 2 2 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 251
+[storage.selection] 2 3 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 252
+[storage.selection] 2 4 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 253
+[storage.selection] 2 5 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[mapper.value] 57901: 254
+[storage.selection] 2 6 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=01, motor_on=00
+[mapper.value] 57901: 255
+[storage.selection] 2 7 0 1 128 1
+[storage.interfaces] irq=00, select=02, side=00, motor_on=00
+[storage.buffer_dir] 0
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=177777 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001122 PSW=000344
+[storage.buffer_pos] 1025
+[storage.buffer_dir] 0
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=177777 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001122 PSW=000344
+[storage.buffer_pos] 1025
+[storage.buffer_dir] 1
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001124 PSW=000350
+[storage.buffer_pos] 1025
+[storage.buffer_dir] 1
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=000000 R2=000056 R3=000000 R4=000000 R5=000000 SP=000000 PC=001124 PSW=000350
+[storage.buffer_pos] 1025
+[storage.buffer_dir] 0
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001122 PSW=000344
+[storage.buffer_pos] 1025
+[storage.buffer_dir] 0
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001122 PSW=000344
+[storage.buffer_pos] 1025
+[storage.buffer_dir] 1
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001124 PSW=000350
+[storage.buffer_pos] 1025
+[storage.buffer_dir] 1
+[storage.buffer_pos] 1024
+[cpu.registers] R0=000000 R1=000000 R2=000056 R3=000000 R4=000000 R5=000000 SP=000000 PC=001124 PSW=000350
+[storage.buffer_pos] 1025
+[storage.tc] 0
+[storage.buffer_pos] 0
+[storage.buffer_pos] 384
+[storage.buffer_pos] 384
+[storage.buffer_pos] 512
+[cpu.timeouts] 0

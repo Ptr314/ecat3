@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: 8080 interrupt acknowledge, nested Poll, OCW2 and OCW3 on the VM2 bus.
+MACHINE "../tests/files/pk11-pins.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# INTA, ICW1=D6h, ICW2=0Bh. IR1 wins and blocks IR4.
+COMMAND ram.set16(001000,012737,$D6,161000,012737,$0B,161002)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(2)
+COMMAND stim.set(0,2)
+COMMAND ack.set(0,1)
+LOG pic.interfaces
+LOG pic.isr
+LOG pic.poll_reads
+COMMAND stim.set(0,022)
+COMMAND ack.set(0,0)
+COMMAND ack.set(0,1)
+LOG pic.irr
+LOG pic.isr
+# Poll and nested priorities. EOI 141 clears only IR1.
+COMMAND ack.set(0,0)
+COMMAND stim.set(0,0)
+COMMAND ram.set16(001100,012737,022,161000,012737,0,161002)
+COMMAND ram.set16(001114,012737,014,161000,013700,161000,012737,014,161000,013701,161000)
+COMMAND ram.set16(001140,012737,0141,161000,012737,014,161000,013702,161000)
+COMMAND ram.set16(001160,012737,0144,161000,012737,014,161000,013703,161000)
+COMMAND ram.set16(001200,012737,013,161000,113704,161000,012737,012,161000,113705,161000)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(2)
+COMMAND stim.set(0,020)
+COMMAND cpu.tstep(2)
+LOG pic.isr
+COMMAND stim.set(0,022)
+COMMAND cpu.tstep(2)
+LOG pic.isr
+COMMAND cpu.tstep(1)
+LOG pic.isr
+COMMAND cpu.tstep(5)
+LOG cpu.registers
+LOG pic.isr
+LOG pic.irr
+COMMAND stim.set(0,022)
+LOG pic.irr
+# Poll once more with both levels held, then re-arm on a real edge.
+COMMAND ram.set16(001300,012737,014,161000,013703,161000)
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+COMMAND cpu.setreg(PC,001200)
+COMMAND stim.set(0,0)
+COMMAND stim.set(0,022)
+COMMAND cpu.tstep(4)
+LOG cpu.registers
+# Mask both requests. IRR retains both and Poll must return zero.
+COMMAND ram.set16(001400,012737,0377,161002,012737,014,161000,013700,161000)
+COMMAND ram.set16(001420,005037,161002,012737,014,161000,013701,161000)
+COMMAND ram.set16(001436,012737,014,161000,013702,161000,012737,040,161000)
+COMMAND ram.set16(001456,012737,014,161000,013703,161000)
+COMMAND stim.set(0,0)
+COMMAND pic.set(0,022)
+COMMAND pic.set(1,0)
+COMMAND pic.set(1,0)
+LOG pic.irr
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.tstep(1)
+COMMAND stim.set(0,022)
+COMMAND cpu.tstep(2)
+LOG pic.irr
+LOG cpu.registers
+COMMAND cpu.tstep(3)
+LOG pic.irr
+LOG pic.isr
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG pic.isr
+LOG cpu.timeouts
+EXIT

@@ -30,14 +30,16 @@ project(eCat3 VERSION ${ECAT_VERSION_NUMBER} LANGUAGES C CXX)
 option(ENABLE_GUI      "Build the windowed executable" ON)
 option(ENABLE_HEADLESS "Build the console executable without a GUI" OFF)
 
-if(NOT ENABLE_GUI AND NOT ENABLE_HEADLESS)
-    message(FATAL_ERROR "Nothing to build: enable ENABLE_GUI, ENABLE_HEADLESS or both")
+option(ENABLE_SELFTEST "Build the standalone emulator checks" ${ENABLE_HEADLESS})
+
+if(NOT ENABLE_GUI AND NOT ENABLE_HEADLESS AND NOT ENABLE_SELFTEST)
+    message(FATAL_ERROR "Nothing to build: enable ENABLE_GUI, ENABLE_HEADLESS or ENABLE_SELFTEST")
 endif()
 
-if(ENABLE_HEADLESS AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+if((ENABLE_HEADLESS OR ENABLE_SELFTEST) AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
                    AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "9")
     # It needs <filesystem> for the ini backend and std::thread for the timing
-    message(FATAL_ERROR "ENABLE_HEADLESS requires a C++17 toolchain, this one is too old")
+    message(FATAL_ERROR "The console targets require a C++17 toolchain, this one is too old")
 endif()
 
 if(ENABLE_GUI)
@@ -255,11 +257,6 @@ set(GUI_SOURCES
     tests/i8080.asm
 
     ${MCP_GUI_FILES}
-)
-
-set(HEADLESS_SOURCES
-    headless/headless_main.cpp
-    headless/renderer_null.h headless/renderer_null.cpp
 )
 
 set(PROJECT_SOURCES ${EMULATOR_SOURCES} ${GUI_SOURCES})
@@ -514,68 +511,89 @@ if(ENABLE_GUI)
     endif()
 endif()
 
-# The console executable. Same emulator, no Qt: a console subsystem binary on
-# Windows, so it has a terminal to print to, and a null renderer that keeps the
-# frame in memory. Screenshots and the whole .ecat vocabulary work as usual.
-if(ENABLE_HEADLESS)
-    set(HEADLESS_TARGET ${PROJECT_NAME}-headless)
-
-    add_executable(${HEADLESS_TARGET}
-        ${EMULATOR_SOURCES}
-        ${HEADLESS_SOURCES}
+# The two console programs share the same Qt-free objects, including the
+# in-memory renderer. Only the frontend needs the optional MCP server.
+if(ENABLE_HEADLESS OR ENABLE_SELFTEST)
+    set(CMAKE_AUTOMOC OFF)
+    set(CMAKE_AUTOUIC OFF)
+    set(CMAKE_AUTORCC OFF)
+    add_library(ecat_console_core OBJECT
+        ${ECAT_CORE_SOURCES}
+        headless/renderer_null.h headless/renderer_null.cpp
     )
 
-    target_compile_features(${HEADLESS_TARGET} PRIVATE cxx_std_17)
+    target_compile_features(ecat_console_core PUBLIC cxx_std_17)
 
-    target_include_directories(${HEADLESS_TARGET} PUBLIC
+    target_include_directories(ecat_console_core PUBLIC
         ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/libs/dsk_tools/include/
     )
 
-    target_link_libraries(${HEADLESS_TARGET} PRIVATE dsk_tools_core)
+    target_link_libraries(ecat_console_core PUBLIC dsk_tools_core)
 
     if(WIN32)
-        target_link_libraries(${HEADLESS_TARGET} PRIVATE winmm)
+        target_link_libraries(ecat_console_core PUBLIC winmm)
     endif()
 
     # std::thread and std::mutex, never the Qt ones: there is no Qt here
-    target_compile_definitions(${HEADLESS_TARGET} PRIVATE FORCE_STD_THREADING USE_MINI_INI)
+    target_compile_definitions(ecat_console_core PUBLIC FORCE_STD_THREADING USE_MINI_INI)
 
     # The flags Qt puts on the windowed target for MSVC. Without -permissive-
     # the core does not compile (it spells && and || as "and" and "or"), and
     # without -utf-8 the Cyrillic string literals are read in the ANSI codepage
     if(MSVC)
-        target_compile_options(${HEADLESS_TARGET} PRIVATE -Zc:__cplusplus -permissive- -utf-8)
+        target_compile_options(ecat_console_core PUBLIC -Zc:__cplusplus -permissive- -utf-8)
     endif()
 
     if(USE_SDL_AUDIO)
-        target_link_libraries(${HEADLESS_TARGET} PRIVATE ${SDL2_LIBRARIES})
+        target_link_libraries(ecat_console_core PUBLIC ${SDL2_LIBRARIES})
     else()
         if(WIN32)
-            target_link_libraries(${HEADLESS_TARGET} PRIVATE winmm ole32)
+            target_link_libraries(ecat_console_core PUBLIC ole32)
         elseif(APPLE)
             find_library(COREAUDIO_FRAMEWORK CoreAudio)
             find_library(AUDIOUNIT_FRAMEWORK AudioUnit)
             find_library(COREFOUNDATION_FRAMEWORK CoreFoundation)
-            target_link_libraries(${HEADLESS_TARGET} PRIVATE
+            target_link_libraries(ecat_console_core PUBLIC
                 ${COREAUDIO_FRAMEWORK}
                 ${AUDIOUNIT_FRAMEWORK}
                 ${COREFOUNDATION_FRAMEWORK}
             )
         else()
-            target_link_libraries(${HEADLESS_TARGET} PRIVATE pthread m dl)
+            target_link_libraries(ecat_console_core PUBLIC pthread m dl)
         endif()
     endif()
+endif()
 
-    set_target_properties(${HEADLESS_TARGET} PROPERTIES
-        WIN32_EXECUTABLE FALSE
-        MACOSX_BUNDLE FALSE
-    )
+if(ENABLE_HEADLESS)
+    add_executable(${PROJECT_NAME}-headless headless/headless_main.cpp ${MCP_FILES})
+    target_link_libraries(${PROJECT_NAME}-headless PRIVATE ecat_console_core)
+    set_target_properties(${PROJECT_NAME}-headless PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
+    install(TARGETS ${PROJECT_NAME}-headless RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
-    install(TARGETS ${HEADLESS_TARGET}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
+if(ENABLE_SELFTEST)
+    enable_testing()
+    add_executable(${PROJECT_NAME}-selftest ../tests/selftest/selftest_main.cpp)
+    target_link_libraries(${PROJECT_NAME}-selftest PRIVATE ecat_console_core)
+    set_target_properties(${PROJECT_NAME}-selftest PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
+    add_test(NAME selftest COMMAND ${PROJECT_NAME}-selftest
+             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../deploy")
+    set_tests_properties(selftest PROPERTIES TIMEOUT 180)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME check_deploy COMMAND "${Python3_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/check_deploy.py")
+        add_test(NAME check_tables COMMAND "${Python3_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/check_tables.py")
+        if(ENABLE_HEADLESS)
+            add_test(NAME check_headless COMMAND "${Python3_EXECUTABLE}" -B
+                     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/check_headless.py"
+                     --exe "$<TARGET_FILE:${PROJECT_NAME}-headless>")
+            set_tests_properties(check_headless PROPERTIES TIMEOUT 180)
+        endif()
+    endif()
 endif()
 
 # The compiler's own warnings. Off by default: the tree has not been cleaned
@@ -584,7 +602,7 @@ endif()
 # operator precedence, uninitialised members, signed/unsigned comparisons
 option(ENABLE_WARNINGS "Build with the compiler warnings on (-Wall -Wextra, /W4)" OFF)
 if(ENABLE_WARNINGS)
-    foreach(WARN_TARGET ${PROJECT_NAME} ${PROJECT_NAME}-headless)
+    foreach(WARN_TARGET ${PROJECT_NAME} ecat_console_core ${PROJECT_NAME}-headless ${PROJECT_NAME}-selftest)
         if(TARGET ${WARN_TARGET})
             if(MSVC)
                 target_compile_options(${WARN_TARGET} PRIVATE /W4)

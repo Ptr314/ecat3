@@ -1332,6 +1332,7 @@ protected:
     }
 
 private:
+    void validate_locked(bool force_render);
     std::function<void()> m_frame_hook;
     std::atomic<unsigned> m_frames_done{0};
     //Set by the render thread, read by the emulation thread
@@ -1349,7 +1350,7 @@ public:
     virtual bool own_frames() const { return false; }
     //Called by the emulator for a display that has no frames of its own
     void machine_frame() { frame_complete(); }
-    bool was_updated;               //Means we need to send surface to screen
+    std::atomic<bool> was_updated;               //Means we need to send surface to screen
 
     //The frame rate of the machine as an exact fraction, for a display that
     //also reports the end of each frame through frame_complete()
@@ -1366,6 +1367,7 @@ public:
     virtual void reset(bool cold) override;
     virtual void set_renderer(VideoRenderer &vr);
     virtual void validate(bool force_render = false);
+    bool present(bool force = false);
 
     //A display that paints on every write to its video memory - the Орион,
     //the Ириша - has a surface holding what the run that took the snapshot

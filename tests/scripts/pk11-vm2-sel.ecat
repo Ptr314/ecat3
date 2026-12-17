@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 HALT, RSEL and held request with sel configuration.
+# @timeout 12
+MACHINE "../tests/files/pk11-vm2-sel.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+LOG cpu.sel_present
+COMMAND ram.set16(4,002200,0)
+COMMAND ram.set16(001000,0)
+COMMAND halt-ram.set16(160170,003000,0600)
+COMMAND halt-ram.set16(003000,020,000240)
+COMMAND halt-ram.set16(160000,001000,0600)
+COMMAND halt-ram.set16(001000,012706,010000,012700,001000,032,005000,034,010)
+COMMAND control.set16(0,2)
+COMMAND control.set16(0,0)
+COMMAND cpu.until(001004)
+LOG cpu.psw
+LOG cpu.halt_mode
+COMMAND cpu.tstep(5)
+LOG cpu.registers
+LOG cpu.halt_mode
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.cpc
+LOG cpu.cpsw
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND control.set16(0,4)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.cpc
+LOG cpu.timeouts
+EXIT

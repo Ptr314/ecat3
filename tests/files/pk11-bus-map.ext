@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Проверка циклов ВМ2 через перекрывающиеся окна, зеркала байтов и смещение ОЗУ на байт.
+@extends ../../tests/files/pk11-halt.ext
+@version bus
+@before mapper:@memory[000000-157777]
+mapper:@memory[004000-004001] = ram[100000] {through = 1, or_read = 1}
+mapper:@memory[004010-004010] = ram[0]
+mapper:@memory[004011-004011] = ram[0]
+mapper:@memory[004012-004012] = ram[2]
+mapper:@memory[004013-004013] = ram[2]
+mapper:@memory[004014-004014] = ram[2]
+mapper:@memory[004015-004015] = ram[3]
+mapper:@memory[005000-005001] = ram[100001]
+mapper:@memory[006000-006777] = ram[100001]

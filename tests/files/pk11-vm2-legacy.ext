@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Старая конфигурация ВМ2 с halt_sel и una_value, без явного SEL.
+@extends ../../tests/files/pk11-vm2-sel.ext
+@version legacy
+-cpu:sel
+cpu:halt_sel = 160000
+cpu:una_value = 160000

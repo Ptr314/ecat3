@@ -217,7 +217,10 @@ DIN/DOUT был выставлен достаточно заранее. Опоз
 команда отличается от предыдущей.
 
 В эмуляторе это проверяют `tests/scripts/timing-bk0010.ecat`,
-`timing-bk0011m.ecat` и `eCat3-headless --selftest`.
+`timing-bk0011m.ecat`. `tests/check_tables.py` проверяет шаблоны и
+завершающую выборку. `tests/check_headless.py` измеряет три формы
+на статической памяти по разности `timing_now` в двух снимках.
+`eCat3-selftest` проверяет выбор формы для всех кодов команд.
 
 ## Файлы
 

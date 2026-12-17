@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Five VM2 loops with instruction fetches from DVK-4 KCGD video RAM.
+MACHINE "../../tests/files/dvk4-kcgd181.ext"
+WAIT _1000
+COMMAND kcgd-cpu.pause()
+LOGDEFS _16,_10
+# MTPS #340, MOV #060000,R2, MOV #2,R1. Mask the frame interrupt.
+COMMAND kcgd.set16(001000,106427,000340,012702,060000,012701,2)
+COMMAND kcgd.set16(060000,012345)
+COMMAND kcgd-cpu.setreg(PC,001000)
+COMMAND kcgd-cpu.tstep(3)
+# Warm up 24 iterations. Measure 24 more before the final SOB falls through.
+# TST @#167774 / BMI / SOB, 132 clocks per iteration, 3168 clocks total.
+COMMAND kcgd.set16(001100,005737,167774,100775,077004)
+COMMAND kcgd-cpu.setreg(PC,001100)
+COMMAND kcgd-cpu.setreg(R0,_49)
+COMMAND kcgd-cpu.tstep(_72)
+LOG kcgd-cpu.bus_clocks
+COMMAND kcgd-cpu.tstep(_72)
+LOG kcgd-cpu.bus_clocks
+LOG kcgd-cpu.registers
+LOG kcgd.value16(060000)
+# MOV (R2),R4 / SOB, 96 clocks per iteration, 2304 clocks total.
+COMMAND kcgd.set16(001200,011204,077002)
+COMMAND kcgd-cpu.setreg(PC,001200)
+COMMAND kcgd-cpu.setreg(R0,_49)
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+LOG kcgd-cpu.registers
+LOG kcgd.value16(060000)
+# MUL R1,R4 / SOB, 144 clocks per iteration, 3456 clocks total.
+COMMAND kcgd.set16(001300,070401,077002)
+COMMAND kcgd-cpu.setreg(PC,001300)
+COMMAND kcgd-cpu.setreg(R0,_49)
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+LOG kcgd-cpu.registers
+LOG kcgd.value16(060000)
+# INC (R2) / SOB, 120 clocks per iteration, 2880 clocks total.
+COMMAND kcgd.set16(001400,005212,077002)
+COMMAND kcgd-cpu.setreg(PC,001400)
+COMMAND kcgd-cpu.setreg(R0,_49)
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+LOG kcgd-cpu.registers
+LOG kcgd.value16(060000)
+# MOV R4,(R2) / SOB, 96 clocks per iteration, 2304 clocks total.
+COMMAND kcgd.set16(001500,010412,077002)
+COMMAND kcgd-cpu.setreg(PC,001500)
+COMMAND kcgd-cpu.setreg(R0,_49)
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+COMMAND kcgd-cpu.tstep(_48)
+LOG kcgd-cpu.bus_clocks
+LOG kcgd-cpu.registers
+LOG kcgd.value16(060000)
+LOG kcgd-cpu.timeouts
+EXIT

@@ -515,6 +515,11 @@ def main():
         print("\nвсего: %d" % len(tests))
         return 0
 
+    import check_deploy
+    import check_tables
+    check_deploy.check(DEPLOY_DIR)
+    check_tables.check()
+
     # Без образа библиотеки сценарий не может пройти, и это не ошибка
     # эмулятора: свежий клон без распакованного архива
     no_library = [t for t in tests if t.missing_library()]

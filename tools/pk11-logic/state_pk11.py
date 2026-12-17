@@ -102,11 +102,11 @@ cpu:stopped = 1
     return prefix
 
 
-def run(exe, root, tag, machine, commands, expected_error=0):
+def run(exe, root, tag, machine, commands, expected_error=0, audio=False):
     script = root/(tag+".ecat")
     script.write_text(HEADER + f'MACHINE "{(root/machine).as_posix()}"\nLOGDEFS _16,_10\n'
                       'COMMAND cpu.pause()\n' + commands + "EXIT\n", encoding="utf8")
-    p = subprocess.run([exe, "--no-sound", "--speed", "max", "--script", script],
+    p = subprocess.run([exe, *([] if audio else ["--no-sound"]), "--speed", "max", "--script", script],
                        cwd=ROOT/"deploy", capture_output=True, timeout=60)
     if expected_error:
         assert p.returncode == expected_error and not (root/"unexpected.ecats.zip").exists(), (
@@ -134,6 +134,9 @@ snd.counters snl.counters snl.start pitclk.phase sound.area serial.shift serial.
 d25.sensor d25.rows mouse.packet mouse.phase printer.busy printer.printed storage.ir1
 storage.buffer_pos storage.fd_phase storage.hd_phase storage.fd_counts storage.hd_counts"""
 PEEK = """LOG mapper.value(161000,161077)
+LOG mapper.value16(040002,040003)
+LOG mmu.value16(040004,040005)
+LOG mapper.value16(161204,161205)
 LOG mapper.value(161400,161477)
 LOG mapper.value(174000,174017)
 LOG cpu.disasm(161000,161014)
@@ -352,6 +355,36 @@ def check(exe, root, case):
     negatives(exe, root, case)
 
 
+def check_rate(exe, root):
+    # A partial sample of 256 CLC at 22050 Hz exceeds a whole sample
+    # at 48000 Hz. Save immediately after switching, before another CLC.
+    prefix = "COMMAND sound.sample_rate(_22050)\n" + setup(root, "line") + steps(10012)
+    switch = "COMMAND sound.sample_rate(_48000)\n"
+
+    def record(name):
+        return f'COMMAND sound.record("{name}.wav")\n' + steps(512) + "COMMAND sound.record()\n"
+
+    log = run(exe, root, "switch", "test.ext", prefix + logs("display.time sound.active sound.area") +
+              'SAVESTATE "old.ecats.zip"\n' + switch + logs("sound.sample_rate sound.area") +
+              'SAVESTATE "new.ecats.zip"\n' + record("switch"), audio=True)
+    assert "[display.time] 370578 " in log and "[sound.active] 1" in log and "[sound.sample_rate] 48000" in log
+    assert re.findall(r"\[sound.area\] (.*)", log) == ["551259 0"] * 2
+    for name, rate, count in (("old", 22050, 256), ("new", 48000, 0)):
+        filename = name + ".ecats.zip"
+        state = unpack(root/filename)[0].split("sound : speaker {")[1].split("\n}")[0]
+        assert f"sample_hz = _{rate}\n" in state and f"acc_counter = _{count}\n" in state
+        if not count:
+            assert "\tcounter = _0\n" in state and "\taccumulator = _0\n" in state
+        for audio in (False, True):
+            run(exe, root, name + str(audio), filename, "LOG sound.area\n", audio=audio)
+    # No playback and no recording until the switch: a clean PCM pipeline.
+    run(exe, root, "clean", "test.ext", prefix + switch + logs("sound.area") + record("clean"))
+    clean = (root/"clean.wav").read_bytes()
+    assert len(clean) > 44 and struct.unpack_from("<I", clean, 24)[0] == 48000
+    equal("first PCM after rate change", clean, (root/"switch.wav").read_bytes())
+    print("22050 -> 48000 Hz: area, 4 reloads and clean PCM OK")
+
+
 def fixture(exe, root, dest):
     # Compare the runner's exact script with the uninterrupted machine.
     script = (ROOT/"tests/scripts/state-pk11.ecat").read_text(encoding="utf8")
@@ -377,10 +410,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--audio-rate", action="store_true", help="also test rate change with a playback device")
     parser.add_argument("--make-fixture", type=Path, help="write the synthetic IO snapshot to a new file")
     parser.add_argument("cases", nargs="*", help=", ".join(CASES))
     args = parser.parse_args()
     with KeepIni(), tempfile.TemporaryDirectory() as tmp:
+        if args.audio_rate:
+            with tempfile.TemporaryDirectory() as audio_dir:
+                check_rate(args.exe.resolve(), Path(audio_dir))
         if args.make_fixture or not args.cases or "io" in args.cases:
             fixture(args.exe.resolve(), Path(tmp), args.make_fixture)
         for case in args.cases or ([] if args.make_fixture else CASES):

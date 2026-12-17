@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: D61 wrap, D59 sector write/read and D62 nonsequential IDs. See files/pk11/disks.mac.
+# @timeout 30
+MACHINE "../tests/files/pk11-disks.ext.zip"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001130)
+LOG ram.value16(0,3)
+LOG storage.transfers
+LOG storage.fd_cmd
+COMMAND cpu.tstep(_640000)
+LOG storage.ir1
+LOG storage.fd_result
+LOG storage.tc
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001254)
+LOG storage.fd_cmd
+COMMAND cpu.tstep(_640000)
+LOG storage.ir1
+LOG storage.fd_result
+LOG storage.tc
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.until(001462)
+LOG storage.ir1
+LOG storage.transfers
+LOG ram.value16(0,047)
+# FORMAT, WRITE then READ physical slot 2 by ID 377.
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002070)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.ir1
+COMMAND cpu.setreg(PC,002200)
+COMMAND cpu.until(002256)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.ir1
+COMMAND cpu.setreg(PC,002400)
+COMMAND cpu.until(002446)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.ir1
+COMMAND cpu.setreg(PC,002600)
+COMMAND cpu.until(002646)
+LOG storage.ir1
+LOG storage.hd_counts
+LOG storage.transfers
+LOG ram.value16(050,061)
+LOG storage.unsupported
+LOG cpu.timeouts
+EXIT
