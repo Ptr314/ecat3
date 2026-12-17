@@ -1,0 +1,39 @@
+[cpu.registers] R0=000000 R1=042270 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=002044 PSW=000200
+[display.time] 274762 0
+[display.x] 330
+[display.y] 255
+[display.frame_crc] 3522297457
+[pic.poll] 1
+[pic.poll_reads] 0
+[pic.irr] 56
+[snl.counters] 36 0 5
+[sound.area] 408915 0
+[serial.shift] 1 83 4 176
+[d25.sensor] 12 8 0 0 1 0
+[d25.rows] 0 0 0 3 0 0 0 0
+[mouse.packet] 15 14 0 3
+[mouse.phase] 1 105 1 0
+[printer.busy] 1
+[mapper.value] 57856: 133 133 223 223
+[mapper.value] 57864: 0 0 4 4 0 0
+[mapper.value] 57884: 237 237
+[mapper.value] 57904: 0 0 1 1 0 0 64 64
+[mapper.value] 58124: 64
+[pic.poll_reads] 0
+[cpu.registers] R0=000000 R1=042270 R2=000000 R3=000000 R4=000205 R5=000000 SP=000000 PC=002050 PSW=000200
+[cpu.bus_clocks] 137415 0 137415 0
+[pic.poll] 0
+[pic.poll_reads] 1
+[pic.isr] 32
+[mouse.phase] 1 139 1 0
+[cpu.registers] R0=000000 R1=042270 R2=000000 R3=000000 R4=000205 R5=000000 SP=000000 PC=002072 PSW=000200
+[display.time] 594466 0
+[display.frame_crc] 1222279349
+[snl.counters] 137 0 38
+[sound.area] 886375 0
+[serial.shift] 0 83 0 176
+[rtc.sqw_edges] 2
+[d25.rows] 0 0 0 3 0 0 0 0
+[mouse.phase] 3 12000 1 0
+[printer.busy] 0
+[printer.printed] 1

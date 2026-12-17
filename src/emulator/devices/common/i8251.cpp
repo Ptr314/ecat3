@@ -451,10 +451,15 @@ emulator::Result I8251::load_state(const StateReader &r)
     //gave them, and a chip programmed for x16 shifted characters sixteen times
     //too fast. parse_mode_word() also moves control_state and the sync counter,
     //which the two reads below then put back where the snapshot had them
-    if (r.u("mode_word", mode_word)) parse_mode_word(static_cast<uint8_t>(mode_word));
-    r.u("command_word", command_word);
     uint32_t state = static_cast<uint32_t>(control_state);
-    if (r.u("control_state", state)) control_state = static_cast<ControlState>(state);
+    const bool have_state = r.u("control_state", state);
+    if (state > STATE_COMMAND)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid USART control state");
+    // At reset 0 is an empty latch. A real write of 0 selects synchronous mode.
+    if (r.u("mode_word", mode_word) && (!have_state || state != STATE_MODE))
+        parse_mode_word(mode_word);
+    r.u("command_word", command_word);
+    if (have_state) control_state = static_cast<ControlState>(state);
     r.u("sync_chars_remaining", sync_chars_remaining);
     r.array("sync_chars", sync_chars, 2);
     r.u("status", status);
@@ -484,7 +489,10 @@ emulator::Result I8251::load_state(const StateReader &r)
     r.u("hunts", m_hunt_count);
     r.u("sync_count", m_sync_count);
     r.u("hunt_dropped", m_hunt_dropped);
-    if (tx_clock_count >= tx_clock_divider || state > STATE_COMMAND || sync_chars_remaining > 2)
+    if (tx_clock_count >= tx_clock_divider || rx_clock_count >= rx_clock_divider ||
+        (control_state == STATE_SYNC_CHAR ?
+            (!sync_mode || !sync_chars_remaining || sync_chars_remaining > (single_sync ? 1 : 2)) :
+            sync_chars_remaining != 0))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid USART state");
     return emulator::Result::ok();
 }

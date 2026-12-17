@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Resume D25, OCW3 Poll, sound, USART and mouse on an instruction boundary.
+# Rebuild with tools/pk11-logic/state_pk11.py, case io. No external firmware.
+MACHINE "../tests/files/state-pk11.ecats.zip"
+COMMAND cpu.pause()
+LOGDEFS _16,_10
+LOG cpu.registers
+LOG display.time
+LOG display.x
+LOG display.y
+LOG display.frame_crc
+LOG pic.poll
+LOG pic.poll_reads
+LOG pic.irr
+LOG snl.counters
+LOG sound.area
+LOG serial.shift
+LOG d25.sensor
+LOG d25.rows
+LOG mouse.packet
+LOG mouse.phase
+LOG printer.busy
+SCREEN "../results/state-pk11.png"
+# Inspect the IRQ and the ports through the debugger before MOV consumes Poll.
+LOG mapper.value(161000,161003)
+LOG mapper.value(161010,161015)
+LOG mapper.value(161034,161035)
+LOG mapper.value(161060,161067)
+LOG mapper.value(161414)
+LOG pic.poll_reads
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.bus_clocks
+LOG pic.poll
+LOG pic.poll_reads
+LOG pic.isr
+LOG mouse.phase
+COMMAND cpu.tstep(_9983)
+LOG cpu.registers
+LOG display.time
+LOG display.frame_crc
+LOG snl.counters
+LOG sound.area
+LOG serial.shift
+LOG rtc.sqw_edges
+LOG d25.rows
+LOG mouse.phase
+LOG printer.busy
+LOG printer.printed
+EXIT

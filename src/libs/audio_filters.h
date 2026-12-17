@@ -77,6 +77,9 @@ public:
         x1 = x2 = value;
         y1 = y2 = value;
     }
+
+    void history(float *v) const { v[0] = x1; v[1] = x2; v[2] = y1; v[3] = y2; }
+    void restore(const float *v) { x1 = v[0]; x2 = v[1]; y1 = v[2]; y2 = v[3]; }
 };
 
 class DCBlocker {
@@ -113,5 +116,8 @@ public:
         y1 = 0.0f;
         primed = false;
     }
+
+    bool history(float *v) const { v[0] = x1; v[1] = y1; return primed; }
+    void restore(const float *v, bool ready) { x1 = v[0]; y1 = v[1]; primed = ready; }
 };
 

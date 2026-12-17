@@ -44,3 +44,50 @@ A snapshot of a running machine, accurate enough that the guest cannot tell it w
 - **A `.ecats` cannot carry `@script`**: a file fetched from a link must not run anything.
 - Tests: `tests/scripts/state-*.ecat` load a committed fixture from `tests/files/*.ecats.zip`, made by hand with the `tests/files/make-state-*.ecat` generators. The snapshot itself is *not* a byte-comparable artifact — the instruction a `WAIT` lands on is host-timing dependent — so the tests compare the screen and memory that come back.
 - `eCat3-headless --selftest` checks the invariants this rests on: `serialize_config()` round-trips every `.cfg` of the installation, `ZipWriter` round-trips through `ZipReader`, and the hex dump round-trips with its folding.
+
+<a id="pk11-state"></a>
+### ПК-11/16 snapshot inventory
+
+The unit of execution is one VM2 instruction, including any interrupt
+acknowledge it performs. A script can stop on either side of it. Peripheral
+events may span many instructions. The [resume test](../../tests/README.md#state-pk11)
+uses an instruction count from a stopped CPU. It can therefore compare the
+entire state section and the bytes of each member, independently of ZIP
+timestamps and member order.
+
+The following groups list the stored fields, including optional keys. Each
+device also inherits its interface values, previous values, edge and mode,
+its fractional `clock_stored` and the diagnostic pair `unsupported_count`,
+`unsupported_last`. Restore assigns lines silently. Rebuild local values
+from registers during load and values depending on other devices in
+`state_restored()`. Trace buffers, host pointers and caches are disposable.
+
+| Owner | Stored in the snapshot | Rebuilt or deliberately left out |
+|---|---|---|
+| system, power, quartz, unused | Clock, radix, relative domain positions and each port's `value` | Scheduling against host time starts afresh |
+| cpu, VM2 | R0–R7, PSW, console PC/PSW, WAIT (`halted`), halt mode, STOP, hardware `step_pending`, VIRQ and vector, IRQ2/3, seen mask, HALT request/pin, ACLO, abort, no-trace/no-poll, VM2 timeout, held reset, DCLO/ACLO levels | Clear `reset_mode`. Debugger run mode, breakpoints, step requests, PC history and the completed instruction's temporary bus cycles stay out |
+| cpu, bus | `timing_now/start/s0/kind/flags`, WAIT poll and release time/tail, bus poll, EVNT arm, reset fall, fetch valid/HALT/timeout/abort selection/hold CPC, address, word, 17-bit buffered word, early poll and INIT delay | Rebuild timing context. A legacy `fetch_buffered` key implies a valid second word even when its low 16 bits are zero |
+| cpu, observations | Bus reads/writes, IAKO count/timeouts, timeouts and last address/PC, IRQ2 edges, ACLO asserts/releases, trap count/vector/PC | Older snapshots may lack counters or contain only their low word |
+| dram, rr1, d35, ram, rom | Bus response phases, RAM data, ROM file from resolved configuration | Bind the buffers once. A forced debugger patch to a ROM does not change the bundled file |
+| mapper, regs, mmu | First range and absent device value, HR/UR, EF, raw HALT, virtual cycle, last transfer, read/write/register/denial counts, capture count and last capture | Rebind RAM, rebuild translations, invalidate pages, refresh signals. No outstanding half of a CPU bus cycle at this boundary |
+| display | `time,last,dma,cas,r,mpc,sp,stack,tap,tas,tao,descriptor,pair,vrf,d14,mode,count,gate,shift,index`, both 1024-byte CLUT planes, unfinished RGBA line and RGBA image | Derive beam position and colours, repaint from the saved pixels. Renderer resources and DMA tracing start fresh |
+| pic | ICW, OCW, IMR, IRR, ISR, ICW position, initialized, read selection, Poll latch, result and read count | IRQ levels are in the lines. No acknowledge or EOI on restore |
+| ppi | Ports A/B/C and control word, D27 data on `pd`, printer control, sample and XP7 strobes on lines | Compute contacts and PA from the latched output and actual pins. A direct read of PC skips the sample pulse |
+| pitclk, snd, snl | Divider phase, per-channel clock remainders when enabled, modes, BCD, orders, read indexes, write-high flags, low bytes, initial/current/latched counts, latched, loaded, counting, strobe, rises, restart, gates, last gate sample, pending triggers | Re-read current gates and next output from lines. Old files use the shared byte index if write-high is absent |
+| sound | Speaker input and integrated area, sample counter, accumulator and duration, volume, mute, idle/listen flags and time, heard and idle samples when mixing. Active mono pipeline also stores rate, cutoff, primed bit and seven float bit patterns for last input, DC blocker and low-pass delays | Derive amplitude, mix, sample cache and filter coefficients. Same rate and filter reproduce the first sample. A new rate discards the partial interval. A changed cutoff starts the low-pass filter afresh. Driver queue, recording and host timing stay local |
+| serial | Mode, command, control cursor, sync bytes and remainder, status, enable/full flags, break, hunt and second sync, both buffers and clocks, TX shift word and busy flag, TX/RX, overrun, hunt, sync and discard counts | Derive divider and framing only for a programmed mode. A zero reset latch still awaits the first mode write |
+| rtc | Register array including C, validity, fractional ticks, second and stalled ticks, SQW edges, reads, writes and interrupts | Oscillator enable comes from the quartz line. Reading the snapshot leaves C intact |
+| d25 | Mode, divider, cursor, clear ticks, increment, lock, phase, row, scans, requests, pending, address, inhibit, display read and auto-increment, sample, display RAM and sensor rows | Captured hardware rows persist until the next scan |
+| keyboard, xp7, mouse, joystick | Language, case and reset count, connector option, mouse packet, phase, elapsed and active flag, joystick contact register | Restore the connector first. Clear held keys, input queues, pending movement and buttons. Drive the current packet if connected and release sampled joystick contacts only if needed. Repeating a zero drive would overwrite PPI line history |
+| printer | Busy, ticks left and bytes printed | Derive ACK and pins from remaining time and connection. Host output streams stay closed |
+| storage | 2048 bytes SRAM, cursor, SDH, CNT, CPU direction, DRQ/BDRQ, both IRQ sources, reads, writes, DACK, BCS, TC and unsupported FD count | IR1 is already on the line. Controllers retain their own partial transfers |
+| fdc | Selection, side, phase, event, delay, received/left/next, timing, mode, queue, active drive/head, generation, command validity, byte time, offset, length, size, index, sectors, comparison, byte and sector totals, run, rate, hold, IRQ, FIFO, terminal, command, ID, result, SIS and sector bytes | Rebind drives. Restore motion from each drive's cylinder, angle, spin, unload, step, seek generation, period, target, unit and ready state |
+| fdd0/1 | Side, track, sector, position, selector, current/previous motor, protection, loaded, generation, modified, change/age if enabled, geometry, format, layout, track lengths, live data, deleted sectors, track numbers/sides/sizes/offsets and missing-clock marks | Rebuild track access from the embedded bytes. Retain single and triple A1 marks. An old file that lost the distinction cannot recover it |
+| hdc | Phase, delay, angle, cylinder, rate, precompensation, count, ID, target, select, command, error and pending error, slot, index, left, used, bytes read/written, reads, writes, formats, scans, ignored, requests, DRQ, fault, stale and data | Bind the local mount generation after loading all drives. A replacement already observed stays stale |
+| hdd | Attached, effective protection, reads, writes, live image including overlay and layout, actual byte length | Reopen with an in-memory overlay. Legacy files without length still use the image loader's format checks |
+
+State numbers are unsigned bit patterns. Check overflow before narrowing,
+including 64-bit counters. Validate the number of entries in each declared
+array range. Sparse RAM dumps remain valid. An in-flight controller buffer
+needs a complete dump. A missing dependency, short read or invalid state
+must fail before the first script command runs.

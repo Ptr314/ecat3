@@ -121,6 +121,7 @@ void Speaker::save_state(StateWriter &w)
     GenericSound::save_state(w);
     w.u("input", input);
     if (timed) w.n64("area", area);
+    if (timed) save_mono_filter(w);
 }
 
 emulator::Result Speaker::load_state(const StateReader &r)
@@ -132,6 +133,7 @@ emulator::Result Speaker::load_state(const StateReader &r)
     //The cached sample was computed from the inputs of the run that took the
     //snapshot
     cache_valid = false;
+    if (timed) return load_mono_filter(r);
     return emulator::Result::ok();
 }
 

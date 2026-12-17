@@ -515,9 +515,11 @@ emulator::Result I8253::load_state(const StateReader &r)
     for (unsigned ch = 0; ch < 3; ++ch) {
         // Older snapshots shared the byte index for reads and writes.
         if (!separate && Orders[ch] == 3) write_high[ch] = Indexes[ch];
+        if (Indexes[ch] > 1 || Loaded[ch] > 1 || Latched[ch] > 1)
+            return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8253 latch");
         if (Orders[ch] != 3) Indexes[ch] = Orders[ch] == 2;
         if (Modes[ch] == 6 || Modes[ch] == 7) Modes[ch] -= 4;
-        if (Indexes[ch] > 1 || Orders[ch] > 3 || Modes[ch] > 5 || write_high[ch] > 1 ||
+        if (Orders[ch] > 3 || Modes[ch] > 5 || write_high[ch] > 1 ||
             Counting[ch] > 2 || Gates[ch] > 1 || strobe[ch] > 1 || NeedRestart[ch] > 1 ||
             IsBCD[ch] > 1 || ch_clock_stored[ch] >= ch_clock_divider[ch])
             return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8253 state");

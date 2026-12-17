@@ -42,6 +42,7 @@ static const uint8_t agat_840_data_field[]={
 // $03 and $13 (the index pulse) also carry bit 0 and are NOT a DESYNC, so the
 // test has to name the values instead of masking them.
 #define AIM_CMD_DESYNC      0x01
+static const int MFM_SINGLE_A1 = 0x100; // One missing clock outside a DESYNC triple
 #define AIM_CMD_END         0x02
 #define AIM_CMD_INDEX_ON    0x03
 #define AIM_CMD_INDEX_OFF   0x13

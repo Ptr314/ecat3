@@ -485,7 +485,7 @@ bool WD1010::read_state(const StateReader &r)
     r.b("drq", drq);
     r.b("fault", fault);
     r.b("stale", stale);
-    if (!r.hex("data", data, sizeof data) || select_reg > 255 ||
+    if (!r.hex("data", data, sizeof data, 8, true) || select_reg > 255 ||
         phase > EndFormat || delay > 3*Turn || ((delay == 0) != (phase == Idle)) ||
         angle >= Turn || cylinder >= 2048 || target >= 2048 || rate > 15 ||
         precomp > 255 || count > 255 || id > 255 || command > 255 ||

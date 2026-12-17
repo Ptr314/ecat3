@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 #include "base64.h"
@@ -316,12 +317,38 @@ const char * mode_name(unsigned int mode)
     }
 }
 
-//The inverse of StateWriter::line_value()
+// A state contains unsigned bit patterns, including two's-complement
+// accumulators. Reject overflow before narrowing, also on 32-bit hosts.
+uint64_t state_number(const std::string &s, uint64_t limit = UINT32_MAX)
+{
+    size_t i = 0, end = s.size();
+    unsigned base = get_default_radix();
+    if (end && (s[0] == '$' || s[0] == '&' || s[0] == '#' || s[0] == '_')) {
+        base = s[0] == '$' ? 16 : s[0] == '&' ? 8 : s[0] == '#' ? 2 : 10;
+        ++i;
+    }
+    const bool kilo = end && (s[end-1] == 'k' || s[end-1] == 'K');
+    if (kilo) { --end; limit /= 1024; }
+    if (i >= end || base < 2 || base > 16) throw std::invalid_argument("bad number: " + s);
+    uint64_t v = 0;
+    for (; i < end; ++i) {
+        const char c = s[i];
+        const unsigned d = c >= '0' && c <= '9' ? c - '0' :
+                           c >= 'A' && c <= 'F' ? c - 'A' + 10 :
+                           c >= 'a' && c <= 'f' ? c - 'a' + 10 : 16;
+        if (d >= base || d > limit || v > (limit - d) / base)
+            throw std::invalid_argument("invalid or out-of-range number: " + s);
+        v = v * base + d;
+    }
+    return kilo ? v * 1024 : v;
+}
+
+// The inverse of StateWriter::line_value()
 bool line_value(const std::string &s, unsigned int &out)
 {
     const std::string t = str_trim(s);
     if (t == "off") { out = _FFFF; return true; }
-    try { out = parse_numeric_value(t); }
+    try { out = static_cast<uint32_t>(state_number(t)); }
     catch (std::exception &) { return false; }
     return true;
 }
@@ -451,7 +478,7 @@ bool StateReader::value_of(const char * key, uint32_t &out) const
     const std::string full = m_prefix + key;
     const EmulatorConfigParameter * p = find(full);
     if (p == nullptr) return false;
-    try { out = parse_numeric_value(p->value); }
+    try { out = static_cast<uint32_t>(state_number(p->value)); }
     catch (std::exception &e) { set_error(full, e.what()); return false; }
     return true;
 }
@@ -465,6 +492,7 @@ bool StateReader::u(const char * key, uint16_t &out) const
 {
     uint32_t v = 0;
     if (!value_of(key, v)) return false;
+    if (v > UINT16_MAX) { set_error(key, "not a word"); return false; }
     out = static_cast<uint16_t>(v);
     return true;
 }
@@ -473,6 +501,7 @@ bool StateReader::u(const char * key, uint8_t &out) const
 {
     uint32_t v = 0;
     if (!value_of(key, v)) return false;
+    if (v > UINT8_MAX) { set_error(key, "not a byte"); return false; }
     out = static_cast<uint8_t>(v);
     return true;
 }
@@ -492,28 +521,8 @@ bool StateReader::n64(const char * key, uint64_t &out) const
     if (p == nullptr) return false;
     //parse_numeric_value() is 32 bit, and a cycle counter is not. The prefix
     //is still honoured, because a hand written value may carry one
-    std::string s = str_trim(p->value);
-    unsigned int base = 10;
-    if (!s.empty() && (s[0] == '$' || s[0] == '&' || s[0] == '#' || s[0] == '_'))
-    {
-        base = (s[0] == '$') ? 16 : (s[0] == '&') ? 8 : (s[0] == '#') ? 2 : 10;
-        s = s.substr(1);
-    }
-    else base = get_default_radix();
-    if (s.empty()) { set_error(full, "empty value"); return false; }
-    uint64_t v = 0;
-    for (size_t i = 0; i < s.size(); i++)
-    {
-        unsigned int d;
-        const char c = s[i];
-        if (c >= '0' && c <= '9') d = static_cast<unsigned int>(c - '0');
-        else if (c >= 'A' && c <= 'F') d = static_cast<unsigned int>(c - 'A' + 10);
-        else if (c >= 'a' && c <= 'f') d = static_cast<unsigned int>(c - 'a' + 10);
-        else { set_error(full, "not a number: " + p->value); return false; }
-        if (d >= base) { set_error(full, "not a number: " + p->value); return false; }
-        v = v * base + d;
-    }
-    out = v;
+    try { out = state_number(str_trim(p->value), UINT64_MAX); }
+    catch (std::exception &e) { set_error(full, e.what()); return false; }
     return true;
 }
 
@@ -521,6 +530,7 @@ bool StateReader::b(const char * key, bool &out) const
 {
     uint32_t v = 0;
     if (!value_of(key, v)) return false;
+    if (v > 1) { set_error(key, "not a bit"); return false; }
     out = (v != 0);
     return true;
 }
@@ -538,7 +548,7 @@ bool StateReader::u_at(const char * key, unsigned int index, uint32_t &out) cons
     const std::string full = m_prefix + key + "[" + std::to_string(index) + "]";
     const EmulatorConfigParameter * p = find(full);
     if (p == nullptr) return false;
-    try { out = parse_numeric_value(p->value); }
+    try { out = static_cast<uint32_t>(state_number(p->value)); }
     catch (std::exception &e) { set_error(full, e.what()); return false; }
     return true;
 }
@@ -575,11 +585,14 @@ bool StateReader::read_array(const char * key, T * data, size_t count) const
         else
             items = split_params(p.value);
 
+        if (from > to || to >= count || items.size() != size_t(to - from) + 1) {
+            set_error(name, "invalid array range or length");
+            return false;
+        }
         for (size_t k = 0; k < items.size(); k++)
         {
             const size_t index = from + k;
-            if (index > to || index >= count) break;
-            try { data[index] = static_cast<T>(parse_numeric_value(items[k])); }
+            try { data[index] = static_cast<T>(state_number(items[k], (std::numeric_limits<T>::max)())); }
             catch (std::exception &e) { set_error(name, e.what()); return found; }
         }
     }
@@ -606,7 +619,7 @@ bool StateReader::array(const char * key, bool * data, size_t count) const
     return read_array<bool>(key, data, count);
 }
 
-bool StateReader::hex(const char * key, uint8_t * data, size_t size, unsigned int bits) const
+bool StateReader::hex(const char * key, uint8_t * data, size_t size, unsigned int bits, bool complete) const
 {
     const std::string full = m_prefix + key;
     const EmulatorConfigParameter * p = find(full);
@@ -616,7 +629,7 @@ bool StateReader::hex(const char * key, uint8_t * data, size_t size, unsigned in
     body = body.substr(4);
 
     std::string error;
-    if (!decode_hex_dump(body, data, size, bits, error)) { set_error(full, error); return false; }
+    if (!decode_hex_dump(body, data, size, bits, error, complete)) { set_error(full, error); return false; }
     return true;
 }
 
@@ -717,7 +730,7 @@ std::string encode_hex_dump(const uint8_t * data, size_t size, unsigned int bits
 }
 
 bool decode_hex_dump(const std::string &text, uint8_t * data, size_t size, unsigned int bits,
-                     std::string &error)
+                     std::string &error, bool complete)
 {
     const unsigned int unit = (bits == 16) ? 2 : 1;
     const size_t per_line = 16;
@@ -746,8 +759,11 @@ bool decode_hex_dump(const std::string &text, uint8_t * data, size_t size, unsig
         if (colon == std::string::npos) { error = "line without an address: " + line; return false; }
 
         size_t address = 0;
-        try { address = parse_numeric_value("$" + str_trim(line.substr(0, colon))); }
+        try { address = static_cast<size_t>(state_number("$" + str_trim(line.substr(0, colon)))); }
         catch (std::exception &) { error = "bad address: " + line; return false; }
+        if (address >= size || (complete && (address < repeat_from || (!repeating && address != repeat_from)))) {
+            error = "invalid or discontinuous dump address"; return false;
+        }
 
         //Everything between the repeated line and this address is that line
         if (repeating)
@@ -763,10 +779,14 @@ bool decode_hex_dump(const std::string &text, uint8_t * data, size_t size, unsig
         for (size_t i = 0; i < items.size(); i++)
         {
             uint32_t v = 0;
-            try { v = parse_numeric_value("$" + items[i]); }
+            try { v = static_cast<uint32_t>(state_number("$" + items[i], unit == 2 ? 65535 : 255)); }
             catch (std::exception &) { error = "bad value '" + items[i] + "' at " + line.substr(0, colon); return false; }
             bytes.push_back(static_cast<uint8_t>(v & 0xFF));
             if (unit == 2) bytes.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        }
+        // The last word of an odd-sized dump has one padding byte.
+        if (bytes.empty() || bytes.size() > size - address + (unit == 2 && (size & 1))) {
+            error = "invalid dump length"; return false;
         }
         for (size_t k = 0; k < bytes.size() && address + k < size; k++) data[address + k] = bytes[k];
 
@@ -775,6 +795,7 @@ bool decode_hex_dump(const std::string &text, uint8_t * data, size_t size, unsig
     }
 
     //A '*' as the last line fills everything that is left
+    if (complete && !repeating && repeat_from < size) { error = "short dump"; return false; }
     if (repeating && !pattern.empty())
         for (size_t a = repeat_from; a < size; a += pattern.size())
             for (size_t k = 0; k < pattern.size() && a + k < size; k++)

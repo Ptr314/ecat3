@@ -238,6 +238,8 @@ emulator::Result I8259::load_state(const StateReader &r)
     r.u("isr", ISR);
     r.u("icw_step", icw_step);
     r.b("initialized", initialized);
+    if (icw_step > sizeof ICW || (!initialized && icw_step >= sizeof ICW))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid PIC initialization step");
     r.b("read_isr", read_isr);
     r.b("poll", poll);
     if (!r.u("poll_result", poll_result)) poll_result = poll ? uint8_t(poll_value()) : 0;

@@ -351,7 +351,6 @@ uint8_t * load_aim_image(const std::string &file_name, int & sides, int & tracks
 // Outside the byte-sized AIM command space. Keep one DESYNC per triple
 // as in formatted tracks and older snapshots. A leftover missing clock
 // must not expand onto adjacent ordinary A1 bytes when read back.
-static const int MFM_SINGLE_A1 = 0x100;
 
 void marks_from_special(const std::vector<uint8_t> & special, bool mfm, std::map<int, int> & marks, bool exact_mfm)
 {

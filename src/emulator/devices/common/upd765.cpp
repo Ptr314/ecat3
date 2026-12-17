@@ -835,10 +835,11 @@ bool UPD765::read_state(const StateReader &r)
             (event == Search && op() != Track && op() != Format) ||
             (event == Byte && op() == ReadID) || comparison > 2 ||
             (event == Byte && index >= length) || (fifo && event != Byte) ||
+            (size && op() != Format && (offset < 3 || uint64_t(offset) + size + 3 > IBM_MFM_TRACK_BYTES)) ||
             (event == EndFormat && (op() != Format || !size || index != size)) ||
             (event == Tail && (!size || op() == Format)) ||
             (event == Address && (!size || index || op() == Format)) ||
-            (size && !r.hex("sector", bytes, size))) return false;
+            (size && !r.hex("sector", bytes, size, 8, true))) return false;
     }
     return r.ok();
 }

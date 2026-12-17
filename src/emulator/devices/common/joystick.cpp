@@ -131,7 +131,7 @@ void Joystick::state_restored()
 {
     if (m_clocked) {
         m_state = 0;
-        i_out.change(0);
+        if (i_out.value != 0) i_out.change(0);
     }
 }
 
@@ -163,6 +163,7 @@ emulator::Result Joystick::load_state(const StateReader &r)
     if (!res) return res;
     compat_lock_guard lock(m_mutex);
     m_held.clear();
+    m_dirty = false;
     r.u("state", m_state);
     return emulator::Result::ok();
 }

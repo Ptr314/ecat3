@@ -213,7 +213,9 @@ public:
     bool array(const char * key, uint32_t * data, size_t count) const;
     bool array(const char * key, bool * data, size_t count) const;
 
-    bool hex(const char * key, uint8_t * data, size_t size, unsigned int bits = 8) const;
+    // A transfer in progress needs every byte, unlike a sparse memory patch.
+    bool hex(const char * key, uint8_t * data, size_t size, unsigned int bits = 8,
+             bool complete = false) const;
 
     //One line of a device. Only what the file mentions is changed: the value
     //is the line itself, the rest lives in the {old = ..., edge = ...,
@@ -257,4 +259,4 @@ std::string encode_hex_dump(const uint8_t * data, size_t size, unsigned int bits
 //False on a line that is not a dump. Bytes the dump does not cover are left
 //alone, so a hand-written fragment patches a buffer rather than replacing it
 bool decode_hex_dump(const std::string &text, uint8_t * data, size_t size, unsigned int bits,
-                     std::string &error);
+                     std::string &error, bool complete = false);

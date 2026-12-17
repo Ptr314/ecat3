@@ -397,6 +397,8 @@ emulator::Result MC146818::load_state(const StateReader &r)
     if (m_second_ticks >= TICKS_HZ || m_fraction >= m_system_clock)
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid RTC phase");
     r.u("stalled_ticks", m_stalled_ticks);
+    if (m_stalled_ticks >= TICKS_HZ)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid RTC stalled clock");
     r.u("sqw_edges", m_sqw_edges);
     r.u("reads", m_reads);
     r.u("writes", m_writes);

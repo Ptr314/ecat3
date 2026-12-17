@@ -218,6 +218,8 @@ protected:
     // device that does not know better, as speaker
     bool m_self_volatile = true;
     void sound_changed() { m_level_dirty = true; }
+    void save_mono_filter(StateWriter &w) const;
+    emulator::Result load_mono_filter(const StateReader &r);
     // Keep an interval of constant input from spilling into the next sample.
     unsigned sample_span(unsigned clocks) const {
         if (!m_pipeline || m_counts_per_sample <= m_counter) return clocks;

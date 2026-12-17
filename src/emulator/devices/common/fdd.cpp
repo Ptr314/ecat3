@@ -1586,7 +1586,10 @@ emulator::Result FDD::load_state(const StateReader &r)
     if (m_strict_mfm) r.b("modified", m_modified);
 
     uint32_t size = 0;
-    if (!r.u("disk_size", size) || size == 0) return emulator::Result::ok();
+    if (!r.u("disk_size", size) || size == 0) {
+        if (!m_strict_mfm) return emulator::Result::ok();
+        return emulator::Result::error(emulator::ErrorCode::FileError, name + ": missing disk size");
+    }
 
     //An empty name is not written at all (StateWriter::s). The contents come
     //from the snapshot, so no file on disk is this image any more
@@ -1712,11 +1715,17 @@ emulator::Result FDD::load_state(const StateReader &r)
         {
             aim_codes[t].clear();
             uint32_t n = 0;
-            if (!r.u_at("marks", static_cast<unsigned int>(t), n) || n == 0 || n > 65536) continue;
-            std::vector<uint32_t> pairs(n * 2, 0);
-            if (!r.array(("mark" + std::to_string(t)).c_str(), pairs.data(), pairs.size())) continue;
-            for (uint32_t k = 0; k < n; k++)
+            if (!r.u_at("marks", static_cast<unsigned int>(t), n) || n == 0) continue;
+            if (n > 65536 || (m_strict_mfm && (t >= used || n > tsize[t]))) return bad_geometry;
+            std::vector<uint32_t> pairs(n * 2, UINT32_MAX);
+            if (!r.array(("mark" + std::to_string(t)).c_str(), pairs.data(), pairs.size())) return bad_geometry;
+            for (uint32_t k = 0; k < n; k++) {
+                const uint32_t pos = pairs[k * 2], code = pairs[k * 2 + 1];
+                if (m_strict_mfm && (pos >= tsize[t] || aim_codes[t].count(int(pos)) ||
+                    (code != AIM_CMD_DESYNC && code != MFM_SINGLE_A1) ||
+                    buffer[offset[t] + pos] != 0xa1)) return bad_geometry;
                 aim_codes[t][static_cast<int>(pairs[k * 2])] = static_cast<int>(pairs[k * 2 + 1]);
+            }
         }
 
         //The head stands somewhere on the track it is over, or at its start

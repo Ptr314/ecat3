@@ -483,6 +483,22 @@ inline bool check(std::string &message)
             good(a->load_image(m.path("raw.hfe")));
             std::vector<uint8_t> actual;
             need(a->read_track(0,0,gap,&actual) && actual==flags && gap==track, "HFE A1 positions");
+
+            // A single and a triple must also survive the state text.
+            // Replace the live disk first, so no in-memory marks can help.
+            StateWriter writer(8);
+            writer.begin_device(a->name, a->type);
+            a->save_state(writer);
+            writer.end_device();
+            good(a->load_image(m.path("a.dsk")));
+            EmulatorConfig archived;
+            good(archived.load_from_text(writer.text()));
+            std::string error;
+            StateReader saved(archived.get_device("a"), &sd, nullptr, &error);
+            good(a->load_state(saved));
+            a->state_restored();
+            need(saved.ok() && a->read_track(0,0,gap,&actual) && actual==flags && gap==track,
+                 "saved HFE A1 positions");
         }
 
         // The common HxC writer must respect the buffer bounds even if

@@ -161,6 +161,10 @@ emulator::Result HddUnit::load_state(const StateReader &r)
         // Копия образа в снимке пишется только в память, как у
         // винчестера УК-НЦ: иначе файл и память снимка разойдутся
         m_image.set_volatile(true);
+        uint64_t bytes = 0;
+        if (r.n64("image_bytes", bytes) && bytes != m_image.file_bytes())
+            return emulator::Result::error(emulator::ErrorCode::FileError,
+                "{MachineState|Saved state} " + name + ": wrong disk image length");
     }
     r.u("reads", m_reads);
     r.u("writes", m_writes);

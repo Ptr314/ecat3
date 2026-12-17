@@ -298,8 +298,8 @@ void k1801vm1::save_state(StateWriter &w)
     w.b("no_trace", s.no_trace);
     w.b("no_poll", s.no_poll);
     w.b("vm2_timeout", s.vm2_timeout);
-    w.u("iako_count", core->m_iako_count);
-    w.u("iako_timeouts", core->m_iako_timeouts);
+    w.n("iako_count", core->m_iako_count);
+    w.n("iako_timeouts", core->m_iako_timeouts);
 
     w.b("held_in_reset", m_held_in_reset);
     w.b("dclo_active", m_dclo_active);
@@ -334,8 +334,17 @@ void k1801vm1::save_state(StateWriter &w)
                 if (core->m_bus_poll) w.u("bus_poll", core->m_bus_poll);
                 if (!m_evnt_armed) w.b("evnt_armed", false);
                 if (m_opcode.valid && m_opcode.early_poll) w.u("fetch_poll", m_opcode.early_poll);
-                w.u("bus_reads", m_bus_reads);
-                w.u("bus_writes", m_bus_writes);
+                w.n("bus_reads", m_bus_reads);
+                w.n("bus_writes", m_bus_writes);
+                w.n("timeouts", m_timeouts);
+                w.u("timeout_address", m_timeout_address);
+                w.u("timeout_pc", m_timeout_pc);
+                w.n("irq2_edges", m_irq2_edges);
+                w.n("aclo_asserts", m_aclo_asserts);
+                w.n("aclo_releases", m_aclo_releases);
+                w.n("trap_count", core->m_trap_count);
+                w.u("trap_vector", core->m_trap_vector);
+                w.u("trap_pc", core->m_trap_pc);
                 w.b("fetch_valid", m_opcode.valid);
                 w.b("fetch_halt", m_opcode.halt);
                 w.b("fetch_timeout", m_opcode.timeout);
@@ -343,7 +352,7 @@ void k1801vm1::save_state(StateWriter &w)
                 if (m_opcode.valid && m_opcode.hold_cpc) w.b("fetch_hold_cpc", true);
                 w.u("fetch_address", m_opcode.address);
                 w.u("fetch_word", m_opcode.word);
-                if (m_opcode.valid && m_opcode.buffered) w.u("fetch_buffered", m_opcode.buffered);
+                if (m_opcode.valid && m_opcode.buffered) w.u("fetch_buffered", m_opcode.buffered, 17);
                 if (m_opcode.valid && m_opcode.init_delay) w.u("fetch_init_delay", m_opcode.init_delay);
                 if (m_reset_fall) w.n64("reset_fall", m_reset_fall);
             }
@@ -376,8 +385,7 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
     r.u("virq_vector", s.virq_vector);
     r.b("irq2", s.is_irq2);
     r.b("irq3", s.is_irq3);
-    uint32_t seen = s.irq_seen;
-    if (r.u("irq_seen", seen)) s.irq_seen = (uint8_t)seen;
+    r.u("irq_seen", s.irq_seen);
     r.b("halt_req", s.is_halt_req);
     r.b("halt_pin", s.halt_pin);
     r.b("aclo", s.is_aclo);
@@ -426,9 +434,17 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
                 m_evnt_armed = true;
                 r.b("evnt_armed", m_evnt_armed);
                 r.u("fetch_poll", m_opcode.early_poll);
-                m_opcode.early_poll &= 31;
                 r.u("bus_reads", m_bus_reads);
                 r.u("bus_writes", m_bus_writes);
+                r.u("timeouts", m_timeouts);
+                r.u("timeout_address", m_timeout_address);
+                r.u("timeout_pc", m_timeout_pc);
+                r.u("irq2_edges", m_irq2_edges);
+                r.u("aclo_asserts", m_aclo_asserts);
+                r.u("aclo_releases", m_aclo_releases);
+                r.u("trap_count", core->m_trap_count);
+                r.u("trap_vector", core->m_trap_vector);
+                r.u("trap_pc", core->m_trap_pc);
                 r.b("fetch_valid", m_opcode.valid);
                 r.b("fetch_halt", m_opcode.halt);
                 r.b("fetch_timeout", m_opcode.timeout);
@@ -436,13 +452,18 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
                 r.b("fetch_hold_cpc", m_opcode.hold_cpc);
                 r.u("fetch_address", m_opcode.address);
                 r.u("fetch_word", m_opcode.word);
-                r.u("fetch_buffered", m_opcode.buffered);
-                m_opcode.buffered &= 0x1ffff;
+                // Older writers omitted the valid bit but emitted the key
+                // only for a full buffer, even when the second word was 0.
+                if (r.u("fetch_buffered", m_opcode.buffered)) m_opcode.buffered |= 0x10000;
                 r.u("fetch_init_delay", m_opcode.init_delay);
                 m_reset_fall = 0;
                 r.n64("reset_fall", m_reset_fall);
-                m_opcode.address &= 0xffff;
-                m_opcode.word &= 0xffff;
+                if (s.irq_seen > 7 || core->m_bus_poll > 63 || m_opcode.early_poll > 31 ||
+                    kind > 2 || flags > 31 || release_tail > 255 ||
+                    m_opcode.buffered > 0x1ffff || m_opcode.address > 0xffff || m_opcode.word > 0xffff ||
+                    (!m_opcode.valid && (m_opcode.buffered || m_opcode.init_delay || m_opcode.early_poll ||
+                                         m_opcode.abort_sel || m_opcode.hold_cpc)))
+                    return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid VM2 fetch state");
             }
         }
         m_timing->state_restored();

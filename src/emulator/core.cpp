@@ -886,6 +886,10 @@ void ComputerDevice::save_state(StateWriter &w)
     //The fractional part of a divided clock: a device whose clock is not the
     //processor's stands between two of its own ticks, and that phase is state
     if (clock_stored != 0) w.n("clock_stored", clock_stored);
+    if (m_unsupported || !m_unsupported_last.empty()) {
+        w.n("unsupported_count", m_unsupported);
+        w.s("unsupported_last", m_unsupported_last);
+    }
 
     //Every line of this device, found through Interface::device - so that no
     //device ever writes about its own interfaces. The topology is rebuilt by
@@ -899,6 +903,8 @@ void ComputerDevice::save_state(StateWriter &w)
 emulator::Result ComputerDevice::load_state(const StateReader &r)
 {
     r.u("clock_stored", clock_stored);
+    r.u("unsupported_count", m_unsupported);
+    r.s("unsupported_last", m_unsupported_last);
 
     if (im != nullptr)
         for (size_t i = 0; i < im->interfaces.size(); i++)
@@ -1359,10 +1365,13 @@ emulator::Result Memory::load_state(const StateReader &r)
         if ((present[p >> 3] & (1u << (p & 7))) == 0) continue;
         const size_t from = p * STATE_PAGE;
         const size_t len = std::min(STATE_PAGE, size - from);
-        if (at + len > packed.size()) break;
+        if (at + len > packed.size())
+            return emulator::Result::error(emulator::ErrorCode::FileError, name + ": truncated RAM pages");
         memcpy(buffer.data() + from, packed.data() + at, len);
         at += len;
     }
+    if (at != packed.size())
+        return emulator::Result::error(emulator::ErrorCode::FileError, name + ": excess RAM page data");
     return emulator::Result::ok();
 }
 

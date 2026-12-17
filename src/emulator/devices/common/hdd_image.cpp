@@ -264,6 +264,7 @@ void HddImage::save_state(StateWriter &w, const char * key, const std::string &d
     if (preserve_length && m_size > m_file_size && m_size - m_file_size < SECTOR_SIZE &&
         m_size % SECTOR_SIZE == 0 && !m_overlay.count(m_size - SECTOR_SIZE))
         image.resize(static_cast<size_t>(m_file_size));
+    if (preserve_length) w.n64("image_bytes", image.size());
     w.blob(key, dsk_tools::get_filename(m_file_name.empty() ? (device_name + ".img") : m_file_name),
            image.data(), image.size());
 }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 
 #include "sound.h"
@@ -673,12 +674,64 @@ void GenericSound::handle_audio_callback(uint8_t* stream, int len)
 
 //------------------- Introspection and control ----------------------------//
 
+// The clock-fed speaker splits spans at sample boundaries. The next
+// sample needs the filter delays too, even if recording starts only
+// after restore. Store float bits as numbers, never the host audio queue.
+void GenericSound::save_mono_filter(StateWriter &w) const
+{
+    if (!m_pipeline || m_channels != 1) return;
+    float samples[7] = {m_last_input};
+    w.n("sample_hz", m_sample_rate);
+    w.n("filter_hz", m_lpf_on ? m_lpf_coutoff : 0);
+    w.b("primed", m_dc_blocker.history(samples + 1));
+    if (m_lpf_on) m_filter.history(samples + 3);
+    uint32_t bits[7];
+    static_assert(sizeof bits == sizeof samples, "32-bit float required");
+    std::memcpy(bits, samples, sizeof bits);
+    w.array("filter", bits, 7);
+}
+
+emulator::Result GenericSound::load_mono_filter(const StateReader &r)
+{
+    const auto bad = emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid speaker sample state");
+    unsigned rate = 0, filter = 0;
+    const bool history = r.u("sample_hz", rate);
+    if (history && (rate < 8000 || rate > 192000)) return bad;
+    const uint64_t span = (uint64_t(m_system_clock) << 8) / (history ? rate : 8000);
+    if (m_counter >= span || m_acc_counter < 0 || uint64_t(m_acc_counter) > (span + 255) / 256 ||
+        m_accumulator < -32768 * m_acc_counter || m_accumulator > 32767 * m_acc_counter)
+        return bad;
+    if (!history) return emulator::Result::ok();
+    bool ready = false;
+    uint32_t bits[7];
+    std::fill_n(bits, 7, UINT32_MAX);
+    if (!r.u("filter_hz", filter) || filter >= rate / 2 ||
+        !r.b("primed", ready) || !r.array("filter", bits, 7)) return bad;
+    float samples[7];
+    std::memcpy(samples, bits, sizeof bits);
+    for (float v : samples)
+        if (!std::isfinite(v) || std::fabs(v) > 1e7f) return bad;
+    if (!m_pipeline) {
+        m_sample_rate = capture_rate();
+        setup_pipeline();
+    }
+    if (rate != m_sample_rate) {
+        // A different host sample grid cannot continue the partial sample.
+        m_counter = 0;
+        m_acc_counter = m_accumulator = m_accumulator_left = 0;
+    } else {
+        m_last_input = samples[0];
+        m_dc_blocker.restore(samples + 1, ready);
+        if (m_lpf_on && filter == unsigned(m_lpf_coutoff)) m_filter.restore(samples + 3);
+    }
+    return emulator::Result::ok();
+}
+
 void GenericSound::save_state(StateWriter &w)
 {
     ComputerDevice::save_state(w);
-    //Only what the emulation side carries between samples. The ring buffer of
-    //the audio driver belongs to the host, not to the machine, and the filter
-    //histories are worth one click at most
+    // The driver's ring buffer belongs to the host. The clock-fed speaker
+    // also saves its filter delays to reproduce the first resumed sample.
     w.n("counter", m_counter);
     w.n64("accumulator", static_cast<uint64_t>(m_accumulator));
     w.n64("acc_counter", static_cast<uint64_t>(m_acc_counter));
@@ -721,7 +774,7 @@ emulator::Result GenericSound::load_state(const StateReader &r)
     if (r.n64("acc_counter", v)) m_acc_counter = static_cast<int64_t>(v);
     m_accumulator_left = m_accumulator;
     if (r.n64("accumulator_left", v)) m_accumulator_left = static_cast<int64_t>(v);
-    r.u("volume", m_volume);
+    if (r.u("volume", m_volume)) set_volume(m_volume);
     r.b("muted", m_muted);
     r.b("idle_taken", m_idle_taken);
     r.b("listening", m_listening);

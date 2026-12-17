@@ -962,9 +962,11 @@ inline void pc_queue(const BusReply &dram)
         }
         r.step();
         if (slow) r.step();
+        const unsigned buffered = r.c("fetch_buffered");
         std::string state;
         r.state(false,state);
         r.state(true,state);
+        need(r.c("fetch_buffered") == buffered, "second VM2 word lost on restore");
         Trace trace(r);
         r.step(); r.step();
         const auto &v = trace.events;

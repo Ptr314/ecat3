@@ -196,6 +196,8 @@ emulator::Result Printer::load_state(const StateReader &r)
     uint64_t left = 0;
     if (r.n64("left", left)) m_left = (int64_t)left;
     r.u("printed", m_printed);
+    if (m_ack_ticks && (m_left < 0 || uint64_t(m_left) > m_char_ticks || (m_left != 0) != m_busy))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid printer phase");
     m_ack = m_busy && m_left > 0 && m_left <= m_ack_ticks;
     return emulator::Result::ok();
 }

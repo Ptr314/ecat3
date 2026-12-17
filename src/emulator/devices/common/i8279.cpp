@@ -209,7 +209,7 @@ public:
         r.array("sample", sample, 8);
         r.array("display", display, 16);
         r.array("rows", rows, 8);
-        if (mode > 037 || divider > 037 || cursor > 7 || clear_ticks > 16 * 31 ||
+        if (clock_stored >= clock_divider || mode > 037 || divider > 037 || cursor > 7 || clear_ticks > 16 * 31 ||
             row > 7 || (divider ? phase >= 64 * divider : phase != 0) ||
             address > 15 || inhibit > 017 || (pending && !locked))
             return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid i8279 state");
