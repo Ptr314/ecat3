@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: One-tick IRQ3 strobe from a synchronous 8253.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version IRQ3
+cpu:bus_sync = 1
+cpu:~irq3 = pulse.output[0]
+pulse : i8253 {
+    clock = 1
+}

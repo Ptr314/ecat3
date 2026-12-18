@@ -90,10 +90,6 @@ public:
         }
         return value;
     }
-    unsigned get_value_word(unsigned a) override { return get_value(a); }
-    void set_value_word(unsigned a, unsigned v, bool force=false) override {
-        set_value(a, v & 255, force);
-    }
 
     void set_value(unsigned a, unsigned v, bool force=false) override {
         if (force) return;

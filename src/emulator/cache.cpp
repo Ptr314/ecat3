@@ -4,7 +4,7 @@
 // Description: The cache of unpacked archives and inline data, source
 
 #include "cache.h"
-#include "checked_file.h"
+#include "platform/checked_file.h"
 
 #include <cstring>
 #include <ctime>

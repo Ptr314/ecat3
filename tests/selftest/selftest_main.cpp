@@ -31,9 +31,9 @@
 #include "emulator/audio/rate_match.h"
 #include "emulator/devices/common/sound.h"
 #include "headless/renderer_null.h"
-//Часть помощников dsk_tools объявлена в его внутреннем заголовке, и звать
-//его надо по полному пути: короткий "utils.h" из dsk_tools.h у MSVC попадает
-//в emulator/utils.h - он ищет кавычечный include и по цепочке включающих
+// Use the full path to the private dsk_tools utilities.
+// With a short quoted include MSVC also searches the including files
+// and may pick emulator/utils.h instead.
 #include "libs/dsk_tools/src/utils.h"
 
 #include "headless/console_args.h"
@@ -702,7 +702,7 @@ RateResult play_rate_match(const RateCase &c)
 
 //The level must come to the target and stay, the rate must settle at the
 //difference of the clocks and stand still, and the tone must have no breaks:
-//slipping frames holds the level just as well, and the tones of the Агат ЯЗС
+//slipping frames holds the level just as well, and the tones of the Agat YaZS
 //howl with it. A host that stalls must get its reserve, and one that merely
 //stopped or ran at another speed must not
 bool check_rate_match(std::string &message)

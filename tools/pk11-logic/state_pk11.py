@@ -289,9 +289,12 @@ def negatives(exe, root, case):
                ("rtc", "second_ticks", "_32768"), ("sound", "counter", "_999999"),
                ("printer", "left", "_9000"), ("storage", "pos", "_2048")],
         "fd": [("fdc", "offset", "_6250"), ("fdc", "index", "_513"),
+               ("fdc", "active", "_2"),
                ("fdc", "sector", "{hex:\n0000: 01\n}"), ("fdd0", "disk_size", "_0"),
                ("fdd0", "marks[0]", "_21"), ("fdd0", "marks[0]", "_4294967296")],
-        "hd": [("hdc", "index", "_513"), ("hdc", "data", "{hex:\n0000: 00\n}")],
+        # The buffer is already partly filled. The remaining bytes must fit too.
+        "hd": [("hdc", "index", "_513"), ("hdc", "data", "{hex:\n0000: 00\n}"),
+               ("hdc", "used", "_2049"), ("hdc", "used", "_2048")],
     }
     blobs = {"io": ["media/displayline.rgba", "media/displayimage.rgba",
                     "media/displayhigh.bin", "media/storage.sram", "rom/guest.bin"],
@@ -303,6 +306,13 @@ def negatives(exe, root, case):
     name = next(k for k in files if k.endswith(".ecats"))
     prefix, state = files[name].decode().split("@state 1")
     cases = []
+    if case in ("fd", "hd"):
+        # At 1:1 there is no fractional tick, so the writer omits clock_stored.
+        dev = case + "c"
+        changed, count = re.subn(r"^" + dev + r" : [^\n]+ \{\n", lambda m: m[0] + "\tclock_stored = _1\n",
+                                 state, flags=re.M)
+        assert count == 1
+        cases.append((name, (prefix+"@state 1"+changed).encode(), dev+".clock_stored"))
     for dev, key, value in edits[case]:
         pattern = (r"(^" + dev + r"(?: : [^\n]+)? \{\n(?:(?!^\}).)*?^\t" +
                    re.escape(key) + r" = )(\{hex:.*?\}|[^\n]+)")

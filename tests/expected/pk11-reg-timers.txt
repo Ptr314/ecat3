@@ -1,0 +1,14 @@
+[pit.counters] $0100 $0000 $0000
+[pit.counters] $0099 $0000 $0000
+[pit.counters] $0099 $0000 $0000
+[pit.counters] $0098 $0000 $0000
+[mapper.value16] $E208: $0099
+[cpu.registers] R0=000231 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001010 PSW=000344
+[pit.counters] $9999 $0000 $0000
+[batch.counters] $0002 $0012 $0000
+[single.counters] $0002 $0012 $0000
+[batch.outputs] $0001 $0001 $0001
+[single.outputs] $0001 $0001 $0001
+[batch.rises] $0000006D $0000002A $00000000
+[single.rises] $0000006D $0000002A $00000000
+[cpu.timeouts] $0000

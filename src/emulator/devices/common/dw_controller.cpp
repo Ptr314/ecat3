@@ -886,8 +886,8 @@ emulator::Result DWController::load_state(const StateReader &r)
                 "{MachineState|Saved state} " + name + ": file not found: " + file);
         res = open_image(path);
         if (!res) return res;
-        // Копия из снимка и его ОЗУ сняты вместе: запись в файл их
-        // рассогласовала бы, поэтому восстановленный диск пишет в память
+        // Restored RAM and media belong to the same instant.
+        // Keep writes in memory so they cannot change the original file.
         m_image.set_volatile(true);
     }
 

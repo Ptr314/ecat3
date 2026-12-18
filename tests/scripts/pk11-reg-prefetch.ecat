@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 self-modifying code and discarded vs consumed prefetch across the I/O hole.
+# @timeout 45
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600,002000,000600)
+COMMAND rom.set16(001000,012706,046000,000137,040000)
+COMMAND rom.set16(002000,000777)
+# MOV #INC R1,@#040006 replaces DEC R1. Only the new opcode may retire.
+COMMAND ram.set16(0,012737,005201,040006,005301,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(040000)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(1)
+LOG ram.value16(6)
+LOG cpu.fetch_buffered
+LOG cpu.bus_accesses
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG mmu.din
+LOG mmu.dout
+# HR7 and HR2 start at page zero. BR . discards the unanswered
+# fetch at 160000. NOP falls through and must take 004 instead.
+COMMAND ram.set16(017776,000777)
+COMMAND cpu.setreg(PC,157776)
+COMMAND cpu.tstep(2)
+LOG cpu.pc
+LOG cpu.bus_clocks
+LOG cpu.timeouts
+COMMAND ram.set16(017776,000240)
+COMMAND cpu.setreg(PC,157776)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.timeouts
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.timeout_address
+LOG cpu.timeouts
+EXIT

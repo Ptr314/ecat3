@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Стенд ВМ2 для проверки входов портов, защёлок, ВВ55, ВН59, 8279 и фиксированных линий MMU ПК-11.
+// Description: VM2 port inputs, latches, 8255, 8259, 8279 and fixed PK-11 MMU lines.
 @extends ../../tests/files/pk11-synthetic.cfg
 @version pins
 stim : port { size = _8 }

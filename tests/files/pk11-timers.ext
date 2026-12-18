@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Pin-driven and free-running PITs on the VM2 fixture.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version PIT
+pins : port {
+    size = 2
+    default = 0
+}
+pit : i8253 {
+    low_byte = 1
+    ~clk[0] = pins.value[0]
+    ~gate[0] = pins.value[1]
+}
+batch : i8253 {
+    clock = 1/4
+}
+single : i8253 {
+    clock = 1/4
+    clock0 = 1
+}
+edges : i8253-clock {
+    timers = batch
+    first_edge = 4
+}
+@before mapper:@memory[000000-177777]
+mapper:@memory[161010-161010] = pit[0]

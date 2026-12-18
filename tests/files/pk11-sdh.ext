@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: ПК-11 без дисков и приводов. Контроллеры D61 и D62 на шине ВМ2.
+// Description: PK-11 D61 and D62 on the VM2 bus without media or drives.
 @extends ../../tests/files/pk11-synthetic.cfg
 @version SDH
 storage : pk11-storage { hdc = hd }

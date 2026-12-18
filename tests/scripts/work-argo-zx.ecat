@@ -203,11 +203,10 @@ KEYUP key_down
 WAIT 50
 LOG tape.transport
 
-# SAVE: та же волна, разобранная обратно. ПЗУ Спектрума пишет на ленту
-# разрядом 3 порта $FE (SA-BYTES, $04C2) теми же длительностями, какими потом
-# читает, поэтому запись - это Pulser наоборот. Сам автомат проверяет
-# eCat3-selftest, гоняя блок через генератор и декодер; здесь
-# проверяется тракт машины: порт, линия, лентопротяжка и файл.
+# SAVE decodes the same waveform in reverse. The Spectrum ROM uses bit 3
+# of port $FE (SA-BYTES, $04C2) with the read timings. eCat3-selftest
+# checks the pulse generator and decoder together. This test exercises
+# the port, signal, transport and file on the machine.
 #
 # ZX.COM в наборе нет, поэтому волну выдает своя программа - ровно то, что
 # делает SA-BYTES: пилот-тон, два синхроимпульса и блок старшим битом вперед.

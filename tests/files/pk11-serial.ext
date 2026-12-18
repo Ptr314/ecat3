@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Clocked 8251 loopback with a separate CTS input on the VM2 bus.
+@extends ../../tests/files/pk11-synthetic.cfg
+@version Serial
+pins : port {
+    size = 2
+    default = 3
+}
+serial : i8251 {
+    low_byte = 1
+    ~txc = pins.value[0]
+    ~cts = pins.value[1]
+    ~rxd = serial.txd
+}
+@before mapper:@memory[000000-177777]
+mapper:@memory[161060-161061] = serial[0]

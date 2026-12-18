@@ -40,6 +40,15 @@ emulator::Result PK11Storage::load_config(SystemData *sd)
     return r;
 }
 
+emulator::Result PK11Storage::wiring_complete()
+{
+    // SDH selects FD0, FD1 or the hard disk. Code 2 must never start an FD.
+    if (fdc && fdc->drive_count() > 2)
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            name + ": only FD0 and FD1 can be connected");
+    return AddressableDevice::wiring_complete();
+}
+
 bool PK11Storage::reset_ready() const
 {
     return !hdc->reset_pending && (!fdc || !fdc->reset_pending);
@@ -133,12 +142,21 @@ void PK11Storage::hd_bdrq(bool level)
     else pos = (pos + 256) & 2047;
 }
 
-void PK11Storage::hd_byte(bool to_sram, uint8_t &db)
+bool PK11Storage::hd_grant(unsigned transferred, unsigned bytes) const
+{
+    // D65 may already have wrapped from the last page to the first.
+    if (!bytes) return transferred < hd_capacity() && pos != 0;
+    return bytes <= hd_capacity() && transferred <= hd_capacity() - bytes && pos <= hd_capacity() - bytes;
+}
+
+bool PK11Storage::hd_byte(bool to_sram, uint8_t &db)
 {
     // D67.13/.14 float during /BCS. D62 drives a single /WR or /RD.
     if (to_sram) cpu_read = false;
     transfer(to_sram, db, true);
     ++bcs;
+    // With /BCS asserted only A0..8 count. BDRQ carries to the next page.
+    return (pos & 511) == 0;
 }
 
 unsigned PK11Storage::get_direct(unsigned a)

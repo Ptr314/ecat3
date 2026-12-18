@@ -166,8 +166,8 @@ protected:
     // ВМ1: RTT и STEP кончаются выборкой следующей команды без опроса блока
     // прерываний, и между ними и этой командой запрос не берётся
     bool m_no_poll = false;
-    // ВМ2: тайм-аут остаётся двойным до удачной выборки первого opcode
-    // обработчика. В том числе между инструкциями (и в снимке).
+    // VM2: a second timeout is a double fault until the first handler
+    // opcode is fetched successfully, even across instructions or snapshots.
     bool m_vm2_timeout = false;
     void vm2_bus_error();
 
@@ -206,12 +206,11 @@ protected:
     uint16_t pop();
     void do_trap(uint16_t vector);
     void enter_halt_mode(uint16_t vector, bool report = true);
-    // ВМ2: слово состояния с разрядом 8 - флагом пультового режима. Он у нас
-    // отдельный (context.halt_mode), а на кристалле это разряд PSW: в
-    // пультовом режиме его пишет загрузка PSW словом (вектор, RTI, RTT,
-    // START, STEP), и в стек PSW уходит вместе с ним. RTI и RTT - только при
-    // возврате в 160000-177777 (load_psw_return), независимо от SEL
     bool vm2_sel() const { return has_console && (sel_present || halt_sel != 0); }
+    // VM2: PSW bit 8 is stored separately as context.halt_mode.
+    // A full PSW load in console mode writes it and stacking includes it.
+    // This applies to vectors, START and STEP. For RTI and RTT it
+    // applies only on return to 160000-177777 (load_psw_return), regardless of SEL.
     uint16_t psw_word() const;
     void load_psw_word(uint16_t value);
     void load_psw_return(uint16_t value);
@@ -235,8 +234,8 @@ public:
     // ВМ3: после пуска сразу войти в пульт (переключатель платы на «пульт»)
     bool start_in_halt = false;
 
-    // Vector of HALT and the console request for a ВМ2 without SEL
-    // (no sel parameter and halt_sel == 0); the ВМ1 and ВМ3 do not use it
+    // Vector of HALT and the console request for a VM2 without SEL
+    // (no sel parameter and halt_sel == 0); the VM1 and VM3 do not use it
     uint16_t halt_vector;
 
     pdp11core(int family_type);
@@ -245,15 +244,15 @@ public:
     // Clock periods the memory takes to answer a bus cycle (tn), 2 by default
     void set_reply_delay(unsigned int periods);
 
-    // База векторов пультового режима (вывод SEL процессора). У УК-НЦ 0160000,
-    // и вектор берётся от его старшего байта. При отсутствии sel_present
-    // нулевой halt_sel оставляет прежнюю ловушку через halt_vector.
+    // Console vector base on the SEL pins (0160000 on UKNC).
+    // The high byte supplies the vector base. Without sel_present,
+    // zero halt_sel retains the legacy trap through halt_vector.
     unsigned int halt_sel = 0;
-    // Нулевой SEL - полноценный регистр платы, а не отсутствие пульта.
-    // Ненулевой legacy halt_sel продолжает включать его сам.
+    // Zero is a valid board SEL register, distinct from no console.
+    // A nonzero legacy halt_sel still enables the console on its own.
     bool sel_present = false;
-    // На плате никто не отвечает на безадресное подтверждение VIRQ.
-    // У отвеченного вектора значение 0 допустимо и отдельно от этого флага.
+    // No responder for an unaddressed VIRQ acknowledgement.
+    // A responder can supply vector zero independently of this flag.
     bool virq_no_reply = false;
 
     // Что отдаёт процессору безадресное чтение - регистр начального пуска

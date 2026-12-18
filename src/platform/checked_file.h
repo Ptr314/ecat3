@@ -7,7 +7,11 @@
 
 #include <cstddef>
 #include <string>
-#include "result.h"
+#include "emulator/result.h"
+
+void remove_empty_directory(const std::string &path);
+enum class WriteResult { Ok, OpenError, WriteError };
+WriteResult write_file_checked(const std::string &path, const void *data, size_t size);
 
 // The Windows stream can return a short count even on a successful ReadFile.
 // A pre-sized string on its own is no evidence that all bytes arrived.

@@ -32,10 +32,60 @@ def output(path, data, check):
         path.write_bytes(data.encode('utf-8') if isinstance(data, str) else data)
 
 
+def archive(path, members, check):
+    import zipfile
+    # Compare payloads, independent of the host zlib version.
+    if check:
+        with zipfile.ZipFile(path) as z:
+            if {n: z.read(n) for n in z.namelist()} != members:
+                raise SystemExit(f'Diagnostic differs: {path}')
+    else:
+        with zipfile.ZipFile(path, 'w') as z:
+            for name, data in members.items():
+                info = zipfile.ZipInfo(name)
+                info.create_system = 0
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+
+
+def media(check):
+    """One cylinder with all four WD sector sizes and an 82-cylinder floppy."""
+    import struct
+    config = """// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Synthetic errors, interleaved IDs and extended FD geometry.
+@extends ../../tests/files/pk11-start.ext
+@version Media tests
+fdd0:image = extended.dsk
+fdd1:image = short.dsk
+hdd:image = errors.p11hd
+hdd:volatile = 1
+"""
+    payload, metadata = bytearray(), bytearray()
+    for code, size in enumerate((256, 512, 1024, 128)):
+        # IDs 1 and 2 are out of physical order. Each field has its own tag.
+        ids = (2, 1, 3, 4, 5, 6, 7, 8)
+        track = b''.join(bytes([n + 16*code])*size for n in ids)
+        payload.extend(track.ljust(9216, b'\0'))
+        meta = bytearray(512)
+        meta[:3] = bytes((len(ids), code, 16))
+        for i, n in enumerate(ids):
+            meta[4+2*i:6+2*i] = bytes((int(n == 8), n))
+        # ID 5 has a data CRC error, 6 has no DAM, 7 has a bad ID CRC.
+        meta[260:263] = bytes((0o100, 1, 0o20))
+        metadata.extend(meta)
+    footer = struct.pack('<8sHB501x', b'ECATMF01', 1, 4)
+    archive(FILES.parent / 'pk11-media.ext.zip', {
+        'pk11-media.ext': config.encode(),
+        'errors.p11hd': payload + metadata + footer,
+        'extended.dsk': (bytes([0x5a])*5120 + bytes([0xa5])*5120)*82,
+        'short.dsk': bytes([0x33])*80*2*10*512,
+    }, check)
+
+
 def disks(check):
     """A local blank floppy, a single empty MFM track and our diagnostic ROM."""
     import struct
-    import zipfile
     path = FILES.parent / 'pk11-disks.ext.zip'
     rom, symbols = assemble('disks', 0)
     config = """// SPDX-License-Identifier: GPL-3.0-or-later
@@ -53,17 +103,7 @@ hdd:volatile = 1
     members = {'pk11-disks.ext': config.encode(), 'disks.bin': rom.ljust(16384, b'\0'),
                'blank.dsk': bytes([29])*819200,
                'blank.p11hd': bytes(9728) + struct.pack('<8sHB501x', b'ECATMF01', 1, 1)}
-    # Compare payloads, independent of the host zlib version.
-    if check:
-        with zipfile.ZipFile(path) as z:
-            if {n: z.read(n) for n in z.namelist()} != members:
-                raise SystemExit(f'Diagnostic differs: {path}')
-    else:
-        with zipfile.ZipFile(path, 'w') as z:
-            for name, data in members.items():
-                info = zipfile.ZipInfo(name)
-                info.create_system = 0
-                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+    archive(path, members, check)
     # A changed loop address would leave cpu.until spinning in the guest.
     stops = ('WRITTEN', 'READ', 'FDEND', 'FORMAT', 'WRITE', 'READH', 'HDEND')
     script = (SCRIPTS / 'pk11-disks.ecat').read_text(encoding='utf-8')
@@ -148,4 +188,5 @@ if __name__ == '__main__':
     parser.add_argument('--check', action='store_true')
     check = parser.parse_args().check
     disks(check)
+    media(check)
     mixes(check)

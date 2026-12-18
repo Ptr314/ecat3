@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Seek and read cylinder 81 with and without a physical track.
+# @timeout 45
+MACHINE "../tests/files/pk11-media.ext.zip"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001000)
+# Reset, start FD0 and set a short head load time. R4 drains ST0..N to RAM.
+COMMAND rom.set16(001100,012737,022,161054,012737,020,161076,005037,161076)
+COMMAND rom.set16(001120,012737,3,161072,012737,341,161072,012737,2,161072,000777)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_12)
+# Wait for DIO. Read seven result bytes, then stop on BR .
+COMMAND rom.set16(001200,032737,100,161070,001774,012704,040000,012703,7,013724,161072,077303,000777)
+# Compare cylinder 81 on the 82- and 80-cylinder images. Wait for
+# the seek to complete and drain its SIS before sending Read Data.
+COMMAND rom.set16(002000,12737,22,161054,12737,17,161072,12737,0,161072,12737,121,161072)
+COMMAND rom.set16(002030,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002030)
+COMMAND cpu.tstep(_190000)
+LOG storage.fd_sis
+COMMAND rom.set16(001400,012737,10,161072,013700,161072,013701,161072,000777)
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.tstep(_8)
+LOG cpu.registers
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12737,106,161072,12737,0,161072,12737)
+COMMAND rom.set16(002030,121,161072,12737,0,161072,12737,1,161072,12737,2,161072,12737)
+COMMAND rom.set16(002060,37,161072,12737,5,161072,12737,377,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002100)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+LOG storage.sram(03000,03003)
+COMMAND rom.set16(002000,12737,26,161054,12737,17,161072,12737,1,161072,12737,121,161072)
+COMMAND rom.set16(002030,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002030)
+COMMAND cpu.tstep(_190000)
+LOG storage.fd_sis
+COMMAND rom.set16(001400,012737,10,161072,013700,161072,013701,161072,000777)
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.tstep(_8)
+LOG cpu.registers
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12737,106,161072,12737,1,161072,12737)
+COMMAND rom.set16(002030,121,161072,12737,0,161072,12737,1,161072,12737,2,161072,12737)
+COMMAND rom.set16(002060,37,161072,12737,5,161072,12737,377,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002100)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+LOG storage.sram(03000,03003)
+LOG storage.tc
+LOG cpu.timeouts
+EXIT

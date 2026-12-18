@@ -433,6 +433,8 @@ public:
 
 protected:
     SystemData * sd = nullptr;      //Stored by load_config(), used to locate files
+    // Use a fixed internal time unit independently of the processor domain.
+    emulator::Result reference_clock(unsigned hz);
     unsigned int clock_miltiplier;
     unsigned int clock_divider;
     CPU * cpu = nullptr;
@@ -526,6 +528,7 @@ class AddressableDevice: public ComputerDevice
 protected:
     bool can_read;
     bool can_write;
+    bool m_low_byte = false;
     unsigned int addresable_size;
 public:
     //Null for a memory nobody contends for. Set by load_bus_reply() from the
@@ -564,7 +567,7 @@ public:
     //A device on the low byte of a 1801 bus that decodes A0 itself (an 8-bit
     //Intel peripheral): a word cycle at its odd address reaches the register
     //at that address, see MemoryMapper::read_word_odd()
-    virtual bool byte_wide() const { return false; }
+    virtual bool byte_wide() const { return m_low_byte; }
 
     //A cell of memory at this address, which the debugger's dump may change
     //with set_value(force): the byte is stored and nothing else happens. A

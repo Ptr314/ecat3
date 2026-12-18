@@ -13,10 +13,15 @@ class WD1010 : public AddressableDevice
 {
 public:
     struct Bus {
-        virtual void hd_byte(bool to_sram, uint8_t &data) = 0;
+        // The host selects the drive and grants transfers. Only the host
+        // knows its buffer organization and when it needs another BDRQ.
+        virtual bool hd_selected() const = 0;
+        virtual unsigned hd_capacity() const = 0;
+        // A zero-length query tests continuation after a completed sector.
+        virtual bool hd_grant(unsigned transferred, unsigned bytes) const = 0;
+        virtual bool hd_byte(bool to_buffer, uint8_t &data) = 0;
         virtual void hd_bdrq(bool level) = 0;
         virtual void hd_irq(bool level) = 0;
-        virtual unsigned buffer_position() const = 0;
         virtual void unsupported_hd(const char *reason) = 0;
     };
     WD1010(InterfaceManager *im, EmulatorConfigDevice *cd);
@@ -32,10 +37,7 @@ public:
     bool byte_wide() const override { return true; }
     unsigned get_direct(unsigned a) override;
     unsigned get_value(unsigned a) override;
-    unsigned get_direct_word(unsigned a) override { return get_direct(a); }
-    unsigned get_value_word(unsigned a) override { return get_value(a); }
     void set_value(unsigned a, unsigned v, bool force = false) override;
-    void set_value_word(unsigned a, unsigned v, bool force = false) override { set_value(a, v, force); }
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned from, unsigned to, DeviceFieldValue &out) override;
     void save_state(StateWriter &w) override;
@@ -49,7 +51,7 @@ private:
     enum Phase { Idle, Accept, Step, Settle, Missing, Address, Data, Tail, Index, EndFormat };
     enum Op { Restore=020, Read=040, Write=060, Scan=0100, Format=0120, Seek=0160 };
     enum Error { NoMark=1, NoZero=2, Abort=4, NoID=020, DataCRC=0100, Bad=0200 };
-    // 8 MHz master clock. Fifteenths of a CLC express both 60 rps
+    // 8 MHz internal time base. Fifteenths of a tick express both 60 rps
     // and 5 Mbit/s exactly, even when an ID falls between clocks.
     enum { CLC=15, Turn=2000000, ByteTime=192, TrackBytes=9216 };
     Bus *bus = nullptr;

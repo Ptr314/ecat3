@@ -19,7 +19,8 @@ class PK11PPI : public I8255
         const unsigned latch = (control & 0x90) == 0x80 ? I8255::get_value(0) : 0xf0;
         return latch & ~(contacts() << 1 & 0x60) & (slct.input_level(0) ? 255 : 0xef);
     }
-    void outputs(unsigned a) {
+    void outputs() {
+        const unsigned a = pa();
         // XP5 in /PRST, /PSTB, /PSEL, /PAFD order. P5.14 inverts
         // pin 2 (PA3), P5.13 inverts pin 3 (PA2).
         lpt.change(15 ^ ((a & 3) | ((a & 8) >> 1) | ((a & 4) << 1)));
@@ -38,7 +39,7 @@ public:
     void reset(bool cold) override {
         I8255::reset(cold);
         if (cold) pd.change(0);
-        outputs(0);
+        outputs();
         sample.change(0);
         directions();
     }
@@ -61,14 +62,14 @@ public:
         if (force) return;
         switch (address & 3) {
         case 0:
-            if ((I8255::get_value(3) & 0x90) == 0x80) outputs(value);
+            if ((I8255::get_value(3) & 0x90) == 0x80) outputs();
             break;
         case 1:
             // D22.12 selects D27 on /IOW independently of D26's PB direction.
             pd.change(value & 255);
             break;
         case 3:
-            if (value & 128) outputs(0);
+            if (value & 128) outputs();
             break;
         }
     }

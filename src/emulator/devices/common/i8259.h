@@ -47,8 +47,6 @@ public:
     unsigned int get_value(unsigned int address) override;
     unsigned int get_direct(unsigned int address) override;
     bool byte_wide() const override { return true; }
-    unsigned int get_value_word(unsigned int address) override { return get_value(address); }
-    void set_value_word(unsigned int address, unsigned int value, bool force=false) override { set_value(address, value & 0xFF, force); }
     void set_value(unsigned int address, unsigned int value, bool force=false) override;
 
     std::vector<DeviceFieldInfo> get_device_fields() override;

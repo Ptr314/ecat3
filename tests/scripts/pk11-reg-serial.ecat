@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: 8251 CTS and TxC edges, one-byte word accesses and side-effect-free RX inspection.
+# @timeout 45
+MACHINE "../tests/files/pk11-serial.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# 8N1 x1, enable TX/RX. Ignore the high byte ($40 would reset the USART).
+COMMAND ram.set16(001000,012737,$4D,161061,012737,5,161061,012737,$405A,161060,012737,$40A5,161060)
+COMMAND ram.set16(001030,013700,161061,013701,161060,013702,161061,000777)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(3)
+LOG serial.mode
+LOG serial.command
+LOG serial.buffers
+COMMAND pins.set(0,2)
+LOG serial.shift
+# Assert CTS with TxC low. Only the following falling edge loads the shifter.
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+LOG serial.shift
+COMMAND pins.set(0,0)
+LOG serial.shift
+COMMAND cpu.tstep(1)
+LOG serial.buffers
+# Release CTS while the first byte is in flight. Its final bit still goes out.
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+LOG serial.shift
+LOG serial.traffic
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+LOG serial.shift
+LOG serial.buffers
+LOG serial.traffic
+# A peek must not clear RxRDY. The first guest data read must clear it.
+LOG mapper.value16(161060)
+LOG serial.buffers
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG serial.buffers
+# Restart on the next falling edge and finish the second byte.
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+LOG serial.traffic
+LOG serial.rx
+LOG serial.buffers
+LOG cpu.timeouts
+EXIT

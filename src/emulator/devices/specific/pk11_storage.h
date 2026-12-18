@@ -14,21 +14,19 @@ class PK11Storage : public AddressableDevice, private UPD765::Bus, private WD101
 public:
     PK11Storage(InterfaceManager *im, EmulatorConfigDevice *cd);
     emulator::Result load_config(SystemData *sd) override;
+    emulator::Result wiring_complete() override;
     bool reset_ready() const override;
     void reset(bool cold) override;
     bool byte_wide() const override { return true; }
     unsigned get_direct(unsigned a) override;
-    unsigned get_direct_word(unsigned a) override { return get_direct(a); }
     unsigned get_value(unsigned a) override;
-    unsigned get_value_word(unsigned a) override { return get_value(a); }
     void set_value(unsigned a, unsigned v, bool force = false) override;
-    void set_value_word(unsigned a, unsigned v, bool force = false) override { set_value(a, v, force); }
 
     // Controller side. DB is sampled or driven during the acknowledged cycle.
     enum Ack { NoAck, Dack, TerminalCount };
     Ack fd_drq(bool level, uint8_t &db);
     void hd_bdrq(bool level) override;
-    void hd_byte(bool to_sram, uint8_t &db) override;
+    bool hd_byte(bool to_sram, uint8_t &db) override;
     void fd_irq(bool level);
     void hd_irq(bool level) override;
 
@@ -40,7 +38,9 @@ public:
 private:
     UPD765 *fdc = nullptr;
     WD1010 *hdc = nullptr;
-    unsigned buffer_position() const override { return pos; }
+    bool hd_selected() const override { return drive() == 2; }
+    unsigned hd_capacity() const override { return sizeof ram; }
+    bool hd_grant(unsigned transferred, unsigned bytes) const override;
     void unsupported_hd(const char *reason) override { note_unsupported(reason); }
     bool dma(bool to_memory, uint8_t &data, bool &end) override;
     void interrupt(bool level) override { fd_irq(level); }

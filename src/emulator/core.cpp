@@ -583,19 +583,38 @@ void ComputerDevice::clock(MAYBE_UNUSED unsigned int counter)
     //Does nothing by default, but may be overridden
 }
 
+emulator::Result ComputerDevice::reference_clock(unsigned hz)
+{
+    if (!m_system_clock || !hz || (!config_parameter("clock").empty() &&
+        (!clock_divider || uint64_t(m_system_clock)*clock_miltiplier != uint64_t(hz)*clock_divider)))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            name + ": expected device clock of " + std::to_string(hz) + " Hz");
+    unsigned a = hz, b = m_system_clock;
+    while (b) {
+        const unsigned remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    clock_miltiplier = hz / a;
+    clock_divider = m_system_clock / a;
+    return emulator::Result::ok();
+}
+
 void ComputerDevice::system_clock(unsigned int counter)
 {
-    if (clock_miltiplier == clock_divider)
+    if (clock_miltiplier == clock_divider) {
         clock(counter);
-    else {
-        clock_stored += counter * clock_miltiplier;
-        unsigned int internal_clock = clock_stored / clock_divider;
-        if (internal_clock > 0)
-        {
-            clock(internal_clock);
-            clock_stored -= internal_clock * clock_divider;
-        }
+        return;
     }
+    // A reduced ratio can still have a large numerator for unrelated crystals.
+    const uint64_t scaled = uint64_t(counter) * clock_miltiplier + clock_stored;
+    uint64_t ticks = scaled / clock_divider;
+    clock_stored = unsigned(scaled % clock_divider);
+    while (ticks > UINT_MAX) {
+        clock(UINT_MAX);
+        ticks -= UINT_MAX;
+    }
+    if (ticks) clock(unsigned(ticks));
 }
 
 emulator::Result ComputerDevice::load_config(MAYBE_UNUSED SystemData * sd)
@@ -1074,13 +1093,14 @@ unsigned AddressableDevice::get_direct(const unsigned address)
 
 unsigned int AddressableDevice::get_value_word(unsigned int address)
 {
+    if (byte_wide()) return get_value(address) & 0xff;
     return (get_value(address) & 0xFF) | ((get_value(address + 1) & 0xFF) << 8);
 }
 
 void AddressableDevice::set_value_word(unsigned int address, unsigned int value, bool force)
 {
     set_value(address, value & 0xFF, force);
-    set_value(address + 1, (value >> 8) & 0xFF, force);
+    if (!byte_wide()) set_value(address + 1, (value >> 8) & 0xFF, force);
 }
 
 std::vector<DeviceFieldInfo> AddressableDevice::get_device_fields()

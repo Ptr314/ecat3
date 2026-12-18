@@ -377,7 +377,7 @@ pdp11operand pdp11core::decode_operand(unsigned int spec, bool is_byte, unsigned
     }
     default: {                                  // @X(Rn)
         uint16_t x = fetch();
-        if (m_abort && has_console) break;       // ВМ2: нет смещения для чтения указателя
+        if (m_abort && has_console) break;       // VM2: no displacement for the pointer read
         op.addr = read_word_checked((uint16_t)(context.R[reg] + x));
         break;
     }
@@ -390,7 +390,7 @@ uint16_t pdp11core::read_operand(pdp11operand & op, bool is_byte)
     if (op.is_reg)
         return is_byte? (uint16_t)(context.R[op.reg] & 0xFF) : context.R[op.reg];
 
-    // ВМ2: при тайм-ауте адресного слова сам операнд уже не читается.
+    // VM2: an address word timeout cancels the operand read.
     if (m_abort && has_console) return 0;
     op.bus_read = true;
     if (op.stream) return is_byte ? (uint16_t)(read_stream(op.addr) & 0xFF) : read_stream(op.addr);
@@ -572,7 +572,7 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
         // признак аварии шины от неё свалил бы в ловушку следующую команду
         m_abort = false;
     } else {
-        // ВМ2 без SEL: вход в пульт - обычная ловушка через
+        // VM2 without SEL enters the console via an ordinary trap through
         // halt_vector
         do_trap(halt_vector);
         if (!was) on_halt_mode(true);
@@ -778,8 +778,8 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
         // delivered - see UKNCChannels::update_irq()
         else if (ready & 4) {
             if (vm2_sel() && virq_no_reply) {
-                // Две записи ещё в USER, затем один безадресный цикл без
-                // ответчика. 274 - причина входа в пульт, не выданный вектор.
+                // Both writes still use USER, followed by an unanswered unaddressed
+                // cycle. 274 is the reason for console entry, not a supplied vector.
                 push(psw_word());
                 push(context.R[PDP11::REG_PC]);
                 if (m_abort) { vm2_bus_error(); cycles += C_TRAP; return true; }
@@ -789,8 +789,8 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
                 m_vm2_timeout = true;
                 note_trap(0274, context.R[PDP11::REG_PC]);
                 enter_halt_mode(0274, false);
-                // Принятая начальная модель: 64 f1 = 128 CLC. Это полное
-                // окно IAKO; VM2_BUS_TIMEOUT для обычного 004 сюда не входит.
+                // Initial model: 64 f1 = 128 CLC for the entire IAKO window.
+                // Do not add VM2_BUS_TIMEOUT for the normal 004 trap.
                 cycles += C_TRAP + 128;
                 return true;
             }
@@ -833,8 +833,8 @@ bool pdp11core::execute_double(uint16_t command, unsigned int & cycles)
 
     pdp11operand src_op = decode_operand((command >> 6) & 077, is_byte, cycles);
     uint16_t src = read_operand(src_op, is_byte);
-    // ВМ2 и ВМ3: при ошибке источника не разбирать приёмник. Даже одно
-    // чтение может подтвердить Poll, а адресная фаза — запросить HALT.
+    // VM2 and VM3: a source fault cancels destination decoding. Even a
+    // read can acknowledge Poll and the address phase can request HALT.
     if (m_abort && vm3) return true;
     pdp11operand dst_op;
     if (m_abort && has_console) {
@@ -1482,9 +1482,9 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         if (m_abort && has_console) return true;
         load_psw_return(psw);
         if (vm1_console) vm1_leave_console_psw();
-        // ВМ1 (описание кристалла, микрокод 6A): RTT кончается выборкой
-        // следующей команды без опроса прерываний - ни запрос, ни ловушка
-        // трассировки между RTT и этой командой не встают
+        // VM1 (chip description, microcode 6A): RTT fetches the next
+        // instruction without polling. Neither an interrupt nor a trace
+        // trap can intervene between RTT and that instruction.
         if (vm1_console) m_no_poll = true;
         else if (!has_console) m_no_trace = true;
         return true;
@@ -1749,21 +1749,21 @@ unsigned int pdp11core::execute()
     // ВМ1 так же: RTI кончается опросом прерываний (микрокод 2F-11), а RTT
     // и STEP - без него
     if ((vm3 || has_console || vm1_console) && command == 0000002 && get_flag(PDP11::F_T) && !context.halt_mode) trace = true;
-    // ВМ2: RTT подавляет и старый T. Следующая команда сама прочитает
-    // восстановленный T, поэтому m_no_trace для неё не ставим.
+    // VM2: RTT also suppresses the old T. The next instruction checks
+    // the restored T itself, so do not set m_no_trace for it.
     if (has_console && command == 0000006) trace = false;
     // Команда-ловушка (BPT, IOT, EMT, TRAP) ловушку трассировки за собой не
     // тянет (у ВМ3 тест 101 FKABD0, у ВМ2 - 060 теста 791404 диска ФОДОС:
     // RTT, затем IOT)
     if (vm3 && (command == 0000003 || command == 0000004 || (command & 0177000) == 0104000)) trace = false;
-    // ВМ2: декодер мог уже принять и 004 (JMP/JSR в регистр) или 010.
-    // Проверяем сам вход, включая ошибки при сохранении кадра. m_last_trapped
-    // служит для выбора шаблона времени и выставляется не для всех ловушек.
+    // VM2: decoding may already have taken 004 (register JMP/JSR) or 010.
+    // Check entry itself, including a fault while saving the frame.
+    // m_last_trapped selects timing templates and misses some traps.
     if (has_console && m_trap_count != traps_before) trace = false;
-    // ВМ2: HALT уже сохранил T в КРСП и принял пультовый вектор.
-    // Повторного входа через 014 по T прерванной программы нет.
+    // VM2: HALT has already saved T in CPS and accepted the console vector.
+    // Do not take 014 again for the interrupted program's T.
     if (command == 0000000 && vm2_sel()) trace = false;
-    // ВМ2 остаётся в WAIT до прерывания. T сохраняется в кадре прерывания.
+    // VM2 stays in WAIT until interrupted. The interrupt frame preserves T.
     if ((has_console || f11) && context.halted) trace = false;
 
     if (m_abort) {

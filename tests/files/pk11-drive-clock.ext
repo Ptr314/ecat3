@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: 6.25 MHz VM2 with one floppy drive and independent storage clocks.
+@extends ../../tests/files/pk11-start.ext
+@version Fractional clocks
+cpu:clock = _6250000
+fdc:drives = fdd0
+hdc:clock = _32/_25
+-fdd1
+-display
+display : bk-display {
+    vram = ram
+    mode = color
+}

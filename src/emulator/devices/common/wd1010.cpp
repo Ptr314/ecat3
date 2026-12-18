@@ -50,9 +50,7 @@ emulator::Result WD1010::load_config(SystemData *sd)
         if (!disk)
             return emulator::Result::error(emulator::ErrorCode::ConfigError, name + ": expected hdd-unit");
     }
-    if (m_system_clock != 8000000 || !clock_ratio_one())
-        return emulator::Result::error(emulator::ErrorCode::ConfigError, name + ": expected 8 MHz (1:1)");
-    return res;
+    return reference_clock(8000000);
 }
 
 emulator::Result WD1010::wiring_complete()
@@ -81,7 +79,7 @@ unsigned WD1010::size() const
 
 bool WD1010::ready() const
 {
-    return (select_reg & 010) && disk && disk->attached();
+    return bus && bus->hd_selected() && disk && disk->attached();
 }
 
 void WD1010::select(unsigned value)
@@ -262,10 +260,9 @@ void WD1010::start_data()
 {
     index = 0;
     if (op() != Scan) {
-        // P16HDC prepares the preceding page for a write (including
-        // FORMAT). Its first BDRQ advances D65 before /BCS goes low.
+        // Request the first outgoing block before asserting /BCS.
         if (!used && (op() == Write || op() == Format)) pulse();
-        if (used + length() > 2048 || bus->buffer_position() + length() > 2048) {
+        if (!bus->hd_grant(used, length())) {
             finish(Abort);
             return;
         }
@@ -277,12 +274,11 @@ void WD1010::start_data()
 void WD1010::byte()
 {
     if (op() != Scan) {
-        bus->hd_byte(op() == Read, data[index]);
+        const bool request = bus->hd_byte(op() == Read, data[index]);
         if (op() == Read) ++read_bytes;
         else ++write_bytes;
         ++used;
-        // /BCS holds A9:10. A full 512-byte page has just wrapped.
-        if (!(bus->buffer_position() & 511) && (index+1 < length() || left > 1 || op() == Read))
+        if (request && (index+1 < length() || left > 1 || op() == Read))
             pulse();
     }
     if (++index < length()) schedule(Data, ByteTime);
@@ -305,7 +301,7 @@ void WD1010::complete()
     if (--left) {
         if (id == 255) { finish(NoID); return; }
         ++id;
-        if (used == 2048 || !bus->buffer_position()) { finish(Abort); return; }
+        if (!bus->hd_grant(used, 0)) { finish(Abort); return; }
         search();
         return;
     }
@@ -386,11 +382,11 @@ void WD1010::clock(unsigned clocks)
 std::vector<DeviceFieldInfo> WD1010::get_device_fields()
 {
     auto list = AddressableDevice::get_device_fields();
-    list.push_back({"hd_csr", "D62 status without acknowledgement", false});
-    list.push_back({"hd_err", "D62 error", false});
+    list.push_back({"hd_csr", "Controller status without acknowledgement", false});
+    list.push_back({"hd_err", "Controller error", false});
     list.push_back({"hd_cmd", "Command, precompensation, count, ID, cylinder, SDH", false});
-    list.push_back({"hd_phase", "Event, delay in CLC/15, slot, next byte, sectors left, SRAM bytes", false});
-    list.push_back({"hd_motion", "Cylinder, angle in CLC/15, rate, ready", false});
+    list.push_back({"hd_phase", "Event, delay in 1/120 us, slot, next byte, sectors left, SRAM bytes", false});
+    list.push_back({"hd_motion", "Cylinder, angle in 1/120 us, rate, ready", false});
     list.push_back({"hd_counts", "Read bytes/sectors, output bytes/sectors, formats, scans, busy writes, BDRQ pulses", false});
     return list;
 }
@@ -454,6 +450,7 @@ emulator::Result WD1010::load_state(const StateReader &r)
 
 bool WD1010::read_state(const StateReader &r)
 {
+    if (clock_stored >= clock_divider) return false;
     if (!r.u("phase", phase)) { // a snapshot predating the controller
         r.u("select_reg", select_reg);
         return select_reg <= 255 && r.ok();
@@ -485,12 +482,14 @@ bool WD1010::read_state(const StateReader &r)
     r.b("drq", drq);
     r.b("fault", fault);
     r.b("stale", stale);
+    // Only the capacity is fixed. The host may restore its address counter later.
+    const unsigned capacity = bus->hd_capacity();
     if (!r.hex("data", data, sizeof data, 8, true) || select_reg > 255 ||
         phase > EndFormat || delay > 3*Turn || ((delay == 0) != (phase == Idle)) ||
         angle >= Turn || cylinder >= 2048 || target >= 2048 || rate > 15 ||
         precomp > 255 || count > 255 || id > 255 || command > 255 ||
         error > 255 || pending_error > 255 || slot >= 72 || index > sizeof data ||
-        left > 256 || used > 2048) return false;
+        left > 256 || used > capacity) return false;
     if (phase == Idle) return true;
     if (index > length()) return false;
     if (phase == Accept) return left && !index && !used;
@@ -501,7 +500,7 @@ bool WD1010::read_state(const StateReader &r)
     if (op() == Seek || op() == Restore || cylinder != target) return false;
     if (phase == Index || phase == EndFormat)
         return op() == Format && index == 512 && fits(count, size(), id);
-    if (phase == Data) return index < length() && (op() == Scan || used+length()-index <= 2048);
+    if (phase == Data) return index < length() && (op() == Scan || length()-index <= capacity-used);
     return op() != Format;
 }
 

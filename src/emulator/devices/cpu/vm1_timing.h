@@ -288,7 +288,7 @@ private:
     // Moment the processor sees RPLY for a strobe at t, both counted from
     // m_start: a whole instruction fits 32 bits easily
     uint32_t reply_time(uint32_t strobe, uint8_t kind, bool rmw_write, const BusReply * reply);
-    // ВМ2: from the poll to the release, CLC.
+    // VM2: from the poll to the release, CLC.
     static const int VM2_RELEASE_READ = 4;
     static const int VM2_RELEASE_WRITE = 3;
     uint32_t data_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,

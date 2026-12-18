@@ -209,18 +209,6 @@ public:
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
 
-    // Optional synchronous test/diagnostic sink. Times in absolute ticks.
-    struct BusEvent {
-        uint64_t sync, strobe, data, poll, release;
-        unsigned address, width, value, role;
-        bool write, continuation, halt, timeout;
-    };
-    class BusSink {
-    public:
-        virtual void event(const BusEvent &e) = 0;
-    };
-    BusSink *bus_sink = nullptr;
-
     // Byte access, used by the debugger and the disassembler
     virtual unsigned int read_mem(unsigned int address) override;
     virtual void write_mem(unsigned int address, unsigned int data) override;

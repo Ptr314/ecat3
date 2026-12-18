@@ -229,11 +229,6 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, bool write, unsi
     }
     if (m_bus_observer && !(speculative && sel.timeout))
         m_bus_observer->bus_complete(address, write, width, value, !sel.timeout);
-    if (bus_sink) {
-        const uint64_t t = m_timing->m_start;
-        bus_sink->event({t+p.sync, t+p.strobe, t+cycle.data, t+cycle.poll, t+cycle.release,
-                         address, width, value, role, write, continuation, halt, sel.timeout});
-    }
     if (overlap > cycle.data) {
         live_advance(overlap);
         m_opcode.early_poll = core->pins(event);
@@ -326,11 +321,6 @@ void k1801vm1::live_read_sel(unsigned gap, unsigned width)
     const unsigned sel = live.plan.t + gap * CLC;
     live_advance(sel);
     live.plan.t = sel + width * CLC;
-    if (bus_sink) {
-        const uint64_t at = m_timing->m_start + sel;
-        bus_sink->event({at, at, at, at, at + width * CLC, 0, 0, core->halt_sel,
-                         Timing::R_NONE, false, false, i_halt_mode.value != 0, false});
-    }
 }
 
 // INIT can rise before or after the A+2 data edge, and even fall
@@ -511,11 +501,6 @@ void k1801vm1::live_internal()
             p.t = p.strobe + 121*CLC;
         }
         live_advance(p.t);
-        if (bus_sink) {
-            const uint64_t t = m_timing->m_start;
-            bus_sink->event({t+p.sync, t+p.strobe, t+p.t, t+p.t, t+p.t,
-                             0, 0, 0, Timing::R_NONE, false, false, false, core->m_last_iako_timeout});
-        }
     }
     p.retire(0, 0);
 }
@@ -957,11 +942,6 @@ bool k1801vm1::live_tail()
         p.strobe = p.sync;
         live_advance(p.strobe);
         p.t = p.strobe + 3*CLC;
-        if (bus_sink) {
-            const uint64_t t = m_timing->m_start;
-            bus_sink->event({t+p.sync, t+p.strobe, t+p.strobe, t+p.strobe, t+p.t,
-                             0, 0, core->una_value, Timing::R_NONE, false, false, true, false});
-        }
         p.retire(0, 0);
     }
     if (!p.n || p.i != p.n) return false;

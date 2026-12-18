@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: ВМ2 с пропусками в карте USER для проверки тайм-аутов в MFUS, MTUS и при чтении вектора.
+// Description: VM2 USER holes for MFUS, MTUS and vector fetch timeouts.
 @extends ../../tests/files/pk11-cpu.ext
 @version fault
 -mapper:@memory[000000-177777] = ram

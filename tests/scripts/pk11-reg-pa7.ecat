@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Releasing PA7 must not clock the mouse when MSTB is already high.
+# @timeout 45
+MACHINE "../tests/files/pk11-io.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# Port A output, MSTB high, port A input, read back PA.
+COMMAND ram.set16(001000,012737,212,161036,012737,340,161030,012737,232,161036,013700,161030,000777)
+COMMAND cpu.setreg(PC,001000)
+MOUSE _2,-_3,0
+COMMAND cpu.until(001014)
+LOG ppi.pins
+LOG mouse.phase
+LOG mouse.packet
+COMMAND cpu.until(001026)
+LOG ppi.pins
+LOG mouse.phase
+LOG cpu.registers
+# Re-enable the output. Its cleared latch really does drive PA7 low.
+COMMAND ram.set16(001100,012737,212,161036,000777)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.until(001106)
+LOG ppi.pins
+LOG mouse.phase
+LOG cpu.timeouts
+EXIT

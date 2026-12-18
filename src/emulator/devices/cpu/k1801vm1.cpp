@@ -225,8 +225,8 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
     // регистр-регистр в секунду на 5,5 МГц (MOV R,R на модели ВМ3 - 7 тактов)
     m_reply_clocks = read_confg_value(cd, "reply_clocks", false, (unsigned int)4);
 
-    // Legacy halt_sel включает пульт ненулевым значением. Отдельный параметр
-    // sel включает его и при нуле (ВМ1 эти параметры не читает).
+    // Legacy halt_sel enables the console only when nonzero. Explicit
+    // sel also enables it at zero. Neither parameter applies to the VM1.
     core->halt_sel = read_confg_value(cd, "halt_sel", false, (unsigned int)0);
     core->sel_present = false;
     // Регистр начального пуска для пультовой команды 000020. По умолчанию -

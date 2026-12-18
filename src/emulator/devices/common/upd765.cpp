@@ -8,6 +8,7 @@
 #include "emulator/state.h"
 #include "emulator/utils.h"
 #include <algorithm>
+#include <set>
 
 namespace {
 enum { EN=0x80, DE=0x20, Overrun=0x10, ND=4, NW=2, MA=1,
@@ -37,16 +38,15 @@ emulator::Result UPD765::load_config(SystemData *sd)
 {
     auto res = FDC::load_config(sd);
     if (!res) return res;
-    std::vector<FDD*> drives;
-    res = load_drives(2, 2, drives);
+    res = reference_clock(8000000);
+    if (!res) return res;
+    res = load_drives(1, 4, disk);
     if (!res) return res;
     const unsigned motor_ms = read_confg_value(cd, "spinup_ms", false, 300u);
-    if (drives[0] == drives[1] || !motor_ms || motor_ms > 5000 ||
-        m_system_clock != 8000000 || !clock_ratio_one())
+    if (std::set<FDD*>(disk.begin(), disk.end()).size() != disk.size() || !motor_ms || motor_ms > 5000)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
-            name + ": expected two drives, 1..5000 ms spinup and 8 MHz (1:1)");
-    disk[0] = drives[0];
-    disk[1] = drives[1];
+            name + ": expected distinct drives and 1..5000 ms spinup");
+    d.resize(disk.size());
     spinup = us * 1000 * motor_ms;
     fixed_ready = read_confg_value(cd, "fixed_ready", false, false);
     return res;
@@ -82,7 +82,7 @@ void UPD765::reset(bool cold)
 {
     FDC::reset(cold);
     if (!cold) return; // INIT does not assert the controller RESET pin.
-    d[0] = d[1] = Drive();
+    std::fill(d.begin(), d.end(), Drive());
     selected = side = 0;
     timing = mode = 0;
     running = slow_rate = false;
@@ -100,8 +100,8 @@ void UPD765::select(unsigned drive, unsigned h, bool run, bool slow)
     selected = drive;
     side = h;
     slow_rate = slow;
-    running = run && drive < 2;
-    for (unsigned i = 0; i < 2; ++i) {
+    running = run && drive < d.size();
+    for (unsigned i = 0; i < d.size(); ++i) {
         if (!running || i != selected) {
             d[i].spin = d[i].unload = 0;
             ready(i);
@@ -120,7 +120,7 @@ void UPD765::set_reset(bool asserted)
         // A strapped input stays high across RESET. The mechanical
         // state below is independent of the level at pin 35.
         if (fixed_ready) return;
-        for (unsigned i = 0; i < 2; ++i)
+        for (unsigned i = 0; i < d.size(); ++i)
             if (d[i].ready) enqueue(0xc0 | i, d[i].cylinder);
         return;
     }
@@ -257,9 +257,9 @@ void UPD765::write(uint8_t value)
         received = next = 0;
         std::fill_n(cmd, sizeof cmd, 0);
         // Bind before the first RQM delay, not after the final parameter.
-        active = selected & 1;
-        generation = disk[active]->get_generation();
-        command_valid = selected < 2;
+        command_valid = selected < d.size();
+        active = command_valid ? selected : 0;
+        generation = command_valid ? disk[active]->get_generation() : 0;
         phase = Command;
         signal();
     }
@@ -290,6 +290,10 @@ void UPD765::accept()
         mode = cmd[2];
         return result(0);
     case Sense:
+        if (!command_valid) {
+            res[0] = unit | (fixed_ready ? 32 : 0);
+            return result(1);
+        }
         res[0] = unit | 8 | (v.cylinder ? 0 : 16) | (fixed_ready || v.ready ? 32 : 0) |
                  (disk[i]->is_protected() ? 64 : 0);
         return result(1);
@@ -305,8 +309,8 @@ void UPD765::accept()
         return result(2);
     case Seek: case Recal:
         // STEP and TRK0 operate even with RUN off during firmware discovery.
-        if (!command_valid || selected != i || generation != disk[i]->get_generation() || (unit & 3) > 1 || v.step)
-            enqueue(0x68 | unit, v.cylinder);
+        if (!command_valid || selected != i || generation != disk[i]->get_generation() || (unit & 3) >= d.size() || v.step)
+            enqueue(0x68 | unit, command_valid ? v.cylinder : 0);
         else {
             v.seek_generation = generation;
             v.unit = unit;
@@ -334,7 +338,7 @@ void UPD765::accept()
         id[2] = 1;
         id[3] = cmd[2];
     }
-    if (!command_valid || !running || selected != i || (unit & 3) > 1 ||
+    if (!command_valid || !running || selected != i || (unit & 3) >= d.size() ||
         !disk[i]->is_ready() || generation != disk[i]->get_generation()) return finish(0, 0, true);
     if (v.step || head != unit >> 2) return finish(ND);
     if (!(cmd[0] & 0x40)) {
@@ -619,7 +623,8 @@ void UPD765::check_media()
 
 void UPD765::clock(unsigned clocks)
 {
-    if (!running && !delay && !d[0].step && !d[1].step) return;
+    if (!running && !delay &&
+        std::none_of(d.begin(), d.end(), [](const Drive &v) { return v.step != 0; })) return;
     while (clocks) {
         if (phase == Execute) check_media();
         unsigned dt = clocks;
@@ -629,7 +634,7 @@ void UPD765::clock(unsigned clocks)
             if (v.spin) dt = std::min(dt, v.spin);
         }
         clocks -= dt;
-        for (unsigned i = 0; i < 2; ++i) {
+        for (unsigned i = 0; i < d.size(); ++i) {
             Drive &v = d[i];
             if (running && selected == i) {
                 v.angle = (v.angle + uint64_t(dt)) % turn;
@@ -652,7 +657,7 @@ void UPD765::state_restored()
 
 void UPD765::refresh_motion()
 {
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < d.size(); ++i) {
         const Drive &v = d[i];
         const unsigned h = phase == Execute && active == i ? head : side;
         disk[i]->motion(v.cylinder, h, uint64_t(v.angle) * IBM_MFM_TRACK_BYTES / turn,
@@ -663,13 +668,13 @@ void UPD765::refresh_motion()
 std::vector<DeviceFieldInfo> UPD765::get_device_fields()
 {
     auto list = FDC::get_device_fields();
-    list.push_back({"fd_msr", "D59 main status", false});
+    list.push_back({"fd_msr", "Main status", false});
     list.push_back({"fd_cmd", "Command and parameters", false});
     list.push_back({"fd_result", "ST0 ST1 ST2 CHRN or short result", false});
     list.push_back({"fd_id", "Current C H R N", false});
     list.push_back({"fd_sis", "SIS byte count followed by ST0/PCN pairs", false});
     list.push_back({"fd_phase", "Phase, event, clocks left, received, result bytes left, FIFO, byte, length", false});
-    list.push_back({"fd_motion", "Cylinder, angle, spin, step, ready per drive in CPU clocks", false});
+    list.push_back({"fd_motion", "Cylinder, angle, spin, step, ready per drive in 125 ns ticks", false});
     list.push_back({"fd_media", "Command drive, generation, selection retained, seek generations", false});
     list.push_back({"fd_counts", "Bytes and sectors from disk, bytes and sectors to disk", false});
     return list;
@@ -692,8 +697,10 @@ bool UPD765::get_field(const std::string &name, unsigned from, unsigned to, Devi
         else if (name == "fd_motion")
             for (const auto &v : d)
                 out.values.insert(out.values.end(), {v.cylinder,v.angle,v.spin,v.step,v.ready});
-        else if (name == "fd_media")
-            out.values = {active,generation,command_valid,d[0].seek_generation,d[1].seek_generation};
+        else if (name == "fd_media") {
+            out.values = {active,generation,command_valid};
+            for (const auto &v : d) out.values.push_back(v.seek_generation);
+        }
         else if (name == "fd_counts") out.values = {bytes_out,sectors_out,bytes_in,sectors_in};
         else return FDC::get_field(name, from, to, out);
     }
@@ -739,7 +746,7 @@ void UPD765::save_state(StateWriter &w)
     w.array("id", id, sizeof id);
     w.array("res", res, sizeof res);
     w.array("sis", sis, sizeof sis);
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < d.size(); ++i) {
         const auto &v = d[i];
         w.n_at("cylinder", i, v.cylinder);
         w.n_at("angle", i, v.angle);
@@ -750,7 +757,7 @@ void UPD765::save_state(StateWriter &w)
         w.n_at("period", i, v.period);
         w.n_at("target", i, v.target);
         w.n_at("unit", i, v.unit);
-        w.b(i ? "ready1" : "ready0", v.ready);
+        w.b(("ready" + std::to_string(i)).c_str(), v.ready);
     }
     if (phase == Execute && size) w.hex("sector", bytes, size);
 }
@@ -803,7 +810,7 @@ bool UPD765::read_state(const StateReader &r)
     r.array("id", id, sizeof id);
     r.array("res", res, sizeof res);
     r.array("sis", sis, sizeof sis);
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < d.size(); ++i) {
         auto &v = d[i];
         r.u_at("cylinder", i, v.cylinder);
         r.u_at("angle", i, v.angle);
@@ -815,11 +822,12 @@ bool UPD765::read_state(const StateReader &r)
         r.u_at("period", i, v.period);
         r.u_at("target", i, v.target);
         r.u_at("unit", i, v.unit);
-        r.b(i ? "ready1" : "ready0", v.ready);
+        r.b(("ready" + std::to_string(i)).c_str(), v.ready);
         if (v.angle >= turn || v.cylinder > 255 || v.target > 255 || v.unit > 7 ||
             v.spin > spinup || v.period > 32000 * us || v.step > v.period || v.unload > 512000 * us) return false;
     }
-    if (selected > 2 || (running && selected > 1) || side > 1 || active > 1 || head > 1 || phase > Result ||
+    if (clock_stored >= clock_divider || selected > 4 || (running && selected >= d.size()) ||
+        side > 1 || active >= d.size() || head > 1 || phase > Result ||
         event > EndFormat || bool(delay) != bool(event) || delay > spinup + 3*turn ||
         queued > sizeof sis || (queued & 1) || received > command_size() ||
         next > sizeof res || left > sizeof res - next || (phase == Result) != (left != 0) ||

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: BCD borrow, latched word, sampled GATE and shared vs per-channel PIT edges.
+# @timeout 45
+MACHINE "../tests/files/pk11-timers.ext"
+LOGDEFS _16,_16
+COMMAND cpu.pause()
+COMMAND ram.set16(001000,013700,161010,013701,161010,000777)
+COMMAND cpu.setreg(PC,001000)
+# Mode 0, BCD 0100. Load then latch 0099. A GATE change after
+# CLK rises must not stop the falling edge already enabled.
+COMMAND pit.set(3,$31)
+COMMAND pit.set(0,0)
+COMMAND pit.set(0,1)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+LOG pit.counters
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,0)
+LOG pit.counters
+COMMAND pit.set(3,0)
+COMMAND pins.set(0,1)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+LOG pit.counters
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+LOG pit.counters
+LOG mapper.value16(161010)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# Zero means 10000 in BCD. The first decrement gives 9999.
+COMMAND pit.set(3,$31)
+COMMAND pit.set(0,0)
+COMMAND pit.set(0,0)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+COMMAND pins.set(0,3)
+COMMAND pins.set(0,2)
+LOG pit.counters
+# Channel 0 mode 3 odd divisor, channel 1 mode 2 BCD.
+COMMAND batch.set(3,$16)
+COMMAND single.set(3,$16)
+COMMAND batch.set(0,5)
+COMMAND single.set(0,5)
+COMMAND batch.set(3,$55)
+COMMAND single.set(3,$55)
+COMMAND batch.set(1,$13)
+COMMAND single.set(1,$13)
+COMMAND cpu.tstep(_137)
+LOG batch.counters
+LOG single.counters
+LOG batch.outputs
+LOG single.outputs
+LOG batch.rises
+LOG single.rises
+LOG cpu.timeouts
+EXIT

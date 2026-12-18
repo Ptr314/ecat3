@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "fdd.h"
+#include "platform/checked_file.h"
 #include "emulator/utils.h"
 #include "libs/mfm_tools.h"
 #include "dsk_tools/core.h"
@@ -1220,20 +1221,13 @@ void FDD::change_protection()
     write_protect = !write_protect;
 }
 
-// Check the exact byte count and the final flush. On MinGW the UTF8 stream
-// wrapper does not expose short writes or close errors.
 emulator::Result FDD::write_image(const std::string &file_name, const uint8_t *data, size_t size)
 {
-#ifdef _WIN32
-    std::FILE *file = _wfopen(dsk_tools::utf8_to_wide(file_name).c_str(), L"wb");
-#else
-    std::FILE *file = std::fopen(file_name.c_str(), "wb");
-#endif
-    if (!file)
+    const auto result = size ? write_file_checked(file_name, data, size) : WriteResult::WriteError;
+    if (result == WriteResult::OpenError)
         return emulator::Result::error(emulator::ErrorCode::FileError,
             "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
-    const bool written = size && std::fwrite(data, 1, size, file) == size && !std::ferror(file);
-    if (std::fclose(file) != 0 || !written)
+    if (result != WriteResult::Ok)
         return emulator::Result::error(emulator::ErrorCode::FileError,
             "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error exporting disk.")) + "} " + file_name);
     return emulator::Result::ok();

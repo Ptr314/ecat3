@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: ПК-11. Общее ПЗУ программ проверки WE в обеих картах. В USER окна 2 и 3 показывают один банк с разными масками.
+// Description: Shared ROM for WE checks in both maps. USER windows 2 and 3 alias a bank with different masks.
 @extends ../../tests/files/pk11-mmu.ext
 @version WE
 @before mapper:@memory[000000-157777]

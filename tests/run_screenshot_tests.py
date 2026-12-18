@@ -38,11 +38,24 @@ def run(build, work, fixture):
     defaults = Path("deploy/.ecat.ini").read_bytes()
     if b"screenshot=original" not in defaults:
         raise RuntimeError("Missing screenshot setting")
+    disks = work / "disks.cfg"
+    config = Path("tests/files/cpu-static.cfg").read_text(encoding="utf-8")
+    for i in range(2):
+        config += f"""disk{i} : fdd {{
+    sides = 1
+    tracks = 1
+    sectors = 1
+    sector_size = _512
+    selector_value = {i}
+    files = "Test (*.dsk)"
+}}
+"""
+    disks.write_text(config, encoding="utf-8")
     for mode in ("original", "shown"):
         print(mode, flush=True)
         (work / "ecat.ini").write_bytes(defaults.replace(b"screenshot=original",
                                                        b"screenshot=" + mode.encode()))
-        subprocess.run([exe, fixture], cwd="deploy", check=True, timeout=45,
+        subprocess.run([exe, fixture, disks], cwd="deploy", check=True, timeout=45,
                        env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
 
 

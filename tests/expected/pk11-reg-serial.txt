@@ -1,0 +1,20 @@
+[serial.mode] &000115
+[serial.command] &000005
+[serial.buffers] tx=full rx=empty
+[serial.shift] &000000 &000000 &000000 &000012
+[serial.shift] &000000 &000000 &000000 &000012
+[serial.shift] &000001 &000132 &000000 &000012
+[serial.buffers] tx=full rx=empty
+[serial.shift] &000001 &000132 &000011 &000012
+[serial.traffic] &00000000000 &00000000000 &00000000000 &00000000000 &00000000000 &00000000000
+[serial.shift] &000000 &000132 &000000 &000012
+[serial.buffers] tx=full rx=full
+[serial.traffic] &00000000001 &00000000001 &00000000000 &00000000000 &00000000000 &00000000000
+[mapper.value16] &161060: &000132
+[serial.buffers] tx=full rx=full
+[cpu.registers] R0=000002 R1=000132 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001044 PSW=000344
+[serial.buffers] tx=full rx=empty
+[serial.traffic] &00000000002 &00000000002 &00000000000 &00000000000 &00000000000 &00000000000
+[serial.rx] &000245
+[serial.buffers] tx=empty rx=full
+[cpu.timeouts] &000000

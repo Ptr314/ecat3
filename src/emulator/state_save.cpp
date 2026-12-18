@@ -4,7 +4,7 @@
 // Description: Writing a saved state (.ecats / .ecats.zip), source
 
 #include "state_save.h"
-#include "checked_file.h"
+#include "platform/checked_file.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -19,17 +19,6 @@
 //в emulator/utils.h - он ищет кавычечный include и по цепочке включающих
 #include "libs/dsk_tools/src/utils.h"
 #include "libs/zip_writer.h"
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <cstdio>
-#include <cstdlib>
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -54,21 +43,12 @@ struct StateDirectory
         }
     }
 
-    static void remove_empty(const std::string &path)
-    {
-#ifdef _WIN32
-        RemoveDirectoryW(dsk_tools::utf8_to_wide(path).c_str());
-#else
-        rmdir(path.c_str());
-#endif
-    }
-
     ~StateDirectory()
     {
         if (root.empty()) return;
         for (const auto &file : files) dsk_tools::utf8_remove(file);
-        for (const auto &folder : folders) remove_empty(folder);
-        remove_empty(root);
+        for (const auto &folder : folders) remove_empty_directory(folder);
+        remove_empty_directory(root);
     }
 };
 

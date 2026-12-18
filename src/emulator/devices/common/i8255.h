@@ -42,8 +42,6 @@ public:
     //BIT #2,@#177101 and drops the strobe with BIC #200,@#177102; as two
     //bytes, the second would write the control word back and clear the ports
     bool byte_wide() const override { return true; }
-    unsigned int get_value_word(unsigned int address) override { return get_value(address) & 0xFF; }
-    void set_value_word(unsigned int address, unsigned int value, bool force=false) override { set_value(address, value & 0xFF, force); }
 
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) override;

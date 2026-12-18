@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Single-cylinder MFM drive for FD format and CRC round trips.
+@extends ../../tests/files/pk11-start.ext
+@version HFE
+fdd0:tracks = 1
+fdd0:max_tracks = 1

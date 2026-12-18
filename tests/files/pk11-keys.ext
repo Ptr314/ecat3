@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: МС7007 и датчики ВВ79. ВМ2 считывает все восемь строк матрицы через регистр данных.
+// Description: VM2 reads all eight MS7007 sensor rows through the 8279 data port.
 @extends ../../tests/files/pk11-synthetic.cfg
 @version D25
 -keyboard

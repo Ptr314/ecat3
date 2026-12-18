@@ -5,6 +5,7 @@
 
 #include "checked_file.h"
 
+#include <cstdio>
 #include <limits>
 #include "dsk_tools/core.h"
 #include "libs/dsk_tools/src/utils.h"
@@ -15,10 +16,36 @@
 #endif
 #include <windows.h>
 #else
-#include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
 #endif
+
+void remove_empty_directory(const std::string &path)
+{
+#ifdef _WIN32
+    RemoveDirectoryW(dsk_tools::utf8_to_wide(path).c_str());
+#else
+    rmdir(path.c_str());
+#endif
+}
+
+static bool write_and_close(std::FILE *file, const void *data, size_t size)
+{
+    const bool written = !size || (std::fwrite(data, 1, size, file) == size && !std::ferror(file));
+    return std::fclose(file) == 0 && written;
+}
+
+// MinGW's UTF-8 stream wrapper does not report short writes or close errors.
+WriteResult write_file_checked(const std::string &path, const void *data, size_t size)
+{
+#ifdef _WIN32
+    std::FILE *file = _wfopen(dsk_tools::utf8_to_wide(path).c_str(), L"wb");
+#else
+    std::FILE *file = std::fopen(path.c_str(), "wb");
+#endif
+    if (!file) return WriteResult::OpenError;
+    return write_and_close(file, data, size) ? WriteResult::Ok : WriteResult::WriteError;
+}
 
 bool read_file_exact(const std::string &path, long long size, std::string &data)
 {
@@ -75,8 +102,7 @@ bool StagedFile::stage(const std::string &target, const void *data, size_t size)
         close(fd);
         return false;
     }
-    const bool ok = !size || (std::fwrite(data, 1, size, f) == size && !std::ferror(f));
-    return std::fclose(f) == 0 && ok;
+    return write_and_close(f, data, size);
 #endif
 }
 

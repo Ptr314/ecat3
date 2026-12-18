@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: All sector sizes, interleaved IDs, SCNT zero and D61 bounds.
+# @timeout 45
+MACHINE "../tests/files/pk11-media.ext.zip"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001000)
+# R0 SDH, R1 start page, R2 sector, R3 sector count, R4 command.
+# Acknowledge the previous interrupt before programming the next command.
+COMMAND rom.set16(001100,013705,161056,010037,161054,010137,161076,010237,161046)
+COMMAND rom.set16(001120,010337,161044,010437,161056,000777)
+# Two 256-byte sectors. ID 1 follows ID 2 on the medium.
+COMMAND cpu.setreg(R0,010)
+COMMAND cpu.setreg(R1,0)
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(R3,2)
+COMMAND cpu.setreg(R4,044)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.hd_err
+LOG storage.hd_cmd
+LOG storage.buffer_pos
+LOG storage.irq_hd
+LOG storage.sram(_255,_256)
+LOG storage.hd_counts
+# Two 512-byte sectors. ID 1 follows ID 2 on the medium.
+COMMAND cpu.setreg(R0,051)
+COMMAND cpu.setreg(R1,0)
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(R3,2)
+COMMAND cpu.setreg(R4,044)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.hd_err
+LOG storage.hd_cmd
+LOG storage.buffer_pos
+LOG storage.irq_hd
+LOG storage.sram(_511,_512)
+LOG storage.hd_counts
+# Two 1024-byte sectors. ID 1 follows ID 2 on the medium.
+COMMAND cpu.setreg(R0,112)
+COMMAND cpu.setreg(R1,0)
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(R3,2)
+COMMAND cpu.setreg(R4,044)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.hd_err
+LOG storage.hd_cmd
+LOG storage.buffer_pos
+LOG storage.irq_hd
+LOG storage.sram(_1023,_1024)
+LOG storage.hd_counts
+# Two 128-byte sectors. ID 1 follows ID 2 on the medium.
+COMMAND cpu.setreg(R0,153)
+COMMAND cpu.setreg(R1,0)
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(R3,2)
+COMMAND cpu.setreg(R4,044)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.hd_err
+LOG storage.hd_cmd
+LOG storage.buffer_pos
+LOG storage.irq_hd
+LOG storage.sram(_127,_128)
+LOG storage.hd_counts
+# Count zero means 256. Only four sectors fit before the counter wraps.
+COMMAND cpu.setreg(R0,051)
+COMMAND cpu.setreg(R1,0)
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(R3,0)
+COMMAND cpu.setreg(R4,044)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.hd_err
+LOG storage.hd_cmd
+LOG storage.buffer_pos
+LOG storage.irq_hd
+LOG storage.sram(_2047)
+LOG storage.hd_counts
+# Starting on the last page must not wrap a 1024-byte sector into page zero.
+COMMAND cpu.setreg(R0,112)
+COMMAND cpu.setreg(R1,3)
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(R3,1)
+COMMAND cpu.setreg(R4,040)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_30000)
+LOG storage.hd_csr
+LOG storage.hd_err
+LOG storage.hd_cmd
+LOG storage.buffer_pos
+LOG storage.irq_hd
+LOG storage.sram(0,1)
+LOG storage.hd_counts
+LOG cpu.timeouts
+EXIT

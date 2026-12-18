@@ -158,8 +158,8 @@ emulator::Result HddUnit::load_state(const StateReader &r)
                 "{MachineState|Saved state} " + name + ": file not found: " + file);
         res = load_image(path);
         if (!res) return res;
-        // Копия образа в снимке пишется только в память, как у
-        // винчестера УК-НЦ: иначе файл и память снимка разойдутся
+        // Keep writes to restored media in memory, as on the UKNC.
+        // The backing file may no longer match the snapshot.
         m_image.set_volatile(true);
         uint64_t bytes = 0;
         if (r.n64("image_bytes", bytes) && bytes != m_image.file_bytes())

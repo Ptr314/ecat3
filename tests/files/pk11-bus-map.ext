@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Проверка циклов ВМ2 через перекрывающиеся окна, зеркала байтов и смещение ОЗУ на байт.
+// Description: VM2 cycles through overlapping windows, byte aliases and unaligned RAM.
 @extends ../../tests/files/pk11-halt.ext
 @version bus
 @before mapper:@memory[000000-157777]

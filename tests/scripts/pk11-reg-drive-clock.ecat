@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Fractional ticks, absent FD1 and HD command settling on a slower VM2.
+# @timeout 45
+MACHINE "../tests/files/pk11-drive-clock.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# Turn on FD0, then select FD1 with no corresponding drive.
+COMMAND rom.set16(001000,012737,022,161054,000777)
+COMMAND rom.set16(001100,012737,026,161054,012737,007,161072,012737,001,161072,000777)
+COMMAND rom.set16(001200,012737,010,161054,012737,020,161056,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001006)
+LOG cpu.bus_clocks
+LOG fdc.fd_motion
+LOG hdc.hd_motion
+COMMAND cpu.tstep(_1024)
+LOG cpu.bus_clocks
+LOG fdc.fd_motion
+LOG hdc.hd_motion
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_10)
+LOG fdc.fd_sis
+LOG fdc.fd_motion
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001214)
+LOG hdc.hd_phase
+COMMAND cpu.tstep(_10)
+LOG hdc.hd_phase
+LOG hdc.hd_err
+LOG cpu.timeouts
+EXIT

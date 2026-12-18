@@ -32,10 +32,7 @@ public:
     bool byte_wide() const override { return true; }
     unsigned get_direct(unsigned a) override;
     unsigned get_value(unsigned a) override;
-    unsigned get_direct_word(unsigned a) override { return get_direct(a); }
-    unsigned get_value_word(unsigned a) override { return get_value(a); }
     void set_value(unsigned a, unsigned v, bool force = false) override;
-    void set_value_word(unsigned a, unsigned v, bool force = false) override { set_value(a, v, force); }
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned from, unsigned to, DeviceFieldValue &out) override;
     void save_state(StateWriter &w) override;
@@ -43,6 +40,7 @@ public:
     void state_restored() override;
     bool get_busy() override { return phase != Idle || busy() != 0; }
     unsigned get_selected_drive() override { return selected; }
+    size_t drive_count() const { return disk.size(); }
     void select(unsigned drive, unsigned head, bool run, bool slow);
     void set_reset(bool asserted);
 
@@ -65,9 +63,10 @@ private:
         bool ready = false;
     };
     Bus *bus = nullptr;
-    FDD *disk[2] = {};
-    Drive d[2];
-    unsigned us = 8, spinup = 2400000, turn = 1600000;
+    std::vector<FDD*> disk;
+    std::vector<Drive> d;
+    enum { us = 8, turn = 200000 * us }; // Internal ticks, independent of the CPU.
+    unsigned spinup = 300000 * us;
     bool fixed_ready = false;
     unsigned selected = 0, side = 0;
     bool running = false, slow_rate = false, held = false;

@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: FD formatting, physical IDs, short DTL, scan step, wildcard and missing ID.
+# @timeout 45
+MACHINE "../tests/files/pk11-format.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# A blank cylinder, two sides with ten sectors of 512 bytes.
+COMMAND ram.save("../../tests/results/pk11-reg-blank.dsk",0,_10239)
+COMMAND fdd0.load("../../tests/results/pk11-reg-blank.dsk")
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001000)
+# Reset, start FD0 and set a short head load time. R4 drains ST0..N to RAM.
+COMMAND rom.set16(001100,012737,022,161054,012737,020,161076,005037,161076)
+COMMAND rom.set16(001120,012737,3,161072,012737,341,161072,012737,2,161072,000777)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_12)
+# Wait for DIO. Read seven result bytes, then stop on BR .
+COMMAND rom.set16(001200,032737,100,161070,001774,012704,040000,012703,7,013724,161072,077303,000777)
+# Format two physical IDs (3,1) with N=0, filler 245.
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12737,0,161040,12737,0,161040,12737)
+COMMAND rom.set16(002030,3,161040,12737,0,161040,12737,0,161040,12737,0,161040,12737)
+COMMAND rom.set16(002060,1,161040,12737,0,161040,12737,3,161076,5737,161056,12737,115)
+COMMAND rom.set16(002110,161072,12737,0,161072,12737,0,161072,12737,2,161072,12737,20)
+COMMAND rom.set16(002140,161072,12737,245,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002150)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+LOG fdd0.modified
+# Reload the physical track through HFE. DSK cannot express these IDs or lengths.
+COMMAND fdd0.save("../../tests/results/pk11-reg-format.hfe")
+COMMAND fdd0.eject()
+COMMAND fdd0.load("../../tests/results/pk11-reg-format.hfe")
+LOG fdd0.loaded
+LOG fdd0.modified
+# Read only 7 bytes via DTL, with EOT at the current sector. A sentinel
+# just beyond the requested length must survive.
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12701,7,5037,161040,77103,12737,176)
+COMMAND rom.set16(002030,161040,12737,3,161076,12737,106,161072,12737,0,161072,12737,0)
+COMMAND rom.set16(002060,161072,12737,0,161072,12737,1,161072,12737,0,161072,12737,1)
+COMMAND rom.set16(002110,161072,12737,5,161072,12737,7,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002126)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+LOG storage.sram(03000,03010)
+# Scan Equal compares sector 1 against zero and advances by STP=2 to ID 3.
+# The second half of the comparison buffer consists of wildcards.
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12701,200,5037,161040,77103,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002024)
+COMMAND rom.set16(001400,012701,200,012737,377,161040,077104,000777)
+COMMAND cpu.setreg(PC,001400)
+COMMAND cpu.until(001414)
+COMMAND rom.set16(002000,12737,3,161076,5737,161056,12737,121,161072,12737,0,161072,12737)
+COMMAND rom.set16(002030,0,161072,12737,0,161072,12737,1,161072,12737,0,161072,12737)
+COMMAND rom.set16(002060,3,161072,12737,5,161072,12737,2,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002100)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+# Missing ID 2: no bytes transferred and ST1.ND set.
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12737,106,161072,12737,0,161072,12737)
+COMMAND rom.set16(002030,0,161072,12737,0,161072,12737,2,161072,12737,0,161072,12737)
+COMMAND rom.set16(002060,2,161072,12737,5,161072,12737,0,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002100)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+# Keep the HFE in high RAM, outside the guest's results. Both sides
+# occupy 1024 + 49*512 bytes. Track 0 alternates 256 bytes per side.
+# Flip one data bit in the ID CRC of sector 3 and the data CRC of sector 1.
+# HFE offsets 1612 and 3128 correspond to MFM cell bytes 332 and 1080.
+COMMAND ram.load("../../tests/results/pk11-reg-format.hfe",_32768)
+LOG ram.value(_34380)
+LOG ram.value(_35896)
+COMMAND ram.set(_34380,$50)
+COMMAND ram.set(_35896,$A6)
+COMMAND ram.save("../../tests/results/pk11-reg-crc.hfe",_32768,_58879)
+COMMAND fdd0.load("../../tests/results/pk11-reg-crc.hfe")
+LOG fdd0.loaded
+# ID CRC stops before DMA. A bad data CRC still delivers all 128 bytes.
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12737,106,161072,12737,0,161072,12737)
+COMMAND rom.set16(002030,0,161072,12737,0,161072,12737,3,161072,12737,0,161072,12737)
+COMMAND rom.set16(002060,3,161072,12737,5,161072,12737,200,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002100)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+COMMAND rom.set16(002000,5737,161054,12737,3,161076,12737,106,161072,12737,0,161072,12737)
+COMMAND rom.set16(002030,0,161072,12737,0,161072,12737,1,161072,12737,0,161072,12737)
+COMMAND rom.set16(002060,1,161072,12737,5,161072,12737,200,161072,777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.until(002100)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001226)
+LOG ram.value16(0,015)
+LOG storage.fd_counts
+LOG storage.irq_fd
+LOG storage.buffer_pos
+LOG storage.tc
+LOG storage.unsupported
+LOG cpu.timeouts
+EXIT

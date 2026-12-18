@@ -1,0 +1,12 @@
+[cpu.bus_clocks] 59 0 59 0
+[fdc.fd_motion] 0 19 2399981 0 0
+[hdc.hd_motion] 0 1125 0 0
+[cpu.bus_clocks] 18491 0 18491 0
+[fdc.fd_motion] 0 23612 2376388 0 0
+[hdc.hd_motion] 0 355020 0 0
+[fdc.fd_sis] 2 105 0
+[fdc.fd_motion] 0 23670 0 0 0
+[hdc.hd_phase] 1 1635 0 0 1 0
+[hdc.hd_phase] 0 0 0 0 1 0
+[hdc.hd_err] 2
+[cpu.timeouts] 0

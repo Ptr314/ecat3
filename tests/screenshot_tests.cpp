@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Qt screenshot action and render surface resize regressions.
+// Description: Qt screenshot, render surface resize and disk autosave regressions.
 
 #include <QAction>
 #include <QApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
+#include <QTemporaryDir>
 #include <QFileInfo>
 #include <QImage>
 #include <QTimer>
@@ -105,13 +108,106 @@ static bool exercise(MainWindow &window, const QString &fixture)
     return ok;
 }
 
+// Exercise the real window actions on disposable, machine-independent media.
+// A command-line script disables autosave and cannot cover these paths.
+static bool autosave(MainWindow &window, const QString &fixture)
+{
+    QTemporaryDir temp;
+    if (!temp.isValid() || !load(window, fixture)) return false;
+    auto action = window.findChild<QAction*>("actionDiskAutosave");
+    auto backups = window.findChild<QAction*>("actionDiskBackups");
+    auto &e = *window.e;
+    auto a = dynamic_cast<FDD*>(e.dm->get_device_by_name("disk0", false));
+    auto b = dynamic_cast<FDD*>(e.dm->get_device_by_name("disk1", false));
+    if (!a || !b || !action || !backups) return false;
+    action->setChecked(true);
+    backups->setChecked(true);
+    const auto tick = [&] {
+        return QMetaObject::invokeMethod(&window, "update_fdds", Qt::DirectConnection);
+    };
+    const auto eject = [&](unsigned n) {
+        return QMetaObject::invokeMethod(&window, "fdd_eject", Qt::DirectConnection, Q_ARG(unsigned int, n));
+    };
+    // An idle timer tick must not queue an emulation-thread round trip.
+    std::promise<void> entered, release;
+    auto start = entered.get_future(), stop = release.get_future();
+    std::atomic<bool> timeout{false};
+    std::thread owner([&] {
+        e.invoke([&] {
+            entered.set_value();
+            timeout = stop.wait_for(std::chrono::seconds(2)) == std::future_status::timeout;
+        });
+    });
+    start.wait();
+    const bool idle = tick();
+    release.set_value();
+    owner.join();
+    if (!idle || timeout) return false;
+
+    const QString one = temp.filePath("a.dsk"), two = temp.filePath("a.ecat-tmp.dsk");
+    const QByteArray blank(512, 0);
+    for (const auto &path : {one, two}) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(blank) != blank.size()) return false;
+    }
+    auto contents = [](const QString &path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    auto mount = [&](const QString &other) {
+        bool ok = false;
+        e.invoke([&] {
+            ok = a->load_image(one.toStdString()) && b->load_image(other.toStdString())
+                && a->SeekSector(0, 1) == 512 && b->SeekSector(0, 1) == 512;
+            if (ok) { a->WriteByte(11); b->WriteByte(22); }
+        });
+        return ok;
+    };
+    // Neither eject nor a machine change may discard conflicting edits.
+    if (!mount(one) || !tick() || !eject(0) || contents(one) != blank ||
+        !a->get_loaded() || !b->get_loaded() || !a->is_modified() || !b->is_modified()) return false;
+    if (window.close() || !load(window, fixture) || e.dm->get_device_by_name("disk0", false) != a ||
+        !a->is_modified() || contents(one) != blank) return false;
+
+    e.invoke([&] { a->unload(); b->unload(); });
+    if (!mount(two) || !tick()) return false;
+    QByteArray x = blank, y = blank;
+    x[0] = 11;
+    y[0] = 22;
+    if (contents(one) != x || contents(two) != y || a->is_modified() || b->is_modified()) return false;
+    e.invoke([&] { a->WriteByte(33); b->WriteByte(44); });
+    // Block replacement after the initial save. An explicit eject must retry
+    // even after a failed timer tick on this generation.
+    const QString saved = temp.filePath("saved.dsk");
+    if (!QFile::rename(one, saved) || !QDir().mkdir(one) || !tick() ||
+        !eject(0) || !a->is_modified() || !a->get_loaded() || contents(saved) != x ||
+        !QDir().rmdir(one) || !QFile::rename(saved, one)) return false;
+    x[0] = 33;
+    y[0] = 44;
+    if (contents(two) != y) return false;
+    e.invoke([&] { b->WriteByte(55); });
+    y[0] = 55;
+    if (!eject(0) || a->get_loaded() || contents(one) != x || !load(window, fixture) ||
+        contents(two) != y) return false;
+    // Each generation gets only one backup, containing the unmodified original.
+    const QDir dir(temp.path());
+    const auto files = dir.entryList(QDir::Files);
+    if (files.size() != 4) return false;
+    for (const auto &file : files) {
+        const QString path = dir.filePath(file);
+        if (path != one && path != two && contents(path) != blank) return false;
+    }
+    std::cout << "idle timer, conflicting mounts, autosave, backups, retry, eject, switch and close: ok" << std::endl;
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
     MainWindow window;
-    const bool ok = exercise(window, app.arguments().at(1));
-    window.e->stop_emulation();
+    const bool ok = exercise(window, app.arguments().at(1)) && autosave(window, app.arguments().at(2));
+    if (window.e) window.e->stop_emulation();
     return ok ? 0 : 1;
 }

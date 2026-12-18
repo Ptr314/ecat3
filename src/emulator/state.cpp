@@ -4,7 +4,7 @@
 // Description: Saved machine state (.ecats), reading and writing the text
 
 #include "state.h"
-#include "checked_file.h"
+#include "platform/checked_file.h"
 
 #include <cstdio>
 #include <cstring>

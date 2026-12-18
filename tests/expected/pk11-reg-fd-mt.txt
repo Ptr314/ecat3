@@ -1,0 +1,21 @@
+[ram.value16] &000000: &000000 &000000 &000000 &000001 &000000 &000001 &000002
+[storage.fd_counts] &00000002000 &00000000002 &00000000000 &00000000000
+[storage.irq_fd] &000000
+[storage.buffer_pos] &000000
+[storage.tc] &00000000001
+[storage.sram] &002777: &132 &245
+[storage.irq_fd] &000001
+[storage.irq_hd] &000000
+[storage.ir1] &000001
+[storage.irq_fd] &000001
+[storage.irq_hd] &000001
+[storage.ir1] &000001
+[storage.irq_fd] &000001
+[storage.irq_hd] &000000
+[storage.ir1] &000001
+[ram.value16] &000000: &000000 &000000 &000000 &000000 &000000 &000002 &000002
+[storage.fd_counts] &00000003000 &00000000003 &00000000000 &00000000000
+[storage.irq_fd] &000000
+[storage.buffer_pos] &000000
+[storage.ir1] &000000
+[cpu.timeouts] &000000

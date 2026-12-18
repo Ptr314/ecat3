@@ -4,7 +4,7 @@
 // Description: Configuration extensions (.ext, .ext.zip), source
 
 #include "config_ext.h"
-#include "checked_file.h"
+#include "platform/checked_file.h"
 #include "base64.h"
 #include "cache.h"
 #include "utils.h"

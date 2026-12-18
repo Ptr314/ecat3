@@ -330,8 +330,8 @@ def prepare(test):
         s = s.replace('"../../tests/', as_path_prefix(TESTS_DIR))
         commands.append(s)
 
-    # Проверка первого пакета при смене машины сразу после handshake.
-    # Даже пустая строка перед MACHINE была бы командой на старой машине.
+    # Check the first batch on a machine switch just after the handshake.
+    # Even a blank line before MACHINE would run on the old machine.
     start = re.search(r"^#[ \t]*@mcp-first[ \t]+(.+)$", text, re.M)
     if start:
         while commands and not commands[0]:

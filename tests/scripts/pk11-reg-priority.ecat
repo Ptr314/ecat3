@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 priority sample between NOP and MOV R0,(R1).
+# @timeout 45
+MACHINE "../tests/files/pk11-priority.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# Warm up with BR . so both trials start after the same instruction.
+COMMAND ram.set16(001000,000777)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(2)
+COMMAND ram.set16(000270,004000,000200)
+COMMAND ram.set16(004000,000777)
+COMMAND ram.set16(002000,000240,010011,000777)
+COMMAND cpu.setreg(PSW,0)
+COMMAND cpu.setreg(SP,010000)
+COMMAND cpu.setreg(R1,003000)
+COMMAND cpu.setreg(R0,012345)
+COMMAND ram.set16(003000,0)
+COMMAND cpu.setreg(PC,002000)
+COMMAND pulse.set(3,$18)
+# Mode 4 with count 15. IRQ3 wins, stacked PC=002002, RAM unchanged.
+COMMAND pulse.set(0,_15)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.bus_poll
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG ram.value16(003000)
+LOG ram.value16(007774,007777)
+COMMAND cpu.setreg(PSW,0)
+COMMAND cpu.setreg(SP,010000)
+COMMAND cpu.setreg(R1,003000)
+COMMAND cpu.setreg(R0,012345)
+COMMAND ram.set16(003000,0)
+COMMAND cpu.setreg(PC,002000)
+COMMAND pulse.set(3,$18)
+# One tick later MOV completes before the trap. PC=002004, RAM=012345.
+COMMAND pulse.set(0,_16)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.bus_poll
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG ram.value16(003000)
+LOG ram.value16(007774,007777)
+LOG cpu.timeouts
+EXIT

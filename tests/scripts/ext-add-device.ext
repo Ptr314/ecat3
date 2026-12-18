@@ -1,11 +1,8 @@
-// Расширение: новое устройство и место строки в карте (@before)
-// Поверх uknc/reset-test.cfg добавляется второй счетный цикл в ПЗУ, counter2,
-// который увеличивает слово 102 вместо 100. Его диапазон ставится в карту
-// ПЕРЕД диапазоном исходного счетчика: карта отдает адрес первой подходящей
-// строке, поэтому центральный процессор крутит новый цикл - растет слово 102,
-// а 100 стоит на нуле. Добавленный в конец карты, диапазон не ответил бы
-// никогда. Второе новое устройство, порт, ставится перед ram; порядок
-// устройств проверяет tests/check_headless.py через --print-config.
+// Add a second ROM loop to uknc/reset-test.cfg with @before.
+// It increments word 102 instead of 100. The first matching range wins,
+// so the old word stays at zero. Appending the new range would hide it.
+// The port precedes ram. tests/check_headless.py checks device order
+// using --print-config.
 // @timeout 29
 @extends uknc/reset-test.cfg
 @version Тест добавления устройства (.ext)
