@@ -6,6 +6,7 @@
 MACHINE "../tests/files/pk11-loop.ext"
 LOGDEFS _16,_8
 COMMAND cpu.pause()
+COMMAND display.precise(1)
 COMMAND rom.set16(0,001000,000600)
 # MOV sign-extended immediate words in firmware order.
 COMMAND rom.set16(001000,012737,177612,161036)

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11 BPT writes the two words of a visible DMA pair.
+MACHINE "../tests/files/pk11-start.ext"
+COMMAND display.precise(1)
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND ram.load("../tests/files/pk11/beam.bin")
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(014,003000,000600)
+COMMAND rom.set16(003000,000777)
+# HR2 maps the stack to PA $4004..$4007. BPT pushes PSW, then PC.
+COMMAND rom.set16(001000,012737,100,161204,012706,040010,012702,_251)
+COMMAND rom.set16(001016,077201,000003,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001020)
+LOG display.time
+LOG cpu.registers
+LOG mmu.writes
+# At T=12299 the PSW is already in RAM. PC changes later in this step.
+COMMAND display.trace(1,$4004,$4004)
+COMMAND cpu.tstep(1)
+LOG display.time
+LOG cpu.registers
+LOG cpu.trap_vector
+LOG mmu.writes
+LOG ram.value16($4004,$4007)
+LOG display.trace
+LOG display.pipeline
+EXIT

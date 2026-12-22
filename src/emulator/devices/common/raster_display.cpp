@@ -57,6 +57,18 @@ emulator::Result RasterDisplay::load_config(SystemData *sd)
         // event is on the first processor clock at or after it, and
         // m_sync_end_delay clocks later
         m_counts_sync_end = (m_counts_per_line * 68 + 383) / 384 + m_sync_end_delay;
+    } else if (m_standart == "pk11") {
+        m_lines = m_half_frame_lines = 312;
+        m_frame_rate = 50;
+        m_interlaced = false;
+        m_top_blank = 12;
+        m_bottom_blank = 0;
+        m_hsync_length_ms = 0;
+        m_counts_per_line = 512;
+        m_frame_clocks = m_counts_per_line * m_lines;
+        // Event 2 is issued before advancing the row, even on a multi-line step.
+        m_counts_sync_end = m_counts_per_line;
+        seek_progressive(0, 0);
     } else if (m_standart == "uknc") {
         // Видеоконтроллер УК-НЦ: 312 строк по 64 мкс без чересстрочности,
         // 288 из них видимые (строки 19..306), по 640 точек в строке.

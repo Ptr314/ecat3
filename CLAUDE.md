@@ -119,6 +119,9 @@ from a regression.
 
 ## Core rules
 
+**Main principles and rules**
+- `docs\PRINCIPLES.md`
+
 **Devices**
 - Two-phase init: the constructor creates `Interface` members and defaults and must not touch other devices,
   nor have side effects or leak (the extension editor constructs every device of a machine without

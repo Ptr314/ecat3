@@ -142,6 +142,9 @@ void PK11MMU::trace(unsigned int event, unsigned int address, unsigned int data,
 void PK11MMU::bus_address(unsigned int address, bool write, unsigned int width,
                           bool continuation, bool reply)
 {
+    // Only the top 2 KiB can assert raw HALT or capture a USER address.
+    // Other pin changes are delivered by interface_callback or register writes.
+    if (address < 0174000 && !m_raw_halt && !m_virtual_cycle && !m_trace_left) return;
     m_raw_halt = address >= 0174000 && address <= 0177777;
     m_virtual_cycle = !halted() && address >= 0174000 && address < 0177700 && reply;
     if (m_virtual_cycle && !continuation) {
@@ -157,6 +160,10 @@ void PK11MMU::bus_address(unsigned int address, bool write, unsigned int width,
 void PK11MMU::bus_complete(unsigned int address, bool write, unsigned int width,
                            unsigned int data, bool reply)
 {
+    // Only filter subsequent cycles. SYNC may have consumed the last
+    // trace entry while this transfer still has to release raw HALT.
+    if (!m_trace_left) m_observe_from = 0174000;
+    if (!m_raw_halt && !m_virtual_cycle && !m_trace_left) return;
     if (m_virtual_cycle && write && reply) { m_ef &= ~2u; update_signals(); }
     trace(write ? 3 : 2, address, data, width, reply ? 2 : 0);
     m_raw_halt = m_virtual_cycle = false;
@@ -193,6 +200,16 @@ unsigned int PK11MMU::physical_byte(unsigned int address) const
     return offset == ~0u ? 0 : m_bytes[offset];
 }
 
+// The display reads two words at the first CAS. All module boundaries
+// and aliases are aligned to four bytes, so decode the pair only once.
+uint32_t PK11MMU::physical_pair(unsigned int address) const
+{
+    const unsigned offset = physical_offset(address & ~3u);
+    if (offset == ~0u) return 0;
+    const uint8_t *p = m_bytes + offset;
+    return p[0] | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+
 unsigned int PK11MMU::get_direct(unsigned int address)
 {
     if (is_register(address)) return (reg(address) >> ((address & 1) * 8)) & 255;
@@ -217,7 +234,13 @@ unsigned int PK11MMU::get_value_word(unsigned int address)
     if (is_register(address)) return reg(address);
     ++m_reads;
     m_last[0] = address; m_last[1] = physical_address(address);
-    m_last[2] = 16; m_last[3] = get_direct_word(address); m_last[4] = 0;
+    m_last[2] = 16; m_last[4] = 0;
+    // Recheck the route at DIN, even though the mapper selected us at SYNC.
+    // Both bytes of an aligned word share the same 4 KiB page and RAM bank.
+    if (!(address & 1) && route(address, MODE_R) == ROUTE_ANSWER) {
+        const unsigned offset = physical_offset(m_last[1]);
+        m_last[3] = offset == ~0u ? 0 : (m_bytes[offset] | (m_bytes[offset + 1] << 8));
+    } else m_last[3] = get_direct_word(address);
     return m_last[3];
 }
 void PK11MMU::write_register(unsigned int address, unsigned int value, unsigned int width)
@@ -351,6 +374,7 @@ emulator::Result PK11MMU::send_command(const std::string &command, const std::st
     const unsigned int n = parameters.empty() ? 0 : parse_numeric_value(parameters);
     if (n > 4096) return emulator::Result::error(emulator::ErrorCode::BadParameters, "pk11 trace limit is 4096 events");
     m_trace.clear(); m_trace_left = n;
+    m_observe_from = 0;
     return emulator::Result::ok();
 }
 void PK11MMU::save_state(StateWriter &w)
@@ -377,6 +401,8 @@ emulator::Result PK11MMU::load_state(const StateReader &r)
 }
 void PK11MMU::state_restored()
 {
+    // Let the first transfer settle any restored bus latches.
+    m_observe_from = 0;
     if (m_ram != nullptr) m_bytes = m_ram->get_buffer();
     rebuild(); routes_changed(); update_signals();
 }

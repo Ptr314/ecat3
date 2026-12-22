@@ -1,0 +1,17 @@
+[cpu.bus_clocks] 371 0 371 0
+[d25.sensor] 12 4 0 0 0 3
+[d25.value] 1: 128
+[cpu.bus_clocks] 387 0 387 0
+[d25.sensor] 12 4 0 0 0 0
+[d25.value] 1: 0
+[cpu.registers] R0=000200 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=001212 PSW=000204
+[cpu.bus_clocks] 1265 0 1265 0
+[d25.scan] 0 0 63 0 0
+[d25.scan] 0 1 3 0 0
+[d25.scan] 0 7 63 0 0
+[pic.irr] 0
+[cpu.bus_clocks] 3073 0 3073 0
+[d25.scan] 1 0 3 0 1
+[d25.rows] 8 0 0 0 0 0 0 0
+[pic.irr] 16
+[cpu.timeouts] 0

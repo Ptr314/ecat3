@@ -1136,16 +1136,6 @@ void FDD::clock(unsigned int counter)
         m_disk_age = (counter < m_change_clocks - m_disk_age) ? m_disk_age + counter : m_change_clocks;
 }
 
-void FDD::motion(int cylinder, int head, int byte, bool at_speed, bool index)
-{
-    m_external_motion = true;
-    track = cylinder;
-    side = head;
-    position = byte;
-    m_at_speed = at_speed;
-    m_index = index;
-}
-
 bool FDD::is_index()
 {
     if (m_external_motion) return loaded && m_index;

@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: D25 clear, divider change, first SL strobe and IR4 on the VM2 bus.
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# Sensor mode, divider 4, clear all. Read status and try to write while busy.
+COMMAND rom.set16(001000,012737,014,161066,012737,044,161066,012737,301,161066,000777)
+COMMAND rom.set16(001100,013700,161066,012737,0123,161064,000777)
+COMMAND rom.set16(001200,012737,0140,161066,013701,161064,000777)
+COMMAND rom.set16(001300,012737,041,161066,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001022)
+KEYDOWN key_4
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.tstep(_11)
+LOG cpu.bus_clocks
+LOG d25.sensor
+LOG d25.value(1)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG d25.sensor
+LOG d25.value(1)
+# R0 holds busy. Read display RAM into R1 after the clear.
+COMMAND cpu.tstep(1)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# Change the divider mid-row without observing D25 first. Row zero
+# samples the key just before release. IR4 waits for all eight rows.
+COMMAND cpu.tstep(_30)
+COMMAND cpu.setreg(PC,001300)
+COMMAND cpu.tstep(_16)
+LOG cpu.bus_clocks
+LOG d25.scan
+COMMAND cpu.tstep(1)
+KEYUP key_4
+LOG d25.scan
+COMMAND cpu.tstep(_111)
+LOG d25.scan
+LOG pic.irr
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG d25.scan
+LOG d25.rows
+LOG pic.irr
+LOG cpu.timeouts
+EXIT

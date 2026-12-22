@@ -96,4 +96,29 @@ LOG ram.value(100000,100003)
 COMMAND cpu.tstep(1)
 LOG cpu.registers
 LOG cpu.timeouts
+# A full page with independent read and write windows. INC reads the
+# odd RAM base, then writes the result through the other range.
+COMMAND ram.set(100001,1,2)
+COMMAND ram.set(101000,0,0,0,0)
+COMMAND ram.set16(002000,005237,010000,013700,010001,112737,000234,010001,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(1)
+LOG ram.value(101000,101003)
+COMMAND cpu.tstep(2)
+LOG ram.value(100001,100002)
+LOG ram.value(101000,101003)
+LOG cpu.registers
+LOG cpu.bus_clocks
+# The read-only page acknowledges an ignored write unless strict.
+COMMAND ram.set16(002000,012737,000111,162000,012737,000222,163000,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.setreg(SP,004000)
+COMMAND cpu.tstep(1)
+LOG cpu.timeouts
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.timeouts
+LOG cpu.registers
+LOG cpu.bus_clocks
+LOG ram.value(100001,100002)
 EXIT

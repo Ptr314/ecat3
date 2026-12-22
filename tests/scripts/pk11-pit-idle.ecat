@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11 idle clock before and during the first two-byte divisor write.
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND display.precise(1)
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+# BR . with both timers in reset state.
+COMMAND cpu.tstep(_4097)
+LOG cpu.pc
+LOG cpu.bus_clocks
+LOG pitclk.phase
+LOG sound.area
+# Mode 0 drives D16.0 and D24.0 low. Neither timer has a full divisor.
+COMMAND snd.set(3,$30)
+COMMAND snl.set(3,$30)
+COMMAND snl.set(0,_6)
+COMMAND cpu.tstep(_31)
+LOG snl.gates
+LOG snl.outputs
+LOG snl.counters
+LOG pitclk.phase
+LOG sound.area
+# Only D24 is loaded. Its GATE is still closed.
+COMMAND snl.set(0,0)
+COMMAND cpu.tstep(2)
+LOG snl.counters
+LOG sound.area
+# Changing D16.0 to mode 2 opens GATE before D16 gets a divisor.
+COMMAND snd.set(3,$34)
+COMMAND cpu.tstep(1)
+LOG snl.gates
+LOG snl.counters
+LOG sound.area
+COMMAND cpu.tstep(1)
+LOG snl.outputs
+LOG snl.counters
+LOG snl.rises
+LOG pitclk.phase
+LOG cpu.bus_clocks
+LOG sound.area
+EXIT

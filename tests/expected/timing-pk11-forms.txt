@@ -1,0 +1,13 @@
+[cpu.bus_clocks] 61 0 61 0
+[cpu.registers] R0=000001 R1=040002 R2=000000 R3=000002 R4=000000 R5=000004 SP=000000 PC=001014 PSW=000200
+[cpu.bus_clocks] 237 0 237 0
+[cpu.bus_accesses] 18 3
+[ram.value16] 2: 6
+[cpu.bus_clocks] 413 0 413 0
+[cpu.bus_accesses] 29 6
+[cpu.bus_clocks] 581 0 575 0
+[cpu.bus_accesses] 39 9
+[cpu.registers] R0=000001 R1=040002 R2=000006 R3=000000 R4=000000 R5=000004 SP=000000 PC=001034 PSW=000200
+[cpu.bus_clocks] 603 0 599 0
+[cpu.bus_accesses] 41 9
+[cpu.timeouts] 0

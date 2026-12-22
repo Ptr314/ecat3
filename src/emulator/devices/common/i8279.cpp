@@ -21,6 +21,17 @@ class I8279 : public AddressableDevice
     unsigned address = 0, inhibit = 0;
     bool display_read = false, display_ai = false;
 
+    // Domain clocks strictly before the next SL strobe. No line or
+    // port can change during this interval. Never defer a display clear.
+    unsigned deferred = 0, deadline = 0;
+
+    unsigned row_period() const { return (mode & 7) == 4 ? 64 * divider : 0; }
+
+    void sync_clock() {
+        if (deferred) ComputerDevice::system_clock(deferred);
+        deferred = deadline = 0;
+    }
+
     void scan_row() {
         sl.change(row);
         sample[row] = rl.value & rl.connected_bits();
@@ -55,6 +66,7 @@ public:
     }
 
     void reset(bool cold) override {
+        sync_clock(); // Reset the scan, keep the input divider phase.
         AddressableDevice::reset(cold);
         mode = divider = cursor = clear_ticks = 0;
         phase = row = scans = requests = address = inhibit = 0;
@@ -65,10 +77,24 @@ public:
         release();
     }
 
+    void system_clock(unsigned counter) override {
+        if (counter < deadline - deferred) {
+            deferred += counter;
+            return;
+        }
+        // Keep the two advances separate even for a full UINT_MAX batch.
+        sync_clock();
+        ComputerDevice::system_clock(counter);
+        if (clear_ticks || clock_miltiplier != 1) return;
+        const unsigned period = row_period();
+        deadline = period ? unsigned(std::min<uint64_t>(UINT_MAX,
+            uint64_t(period - phase) * clock_divider - clock_stored)) : UINT_MAX;
+    }
+
     void clock(unsigned ticks) override {
         clear_ticks = ticks < clear_ticks ? clear_ticks - ticks : 0;
-        if (!divider || (mode & 7) != 4) return;
-        const unsigned period = 64 * divider;
+        const unsigned period = row_period();
+        if (!period) return;
         while (ticks >= period - phase) {
             ticks -= period - phase;
             phase = 0;
@@ -100,6 +126,7 @@ public:
             if (display_ai) address = (address + 1) & 15;
             return;
         }
+        sync_clock();
         switch (v & 0340) {
         case 0000:
             mode = v & 037;
@@ -153,6 +180,7 @@ public:
         return fields;
     }
     bool get_field(const std::string &field, unsigned from, unsigned to, DeviceFieldValue &out) override {
+        sync_clock();
         out.numeric = true;
         out.width = (field == "requests" || field == "scan") ? 32 : 16;
         if (field == "rows") out.values.assign(rows, rows + 8);
@@ -164,6 +192,7 @@ public:
     }
 
     void save_state(StateWriter &w) override {
+        sync_clock();
         AddressableDevice::save_state(w);
         w.n("mode", mode);
         w.n("divider", divider);
@@ -185,6 +214,7 @@ public:
         w.array("rows", rows, 8);
     }
     emulator::Result load_state(const StateReader &r) override {
+        deferred = deadline = clock_stored = 0;
         emulator::Result res = AddressableDevice::load_state(r);
         if (!res) return res;
         r.u("mode", mode);

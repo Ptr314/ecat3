@@ -68,16 +68,51 @@ def edges():
     return ram
 
 
-def test(exe, memory):
-    ram = memory()
+def transitions():
+    # Cyclic de Bruijn sequence of order two. Include PN in each mode.
+    modes = []
+    for a in range(128):
+        modes.append(a)
+        for b in range(a+1, 128):
+            modes.extend((a, b))
+    assert len(set(zip(modes, modes[1:] + modes[:1]))) == 128**2
+
+    # A row has 26 one-stripe descriptors and 25 joins. Repeat its last
+    # mode at the start of the next row so no pair straddles blanking.
+    for start in range(0, len(modes), 300*25):
+        ram = edges()
+        for row in range(300):
+            table = 0x4000 + 128*row
+            put(ram, 0x2000 + 4*row, table)
+            for j in range(26):
+                mode = modes[(start + 25*row + j) % len(modes)]
+                flags = ((mode & 63) << 4) | ((mode & 64) << 9)
+                put(ram, table + 4*j, 0x10000 + 256*j, flags | (31 << 10))
+            put(ram, table + 4*26, 0x10000, 0x340)
+        yield ram
+
+
+def modules(kib):
+    # Fetch the last aligned pair of each 512 KiB window, then cross it.
+    ram = patterns()[:kib*1024]
+    for i in range(8):
+        end = (i+1) << 19
+        put(ram, 0x3000+4*(10+i), end-4, 0x340)
+        if end <= len(ram):
+            ram[end-4:end] = bytes([0x12+i, 0x34+i, 0x56+i, 0x78+i])
+    return ram
+
+
+def capture(exe, ram, precise):
     with TemporaryDirectory(dir=ROOT) as folder:
         d = Path(folder)
         (d/'ram.bin').write_bytes(ram)
         (d/'test.ext').write_text(HEADER.replace('# ', '// ') +
                                   '@extends ../../tests/files/pk11-start.ext\n'
-                                  '@version Compare video\nram:size = _4096k\n', encoding='utf8')
+                                  f'@version Compare video\nram:size = _{len(ram)//1024}k\n', encoding='utf8')
         script = d/'compare.ecat'
         script.write_text(HEADER + f"""MACHINE "../{d.name}/test.ext"
+COMMAND display.precise({precise})
 COMMAND cpu.pause()
 COMMAND ram.load("ram.bin")
 COMMAND rom.set16(0,001000,000600)
@@ -89,7 +124,11 @@ COMMAND cpu.go()
 WAITFOR display.frame == 1, _100
 COMMAND cpu.pause()
 LOGDEFS _16,_16
+LOG display.precise_active
 LOG display.frame
+LOG display.time
+LOG display.dma
+LOG display.cas
 LOG display.trace
 LOG display.line_crc(0,_299)
 LOG display.frame_crc
@@ -103,11 +142,31 @@ EXIT
         log = next(d.glob('compare-*.log')).read_text(encoding='utf-8-sig')
         values = {field: [int(v, 16) for v in re.findall(r'\$([0-9A-Fa-f]+)', data)]
                   for field, data in re.findall(r'\[display\.(\w+)\] (.*)', log)}
+        equal(values.pop('precise_active'), [precise], 'display schedule')
         equal(values['frame'], [1], 'WAITFOR')
         with Image.open(d/'visible.png') as im:
             equal(im.size, (832, 300), 'surface')
-            raw = im.convert('RGBA').tobytes()
+            return values, im.convert('RGBA').tobytes()
 
+
+def test(exe, name, ram):
+    # Static RAM: both schedules must agree, including the end of the step.
+    values, raw = capture(exe, ram, 0)
+    exact, exact_raw = capture(exe, ram, 1)
+    for key, data in values.items():
+        equal(len(exact[key]), len(data), key + ' length')
+        if exact[key] != data:
+            i = next(i for i, v in enumerate(data) if exact[key][i] != v)
+            equal(exact[key][i], data[i], f'{key}[{i}] precise vs step')
+    if exact_raw != raw:
+        i = next(i for i, v in enumerate(raw) if exact_raw[i] != v)
+        equal(exact_raw[i], raw[i], 'RGBA precise vs step', FIELD+i//3328*1024+i//4%832)
+
+    # The pin model takes the entire physical address space. M256 pairs
+    # repeat four times within a bank. Unpopulated banks read as zero.
+    if len(ram) <= 0x100000:
+        ram = ram[:0x80000]*4 + ram[0x80000:]*4
+    ram = ram.ljust(0x400000, b'\0')
     beam = Beam(ram, dac=True)
     tail = beam.advance(FIELD)[-2:]
     rows = []
@@ -132,19 +191,24 @@ EXIT
         lo, hi, address, data, mode, count = trace[6*i:6*i+6]
         equal((lo + (hi << 32), address, data), (t, pa, int.from_bytes(ram[pa:pa+4], 'little')),
               'DMA T, PA, page (D68=%d)' % count, t, mode, pa)
-    print('%s: %d pairs, 300 lines, %d RGBA bytes, CRC32 %08x' %
-          (memory.__name__, len(beam.fetches), len(raw), crc32(raw)))
+    print('%s (step + precise): %d pairs, 300 lines, %d RGBA bytes, CRC32 %08x' %
+          (name, len(beam.fetches), len(raw), crc32(raw)))
+    return {pa for _, pa in beam.fetches}
 
 
-def timed(exe):
+def timed(exe, precise):
     # The script uses just three populated rows of beam_reference.memory().
     ram = bytearray(65536)
     src = beam_reference.memory()
     for a, n in [(4, 8), (0x104c, 4), (0x114c, 4), (0x2000, 8),
                  (0x24ac, 4), (0x3000, 4), (0x4000, 8)]:
         ram[a:a+n] = src[a:a+n]
-    frames, _, fetches = beam_reference.run([(12310, 0x4004, 0x5555)], ram=ram)
+    # MOV starts at 12270. In step mode its result is visible throughout
+    # the instruction, including the fetch at T=12299. DOUT is at 12310.
+    visible = 12310 if precise else 12270
+    frames, _, fetches = beam_reference.run([(visible, 0x4004, 0x5555)], ram=ram)
     script = (ROOT/'tests/scripts/timing-pk11-beam.ecat').read_text(encoding='utf8')
+    script = script.replace('display.precise(1)', f'display.precise({precise})')
     script = script.replace('../results/timing-pk11-beam.png', 'visible.png')
     before = None
     for command in ('cpu.tstep(1)', 'cpu.until(001030)'):
@@ -183,16 +247,26 @@ def timed(exe):
             a, b = values(name)
             equal(b[0]-a[0], 625*18463*factor, name)
         t1, t2 = [t for t, pa in fetches.items() if pa == 0x4004][:2]
-        equal(values('display.trace'), [[t1, 0, 0x4004, 0xe4e4e4e4, 52, 7,
+        first = 0xe4e4e4e4 if precise else 0xe4e45555
+        equal(values('display.trace'), [[t1, 0, 0x4004, first, 52, 7,
                                          t2, 0, 0x4004, 0xe4e45555, 52, 7]], 'MOV DMA')
-        print('%s: T=%d/%d, CRC32 %08x -> %08x, 99840000 CLC' %
-              (command, t1, t2, crc32(frames[0]), crc32(frames[1])))
+        print('precise=%d %s: T=%d/%d, CRC32 %08x -> %08x, 99840000 CLC' %
+              (precise, command, t1, t2, crc32(frames[0]), crc32(frames[1])))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, required=True)
     args = parser.parse_args()
+    exe = args.exe.resolve()
     for case in (fixture, stress, edges):
-        test(args.exe.resolve(), case)
-    timed(args.exe.resolve())
+        test(exe, case.__name__, case())
+    for n, ram in enumerate(transitions(), 1):
+        test(exe, 'transitions-%d' % n, ram)
+    for kib in (512, 1024, 2048, 4096):
+        addresses = test(exe, f'modules-{kib}', modules(kib))
+        for end in range(0x80000, 0x400001, 0x80000):
+            equal(end-4 in addresses, True, 'last DMA pair', address=end-4)
+            equal((end & 0x3fffff) in addresses, True, 'next DMA pair', address=end & 0x3fffff)
+    for precise in (0, 1):
+        timed(exe, precise)

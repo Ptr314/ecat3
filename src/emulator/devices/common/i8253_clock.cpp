@@ -33,33 +33,72 @@ public:
         return emulator::Result::ok();
     }
 
+    // Keep the timers and all ClockFeed observers on the same schedule.
+    bool select_instruction_clock() override { return !im->dm->precise_clock(); }
+
     void clock(unsigned clocks) override {
-        while (clocks) {
-            const unsigned left = phase < first ? first - phase : period - phase + first;
-            // Sample even when this slice ends on the rise, before
-            // any guest write at that boundary. Within a batch the
-            // intervening rises see unchanged pins and no new triggers.
-            const unsigned high = period / 2;
-            if (left > high && clocks >= left - high)
-                for (auto pit : timers) pit->sample_gates();
-            if (clocks < left) {
-                elapsed(clocks);
-                phase = unsigned((uint64_t(phase) + clocks) % period);
-                return;
-            }
-            unsigned ticks = 1 + (clocks - left) / period;
-            for (auto pit : timers) ticks = pit->ticks_to_edge(ticks);
-            const unsigned span = left + (ticks - 1)*period;
-            elapsed(span);
-            phase = first == period ? 0 : first;
-            clocks -= span;
-            // All chips use the latched GATEs. Settle downstream outputs
-            // before propagating asynchronous gate changes from upstream.
-            for (auto pit : timers) pit->advance(ticks);
-            for (auto it = timers.rbegin(); it != timers.rend(); ++it) (*it)->publish();
+        // The common two-PIT divider lets the compiler unroll both
+        // directions and fold the phase arithmetic into shifts and masks.
+        if (timers.size() == 2 && period == 4 && first == 2)
+            run_group<2, 4, 2>(clocks);
+        else
+            run_group<0, 0, 0>(clocks);
+    }
+
+private:
+    void finish_period(unsigned clocks, unsigned divider) {
+        if (clocks) {
+            elapsed(clocks);
+            phase = unsigned((uint64_t(phase) + clocks) % divider);
         }
     }
 
+    template<unsigned N, unsigned Period, unsigned First>
+    void run_group(unsigned clocks) {
+        const unsigned count = N ? N : unsigned(timers.size());
+        const unsigned divider = Period ? Period : period;
+        const unsigned edge = First ? First : first;
+        const auto *const chips = timers.data();
+        unsigned left = phase < edge ? edge - phase : divider - phase + edge;
+        // With both timers unprogrammed and GATE stable, no fall can
+        // change OUT. Keep the observer boundary at the last fall.
+        if (N == 2 && chips[0]->shared_idle() && chips[1]->shared_idle()) {
+            if (clocks >= left) {
+                const unsigned rest = (clocks - left) % divider;
+                elapsed(clocks - rest);
+                clocks = rest;
+                phase = edge == divider ? 0 : edge;
+            }
+            finish_period(clocks, divider);
+            return;
+        }
+        const unsigned high = divider / 2;
+        // The rise for the first fall may already have been sampled.
+        if (left > high && clocks >= left - high)
+            for (unsigned i = 0; i < count; ++i) chips[i]->shared_sample();
+        while (clocks >= left) {
+            unsigned ticks = 1 + (clocks - left) / divider;
+            // Even a single fall can prime the timer's interval cache.
+            for (unsigned i = 0; i < count; ++i) ticks = chips[i]->shared_limit(ticks);
+            const unsigned span = left + (ticks - 1)*divider;
+            elapsed(span);
+            phase = edge == divider ? 0 : edge;
+            clocks -= span;
+            // All chips use the latched GATEs. Settle downstream outputs
+            // before propagating asynchronous gate changes from upstream.
+            for (unsigned i = 0; i < count; ++i) chips[i]->shared_advance(ticks);
+            for (unsigned i = count; i; --i) chips[i-1]->shared_publish();
+
+            // Each batch ends on a fall. Sample the next rise even if
+            // the slice ends exactly there, before a guest write.
+            if (clocks >= divider - high)
+                for (unsigned i = 0; i < count; ++i) chips[i]->shared_sample();
+            left = divider;
+        }
+        finish_period(clocks, divider);
+    }
+
+public:
     std::vector<DeviceFieldInfo> get_device_fields() override {
         auto fields = ClockFeed::get_device_fields();
         fields.push_back({"phase", "CPU clocks modulo the PIT period", false});

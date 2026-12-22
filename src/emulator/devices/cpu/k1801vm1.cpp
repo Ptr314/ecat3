@@ -218,6 +218,7 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
     m_bus_sync = read_confg_value(cd, "bus_sync", false, false);
     if (m_bus_sync && (!m_timing_vm2 || m_family != PDP11_FAMILY_1801VM2))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "bus_sync requires 1801vm2 timing = vm2");
+    if (m_bus_sync) m_live_forms.resize(LIVE_FORMS);
     m_timing_vm3 = (timing == "vm3");
     // Через сколько тактов CLC память отвечает на DIN/DOUT (timing = vm3).
     // Ответ ДОЗУ МС1201.04 даёт КР1801ВП1-119 (D14, ERPLY через D38/D40),
@@ -1011,7 +1012,10 @@ unsigned int k1801vm1::execute()
     const bool vm1_timed = m_timing && !m_timing_vm2;
     const bool waiting = vm1_timed && core->get_context()->halted;
     if (m_bus_sync) {
-        live = Live();
+        // Start each instruction with an empty bus plan and stream.
+        // A constant template avoids building a temporary on every step.
+        static const Live empty{};
+        live = empty;
         live.origin = m_timing->m_now;
         if (m_timing->m_flags2 & Vm1BusTiming::F2_REFETCH) live_refetch();
     }

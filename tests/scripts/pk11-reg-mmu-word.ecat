@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11/16 word reads across module pairs and raw HALT release after the last trace entry.
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# HR2 maps adjacent 4 KiB pages to PA 1FF000 and 200000. The 1 MiB
+# installation stores their boundary words at offsets 7FFFE and 80000.
+COMMAND rom.set16(001000,012737,$1FF0,161204,013700,047777,013701,050000)
+COMMAND rom.set16(001016,013702,174000,013703,174002,000777)
+COMMAND ram.set16($7FFFE,$5AA5,$1234)
+COMMAND ram.set16(004000,$BEEF,$CAFE)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001006)
+# VM2 keeps A0 on the bus but reads the even word from RAM.
+LOG mmu.reads
+COMMAND cpu.tstep(1)
+LOG mmu.last
+COMMAND cpu.tstep(1)
+LOG mmu.last
+LOG mmu.reads
+LOG mmu.halt_req
+# The extension word takes three entries. SYNC at 174000 consumes the
+# fourth with raw HALT asserted. DIN must still release it afterwards.
+COMMAND mmu.trace(4)
+COMMAND cpu.tstep(1)
+LOG mmu.trace
+LOG mmu.last
+LOG mmu.halt_req
+COMMAND cpu.tstep(1)
+LOG mmu.last
+LOG mmu.halt_req
+LOG cpu.registers
+LOG mmu.reads
+LOG cpu.bus_clocks
+EXIT

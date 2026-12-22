@@ -11,4 +11,16 @@
 [single.outputs] $0001 $0001 $0001
 [batch.rises] $0000006D $0000002A $00000000
 [single.rises] $0000006D $0000002A $00000000
+[batch.counters] $FFFD $0001 $0002
+[single.counters] $FFFD $0001 $0002
+[batch.outputs] $0001 $0000 $0001
+[single.outputs] $0001 $0000 $0001
+[batch.rises] $0000006E $0000802B $00002492
+[single.rises] $0000006E $0000802B $00002492
+[batch.counters] $FF25 $0004 $0001
+[single.counters] $FF25 $0004 $0001
+[batch.outputs] $0001 $0001 $0000
+[single.outputs] $0001 $0001 $0000
+[batch.rises] $0000006E $0000805D $000024BD
+[single.rises] $0000006E $0000805D $000024BD
 [cpu.timeouts] $0000

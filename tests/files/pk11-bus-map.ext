@@ -14,3 +14,7 @@ mapper:@memory[004014-004014] = ram[2]
 mapper:@memory[004015-004015] = ram[3]
 mapper:@memory[005000-005001] = ram[100001]
 mapper:@memory[006000-006777] = ram[100001]
+mapper:@memory[010000-010777] = ram[100001] {mode = r, strict = 1}
+mapper:@memory[010000-010777] = ram[101001] {mode = w}
+mapper:@memory[162000-162777] = ram[100001] {mode = r}
+mapper:@memory[163000-163777] = ram[100001] {mode = r, strict = 1}

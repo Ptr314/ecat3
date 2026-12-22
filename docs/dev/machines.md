@@ -73,8 +73,15 @@ OUT сразу становится высоким, при росте загру
 На интервале без событий ВИ53 обновляет двоичные счётчики одним
 вычитанием на канал. Границу по-прежнему определяет ближайшее событие
 любой из двух микросхем. Изменение GATE из-за фронта D16 сразу
-отменяет расчёт оставшегося интервала D24. [Проверка](../../tests/README.md#pk11-performance)
-сопоставляет общий такт с отдельным тактированием каналов.
+отменяет расчёт оставшегося интервала D24. При загрузке на D16 канал 1
+делит частоту на 13 в режиме 3, а канал 2 может считать от 65536 в режиме 2.
+[Общий такт](core.md#shared-clock-for-i8253-timers) определяет ближайший
+фронт по CE и OUT обоих генераторов. До первой полной записи делителя
+D24 продолжает фиксировать GATE даже при остановленных счётчиках.
+В каждый момент доступны полные значения счётчиков.
+[Основная проверка](../../tests/scripts/pk11-reg-timers.ecat) и
+[проверка запуска](../../tests/scripts/pk11-timer-start.ecat) сопоставляют
+общий такт с отдельным тактированием каналов.
 
 ВВ51 в режиме 316/005 передаёт 11 бит по 16 тактов. При делителе 13 это
 9152 CLC от загрузки сдвигового регистра до выдачи байта. IR3 означает
@@ -385,8 +392,55 @@ CSR.DRQ виден в фазе данных и после успешного ч�
 
 ### Видео ПК-11/16
 
-`pk11-display` нужен для физических выборок внутри команды ВМ2. Переход
-от строки к строке проходит через счётчики и стек адресов D46 и ВУ1.
+С [V08](souz-neon-optimization.md#pk11-v08) у `pk11-display` два режима.
+По умолчанию диспетчер вызывает дисплей один раз в конце каждого шага ВМ2
+с ненулевой длительностью. Каждая выборка p11 этого шага видит итог всех
+его записей в физическую RAM. Время выборки в `display.trace` остаётся
+аппаратным. Включите «Высокую точность» или `COMMAND display.precise(1)`,
+если важен порядок выборки и записи внутри команды. В этом режиме ВМ2
+продвигает дисплей до событий шины, как в V07.
+
+Та же настройка управляет общим тактовым сигналом ВИ53 D16 и D24.
+В быстром режиме `pitclk` получает все такты в конце команды. Чтение
+счётчика видит состояние на начало команды, а запись может повлиять
+на весь интервал. Это меняет фазу звука и учёт процессорного времени
+в ВПО через D16.C2. Для точного воспроизведения звука, обмена через
+ВВ51 и измерения времени включите «Высокую точность» до первого шага.
+Оба режима сохраняют `bus_sync = 1`, общий делитель и порядок передачи
+GATE между таймерами. При смене режима дисплей и таймеры переходят
+на новый порядок вместе. Уже накопленная разница остаётся.
+
+В обоих режимах [`advance_slot`](souz-neon-optimization.md#pk11-video-e6653f76)
+обрабатывает только фронты в полуинтервале `[p, q)` внутри слота 16T.
+Предел задаёт конец слота или более ранняя граница, переданная диспетчером.
+В точном режиме она может приходиться на середину команды. При выходе
+на p11 выборка ещё впереди, при выходе на p12 оба слова уже захвачены.
+Второй CAS учитывается при пересечении p14 независимо от загрузок VRF.
+
+Если p13 и p15 попали в один отрезок, `latch` сразу выставляет итоговое
+значение VRF. Операции с R и стеком по обоим фронтам сохраняют свой
+порядок. При остановке между ними в VRF меняется только младшее слово.
+Разбор дескриптора в видимой области нужен только в первой половине
+полосы при нулевом D68. Во второй половине p15 загружает младшую часть
+R и продвигает счётчик. Для Y=210…200 и в последнем слоте строки
+обход дополнительно делится на p13 и p15. Иначе запись CLUT на p13
+и первая точка следующей строки на x=1022 могут увидеть старшее слово
+слишком рано.
+
+В [прямой сверке с V00](souz-neon-optimization.md#pk11-v09) высокая
+точность воспроизвела все 11 000 кадров. На RT-11 с ELIZY.SND в быстром
+режиме изменился один кадр из 1100. В цикле записи в экранную память
+изменился каждый кадр. Для воспроизведения гонки по одному слову
+сравните `pk11-beam-pixels-late` с `pk11-beam-pixels-step`, по двум
+словам одного шага — `pk11-bpt-precise` с `pk11-bpt-step`.
+
+До первого шага выбор применяется сразу, в том числе при открытии снимка.
+Позже `display.precise` показывает запрос, а `display.precise_active` —
+действующий режим. Смена происходит после команды, пересёкшей конец кадра
+на выходе из Y=212. Оба режима сохраняют уже захваченную пару, включая
+случай загрузки снимка между p11 и p15.
+
+Переход от строки к строке проходит через счётчики и стек адресов D46 и ВУ1.
 Начало времени общее с D55, при T=0 имеем Y=211, x=0, p=0. Один CLC даёт
 2T. Нуль времени задаёт создание машины. Счётчик D55 (V1, выводы 14–17)
 продолжает работать при INIT и повторном `RESET cold`. ВМ2 сохраняет
@@ -394,12 +448,105 @@ CSR.DRQ виден в фазе данных и после успешного ч�
 прошедших CLC из `cpu.bus_clocks`. Очистка RAM при холодном сбросе
 влияет на будущие выборки. Уже захваченная пара, CLUT и нарисованная
 часть строки сохраняются. В каждом слоте из 16T на p7
-формируется адрес, на p11 фиксируются четыре байта из `physical_byte`,
-на p13 и p15 слова попадают в VRF. Смена HR/UR на этот путь не влияет.
+формируется адрес, на p11 `physical_pair` фиксирует четыре байта,
+на p13 и p15 слова попадают в VRF. Адрес `mpc << 2` и все границы
+модулей кратны четырём, поэтому для пары хватает одного вызова
+`physical_offset`. Отсутствующий банк даёт нуль. Смена HR/UR на этот путь не влияет.
 Слоты refresh не читают RAM, но на первом из них меняется вершина стека.
 На Y=210…202 CLUT пишется из VRF на x=4i+1, на нечётных Y в обе плоскости.
-D15 получает режим на p8. До следующего события D34 и тракт цвета работают
-с уже захваченными значениями.
+D15 получает режим на p8.
+
+С [V07](souz-neon-optimization.md#pk11-v07) границы строк задаёт
+`RasterDisplay` со стандартом `pk11`. Кадр состоит из 312 строк по 512 CLC
+(159 744 CLC, 15 625/312 Гц). Первые 12 строк служебные, Y=211…200,
+далее Y=511…212. Строка 0 уже начата при создании машины. При переходе
+через одну или несколько границ `HSYNC(2)` завершает каждую старую строку
+до смены её номера. Остаток шага обрабатывается и до первого HSYNC.
+Внутри участка `draw_until` обрабатывает
+фазы с точностью 1T, начиная с первого ещё не обработанного `b.time`.
+
+В потоке эмуляции `PK11Display` сохраняет входы видимого поля в `frame`.
+На выходе из Y=200 копируется палитра. В начале каждой строки запоминаются
+VRF, D15, `gate`, D34, индекс и две точки с конца предыдущей строки.
+На p15 после загрузки H уже известны все входы слота. В `CapturedLine`
+записываются пара с p11 и байт управления (младшие семь бит — режим
+с p8, старший — разрешение с p15). В строке 52 таких записи. Служебные
+выборки и refresh остаются в автомате луча.
+
+На x=832 входы строки становятся неизменяемыми. При распаковке
+`CapturedLine::decode` последовательно воспроизводит смену режима на p8,
+младшего слова VRF на p13 и всей пары с разрешением на p15.
+Между этими событиями `PixelDecoder::decode`
+продвигает D34 и индекс даже при закрытой выдаче. Сами p11 не меняют
+входов сдвигателя. Повторных чтений MMU и побочных действий нет.
+На x=1022 и 1023 сдвигатель работает непосредственно от луча.
+
+В [V06](souz-neon-optimization.md#pk11-v06) декодер разбирает видимую
+часть каждого такого участка парами. В расписании `Step` поле `source`
+задаёт сдвиг до нужной тетрады VRF или 32 для входного D34. Поле `pair`
+выбирает одну из девяти комбинаций сдвигов на 0, 1 или 2 бита.
+Таблица `pairs` возвращает два состояния D34 в одном байте, первое
+в младшей тетраде. При загрузке на втором T старшая тетрада заменяется
+данными VRF. В VM8 старшие биты индекса выбираются для каждого T отдельно.
+Обе точки данных выводятся до наложения бордюра. Его задержка на один T
+меньше, поэтому последняя точка данных остаётся в строке до следующего
+участка. Для остатка, правого края и переноса с x=1022…1023 сохранён
+скалярный путь. Таблица от CLUT не зависит.
+
+В [V04.1](souz-neon-optimization.md#pk11-v041) для показа используются три
+буфера `Capture`. На выходе из Y=212 поток эмуляции передаёт номер и
+указатель `latest` на готовое поле до вызова `frame_complete()`. На выходе
+из Y=200 это поле становится `previous`. Для нового `frame` берётся любой
+буфер, кроме `previous` и закреплённого видеопотоком `reader`. Поэтому
+читатель может отстать на несколько кадров. Невзятое поле заменяется
+следующим без ожидания.
+
+Видеопоток в `prepare_present()` закрепляет последний готовый кадр под
+`exchange`. В [V05](souz-neon-optimization.md#pk11-v05) он сравнивает
+входы каждой строки с той же строкой последнего подготовленного для
+показа кадра. Это отдельная копия входов. Поле `previous` у производителя
+могло смениться несколько раз. Ключ включает две начальные точки, VRF,
+режим, `gate`, D34, индекс, начало строки, все пары и байты управления.
+Сверка палитры общая для поля. При совпадении остаются прежняя строка
+`displayed` и её конечные D34 и индекс в `cache.ends`. Начало следующей
+строки задаёт автомат луча независимо от показа.
+
+Распаковка изменившихся строк в `staging` и обновление ключей выполняются
+без блокировок. Для публикации видеопоток захватывает сначала `m_surface_mutex`,
+затем `exchange`. При смене поверхности или восстановлении состояния новое
+поколение исключает и запоздавшую публикацию, и использование её ключей.
+Поле с восстановленным `prefix` целиком обходит кэш и не служит основой для
+следующего. При полном обновлении `staging` и `displayed` меняются местами,
+при частичном копируются только изменившиеся строки. Даже при полном
+совпадении обновляются номер и признак готовности кадра. Под блокировкой
+поверхности `render_all()` переносит весь `displayed` в формат рендерера.
+При перерисовке на паузе доступен тот же кадр.
+
+Точный срез V03 хранится отдельно в RGBA-буфере `image`. На x=832
+строка становится доступной для чтения. До границы `published` действуют
+входы и палитра `frame`, ниже — `previous`. На выходе из Y=200 граница
+обнуляется. Метод `sync_rows(first, end)` обновляет в `image` только
+помеченные строки диапазона `[first, end)`. Для `line_crc` это
+запрошенные строки, для `frame_crc`,
+сохранения и `capture_rgba()` — весь экран. Границу, метки и обновление
+буфера защищает `exchange`. Только поток эмуляции может снова пометить
+строку. Он вычисляет CRC и сохраняет уже собранный срез после снятия
+блокировки. `SCREEN`, прямой `grab_screen()` и запись с родной частотой
+получают точный срез независимо от отставания показа. Запись по сетке
+времени берёт изображение с поверхности после показа.
+
+При чтении `pipeline` и перед сохранением `sync_pixels()` восстанавливает
+хвост предыдущей строки по её входам, сохраняя уже полученные на x=1022
+и 1023 начальные точки. До перезагрузки D34 восстанавливается и его
+состояние. Затем досчитывается видимая часть текущей строки до `b.time`
+(исключая сам этот T). У текущего слота берутся только уже наступившие
+переходы. Повтор на том же x обходится
+без распаковки. После восстановления `image.rgba` считается актуальным
+целиком. От сохранённого x, в том числе между p11 и p15, продолжается
+`line.rgba`. Если часть входов этой строки отсутствует, при публикации в
+`image` копируется готовая строка вместе с восстановленным началом.
+Уже опубликованные строки и эта достроенная строка передаются видеопотоку
+в `prefix` первого поля. Буферы обмена и метки в снимок не входят.
 
 Фазы выбраны по [проверке термов S09](../../tools/pk11-logic/README.md).
 При гашении неиспользуемый прямой вход ВУ1 принят за 0. В начале поля
@@ -421,7 +568,7 @@ D34 готовит первую точку на b−2, D68 открывает в
 для 32 там идут данные. Запрещённый VM1/VD3 даёт биты 0,1,4,5 и
 `note_unsupported`. Фаза аналогового выхода на плате не измерена.
 
-Строка копируется под блокировкой поверхности на x=832. Снимок хранит
+На x=832 публикуется строка точного среза. Снимок хранит
 и незавершённую строку, и последнюю опубликованную поверхность в RGBA.
 При смене рендерера и восстановлении цвета пересобираются без чтения RAM.
 Кадр заканчивается через 319488T даже без подключённого рендерера.
@@ -431,7 +578,7 @@ D34 готовит первую точку на b−2, D68 открывает в
 приходится на x=574, на поверхности это x=576.
 
 В [проверке гонок S11](../../tools/pk11-logic/README.md#s11-гонки-записи-с-лучом)
-фронт p11 видит старую пару при записи в тот же T. После захвата запись
+в точном режиме фронт p11 видит старую пару при записи в тот же T. После захвата запись
 не меняет выдачу из VRF. На ВМ2 p6 доступна за 5T до захвата или через
 11T после него. В `pk11-beam-*` оба случая воспроизводит команда MOV.
 Фронты −1T, 0, +1T для неё недостижимы. В `timing-pk11-beam` за 625 кадров
@@ -510,6 +657,7 @@ WAIT группа проверяет время от повторного чте
 ## ДВК (`deploy/computers/dvk`)
 
 ДВК-1/2 are the МС1201.01 board (К1801ВМ1, monitor ПЗУ 000) with the 15ИЭ terminal, ДВК-3 the МС1201.02 (КМ1801ВМ2, monitor 279 or 055, КСМ, КГД, MX, MY, DW), ДВК-4 the МС1201.04 (КМ1801ВМ3, monitor 134, КЦГД, MX, MY, DW). **Four shipped machines, one per model**: what was a separate variant is a switch or a test machine. A ROM that was a replaceable chip is a `rom` with `image_1`, `image_2`, ... (`title_N`, `label`): not a toolbar option but a choice field of the configuration editor (`ROM::get_config_fields()`), written into an extension as `image` - БЕЙСИК/ФОКАЛ on the ДВК-1, monitor 279/055 on the ДВК-3, monitor 134/377 and КЦГД firmware 181 / 182 / 182 + KeyGP on the ДВК-4 (181 first: most КЦГД software is written for it - 182 points every empty screen row at one shared video line, which FIGHTR draws into, and LOAD.SAV, the firmware extension COLUMN, MINE and others need, patches 181 and breaks 182's output; KeyGP breaks the games that load code at 040000, see below). Without `image` the first one is used. Tests pick a variant with a small extension in `tests/files` (`dvk3-055.ext`, `dvk1-focal.ext`, `dvk4-kcgd181.ext`, `dvk4-keygp.ext`, `dvk4-ksm-377.ext` - the last stands on `dvk4-ksm.ext`). Two-position options (the panel's «Пульт» and «Прерывания») are `DEVICE_OPTION_TOGGLE`: a checkable button on the toolbar and on the page (`wasm_device_options()` carries the type), values 0/1 as before, so the ini, `COMMAND panel.option(id,v)` and recordings are unchanged. The ДВК-4 with the КСМ (`tests/files/dvk4-ksm.ext`; `display.text` cannot read the 182 font) and the ДВК-3 with the КЦГД (`tests/files/dvk3-kcgd.ext`, monitor 055) live in the tests only. `kcgd-display` reads the firmware font when the text is asked for, not at reset: the switch changes the firmware after the reset. The documentation and the ROMs are in `docs-external/DVK/`; register maps follow the FPGA replica github.com/forth32/dvk-fpga and MAME (`dvk_ksm.cpp`, `dvk_mx.cpp`, `dvk_kgd.cpp`).
+- **КСМ frame invalidation.** `KSMDisplay::clock` advances the blink counter and clears `screen_valid` under the surface lock, then calls `frame_complete()` outside it. Otherwise a delayed `render_all()` can mark an earlier image valid after the terminal has scrolled. In `disk-dvk3-dw` this left the startup text in the PNG while `display.text` already showed the copied file.
 - **The terminal КСМ is a second machine**, not a display controller: its own i8080 (`ksm-cpu`, own mapper and clock domain) runs the real firmware (ksm_04/05) with an 8259, two 8251 and an 8255; `ksm-display` only scans its video RAM. It talks to the ДВК through `dl11` `~txd`/`~rxd` (byte-wide links) and nothing else. The КСМ firmware needs ~0.35 s after power-on before it takes characters from the line, while the ДВК monitor prints its first prompt at once. On the real machine the start is given by the power panel, modelled by `dvk-panel` (the author's Arduino replica `DVK_Control`): POWER GOOD after `power_good` (500 ms), АИП (`~dclo`) 13 ms later, АСП (`~aclo`) 10 ms after that. Without it the first prompt was lost. Do not put such a delay into the processor. Its two switches are device options (toolbar drop-downs, `COMMAND panel.option(id,v)`): «Пульт» drives ОСТ (`~halt`, a level - the CPU cannot leave the console while it is on) and «Прерывания» the 50 Hz ПРТ square wave, which is the line clock everywhere: `~irq2 = !panel.prt` on all three processors. The МС1201.04 has no LKS register (netlist: XS1 BA14 -> D7 -> S7 -> VM3 EVNT, nothing gates it; `dvk-lks` is the FPGA replica's and stays only in `vm3-test.cfg`), so nothing masks the line: the 134 monitor runs its memory test with interrupts open and fails with the switch on, which is why the ДВК-4 starts with «Прерывания» off and `boot-dvk4-xm` turns it on after the prompt. Without LKS, RT-11 reports no system clock in SHOW CONFIG (`cpu.irq2_requests` counts what reaches the processor). The 055 monitor's `P` is the ВМ2 STEP, which proceeds (RTT-like: the first instruction is fetched without an interrupt poll, and nothing returns to the console after it - an earlier model returned at once and executed nothing, so `P` looked like a dead single step). `k1801vm1` starts only when both lines are released: ACLO released after DCLO is the power-up, not the interrupt through 024. The tests still press ВК first
 - **The 15ИЭ-00-013 terminal of the ДВК-1/2 runs its own firmware** (`ie15-cpu` + `ie15-io` + `ie15-display` + `ie15-keyboard`; `cpu/ie15.*`, `specific/dvk_ie15.*`), like the КСМ of the ДВК-3: a second processor in its own clock domain, 3.08 MHz, one instruction a tick (ТО 15ИЭ 5.2: 324.6 ns a cycle). The processor is MAME's `src/devices/cpu/ie15` except the ALU buffer (БАЛУ): the emuverse ТО (6.1.1) confirms what MAME marks XXX - ZF is the «A=B» trigger, all ALU outputs 1 = result 377 - and puts the ALU buffer, not the accumulator, on the data channel. Alex_K's command table (zx-pk.ru thread 36791, «СПИСОК КОМАНД 15ИЭ-00-013.docx»): ADD, RAL, RAR, DSR, 05x, LLA, AND, XOR, LDA and CS (A - R - 1) write БАЛУ (and ZF with it), LDC/LCA, jumps, flags, STA and OTA do not; STA and OTA output БАЛУ, condition 5 is its bit 7. The firmware relies on it (Alex_K): «left» in the status line is DSR R9 at 0x544, a jump to 0x512, OTA F and STA R5 at 0x513 storing the new marker position from БАЛУ. With MAME's accumulator R5 got 26 from the LCA at 0x539, and the marker moved left one character at a time, stopping between the digits, so «Уст. след.» then changed the wrong digit (or the speed and the clock); right was correct, since it goes LDA/INC/STA. A probe over the existing tests had found no difference only because none pressed left in setup; `work-dvk1-ie15-kbd` does now. A snapshot without `B` takes БАЛУ = A. Firmware `ie15.rom` = MAME `dump1.bin` (5 chips, CRC 14b82284), `ie15_6chip.rom` = `dump5.bin` (older board; per Alex_K's disassembly the dump is corrupt on pages 8 and 9, 0x800-0x9FF); DUMP3 differs by one byte at 3B6 and is a bad read. Commented disassembly of the 5-chip firmware, port/flag/memory/register maps: `docs-external/DVK/15ИЭ/Alex_K&Tutus`. All ports 00-17 and flags 20-27 go to one device, `ie15-io` (an `AddressableDevice`; a `GenericDisplay` cannot also sit on a bus): the port map is MAME's, the port semantics were checked against the firmware. Speed (port 14, bits 0-2): 0 = 9600 ... 7 = 75, read from the jump table at 0460 that prints the status line. Flag 7 is ФЛ7, КОИ-7 Н2 (setup group II bit 3, bit 5 of r11): the character generator gets bit 5 of the code in place of bit 7, so Latin small letters show as Russian capitals; `display.text` reads them so too. Input flag 3 is the ФЛ7 output: the routine at 0x5F3 (octal 2763) reads it before setting or clearing flag 7, and with flag 3 read as 0 (MAME) the bit never came off once set. A control code is any code with bits 5 and 6 zero (ГС D21, so 200-237 too): the generator gets bit 6 as well and the cell blinks, in phase with the cursor marker (yursav's reading of the schematic in thread 20744; Titus there first read the opposite phase). The bell (port 10 write) is 2400 Hz on `ie15-io.beep` to a `speaker`: flag 2 at the moment of the write picks 0.15 s (1) or 0.4 s (0), measured on a machine (thread 20744; the schematic values give 23 ms / 300 ms, one resistor reads 7.5 kΩ in the parts list). Port 07 write (line break) is not modelled. «Snow» (Titus, EmuStudio thread): the firmware turns video off (flag 0) while it works with the memory, and when that outlasts the three marker lines the start of the next text row stays dark - normal on the machine. The raster is counted in CPU ticks (line 200, blank 40, 28 x 11 lines, visible rows 2-26): a line is drawn on the emulation thread cell by cell, as the beam meets it: cell x is taken at tick 40 + 2x, from the one memory address counter, which the memory itself advances per cell while video (РИН, flag 0) is on - so the firmware reloads the line start in every horizontal blank (0x092-0x095, then it waits for the blank to end). Before anything that changes the picture (flags 0, 1, 3, 7, ports 00-05) `IE15IO::video_sync()` brings the beam up to the current tick; the 80 cells go to `IE15Display::draw_line()` when the line ends. With video off a cell is dark and the counter stands; video switched on again without a reload shows the cells from where the firmware wrote. MAME draws the whole line at the end of the blank, so a line whose video came on a few cells late was dark entirely; here (field `snow`, test `work-dvk1-ie15-snow`) such lines are line 0 of a row with the first 3-4 cells dark, a few per second of scrolling output, and every reference of the old model stayed pixel-identical. The marker flag belongs to the next line, as MAME. The firmware polls flags 0-2, so this timing is load-bearing. Memory writes take a pair of OTA 00 (the second writes), as MAME. `IE15CPU::execute()` runs a batch (up to 64) of instructions that touch no port and stops before the next one that does, which then opens the next batch: the terminal devices change only through ports, so every port access sees them exactly as with one pass per instruction; only the moment the ДВК processor sees the line moves, by at most a batch. Off under the debugger. With one read of the opcode per instruction this cut the terminal's cost by a quarter (10 s of ДВК-1 at MAX: 545 -> 440 ms, 145 with the terminal stopped); the rest is the per-batch pass of the emulation loop and `IE15IO::clock()`. **After power-on the terminal is in its own mode, not VT52**: control codes go through one of two jump tables (3010 or 3110), picked by setup bit 1 of r11; the default table ignores ESC and drives the cursor by single codes (034 up, 035 down, 031 right, 032 left, 010 home, 014 clear). VT52 is set in setup (СДВ, seven times right, «Уст. след.» = code 002, СДВ); there is no NVRAM, setup bits are 0 at every power-on - the user chose this hardware behaviour over a convenience default, so `disk-dvk2-dx` (its RT-11 runs SL, which edits by VT52 codes) sets the bit first. The status line (speed, 16 setup bits, clock) shows unless setup bit 0 of r10 is set. In local mode (ЛИН off) the firmware does not read the line at all, so bytes fed then overrun. Switch ports: 12/16/17 = 200 when РЕД/ДУП/ЛИН are on, 14 = 200 in setup. **РЕД is on in normal work** (as MAME's RED default): released, the firmware stores control codes in video RAM instead of acting on them, and the video shows stored codes blinking only while РЕД is released - the status line keeps its markers there as such codes (cursor stops for the arrows, parameter numbers; in setup both arrows jump by parameter). The polarity once was inverted (РЕД off at power-on meant normal work); a 4.4.0 snapshot has no `red_on` in the keyboard state, and `IE15Keyboard::load_state()` flips its РЕД (`state-dvk1-ie15` opens such a snapshot). MAME blinks them with RED on and the status line off; the blink here follows a user's account of the hardware. the ДК line (port 15) is set for the whole cursor block and the keypad, as in the MAME matrix - by it the firmware turns arrows into ESC A/B/C/D and 026/002/022 into ESC P/Q/R in VT52 mode. The keyboard is the Ириша's 15ВВВ (`15vvv.keys`, `15vvv.map`, `15vvv_keyboard.svg` in `deploy/data`), a `map-keyboard` whose codes go to `ie15-io` (`send_key()` virtual); the keyboard is hold-based, as the hardware (ТО 6.1.5.2, Alex_K): the ready flag (port 13) is set on a press and, while the key stays down past 1 s, at 15 Hz; a port 15 write and the key's release clear it. The firmware itself turns autorepeat on and off (setup group II bit 2, 0 = on): with it on it clears the flag on taking the code (routine 0x401), with it off it waits for the release (0x201 clears r9 bit 2 when the flag is down) - so without release clearing, as in MAME, a terminal with autorepeat off took one key and no more. Press and release reach `ie15-io` with a token (host key or drawing id) and are applied in `clock()`; the first held key is the one the matrix counter stops on, a second one is seen after the first is released and the counter has gone round the matrix (6.4 ms, 64 positions at 10 kHz - without that pause a key pressed the instant the last one was released vanished with autorepeat off). A press shorter than 40 ms (a tap on the drawing, a script key with no hold) is held 40 ms: the firmware polls the keyboard once a frame. Held keys are host input, not state: a snapshot loads with none held and the flag down. Test: `work-dvk1-ie15-kbd`. The host Backspace sends ЗБ (DEL): RT-11 and BASIC erase by DEL. The five mode switches have no codes, so no place in `15vvv.map`; `IE15Keyboard` puts them on host F6-F10 itself (СДВ, РЕД, ЛИН, ДУП, ПЧ; a press flips, a release does nothing): role `toggle` (`KEY_ROLE_TOGGLE`, saved in a snapshot); ЛИН, ДУП and РЕД on at power-on, a machine reset leaves them, as it leaves the whole terminal (`IE15CPU::reset()` and `IE15IO::reset()` act on a cold reset only). The character generator (`ie15_cg.rom`, KOI-8, bit 7 = left pixel) repeats 040-077 at 240-277: in the second set the firmware stores codes with bit 7. `COMMAND ie15-io.receive("...")` feeds bytes through the receiver, one a character time; `display.text` reads each row from where the beam took it. A skipping instruction (DSR, ISN, DSN, ISE, DSE, SFC/SFS/SKP, CS) steps over a whole 2-byte slot when the next opcode is in group 03x (`IE15CPU::skip()`, as MAME `SKIP_OP`), so a skipped RAL/RAR (033/035) would take the byte after it too; the ТО does not say what the hardware does, and it does not matter: neither firmware ever has RAL/RAR right after such an instruction, in reached code or anywhere in the ROM (`tools/ie15/ie15_skip.py`, which also finds two unknown 03x bytes, 077 at 3425 and 071 at 4455 / 5055 - table bytes reached through LDC constants taken as JMI entries; `ie15-cpu.unsupported` stays 0 through `work-dvk1-ie15`). Tests: `work-dvk1-ie15`, `state-dvk1-ie15` (snapshot in the middle of an ESC Y)
 - **The МС7004 drawing** (`ms7004_keyboard.svg`, source `src/pics/ms7004_keyboard_font.svg` - keep the ids of both the same) works through `ms7004.keys` (`id: LK201 code`; `MS7004::parse_key_table()`/`send_key_id()` press the key through the same `press()` as a host key). Codes come from the keyboard firmware's matrix table (`ms7004.lst` 0380-03FF); the keys LK201 lacks are placed by matrix column: `key_lcurl` $FC, `key_rcurl` $F5, `key_tilda` $C9, `key_lf` $C4 (the КСМ gives LF), `key_hard` (Ъ) $F1, `key_under` $FD. LEDs follow the firmware (0531/05FF): $13 + `1000abcd` lights, $11 darkens (d wait, c compose, b lock/ФКС, a hold/СТОП КАДР); `1001xxxx` is ЛАТ on P1.5, inverted ($11 lights it); $89/$8B light/darken wait; $FD and reset darken all. The КЦГД 181 sends $11 $90, $13 $90, $11 $90 at start (ЛАТ lit) and lights СТОП КАДР; the КСМ ROM never writes the keyboard channel's data port (only 8251 control words to 6F), so on the ДВК-3 the lamps stay dark - `keyboard.~rxd = ksm-kbd.txd` is wired anyway. `command_log` shows the last 16 bytes from the terminal; `work-dvk4-ms7004-leds` is the test

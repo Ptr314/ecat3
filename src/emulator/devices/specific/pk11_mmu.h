@@ -68,6 +68,8 @@ public:
     // ~0u is an absent pair, which answers with model zero, not a bus timeout.
     unsigned int physical_offset(unsigned int address) const;
     unsigned int physical_byte(unsigned int address) const;
+    // Two little-endian DMA words from the aligned group containing address.
+    uint32_t physical_pair(unsigned int address) const;
     unsigned int physical_address(unsigned int address) const;
 
     std::vector<DeviceFieldInfo> get_device_fields() override;

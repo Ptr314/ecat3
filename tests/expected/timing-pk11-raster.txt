@@ -1,0 +1,34 @@
+[display.time] 0 0
+[display.y] 211
+[cpu.bus_clocks] 497 0 497 0
+[display.time] 994 0
+[display.x] 994
+[display.y] 211
+[display.dma] 57 0
+[cpu.bus_clocks] 513 0 513 0
+[display.time] 1026 0
+[display.x] 2
+[display.y] 210
+[display.dma] 59 0
+[display.cas] 118 0
+[display.time] 1026 0
+[cpu.bus_clocks] 3721 0 3721 0
+[display.time] 7442 0
+[display.x] 274
+[display.y] 204
+[display.pipeline] 1024 1361 0 0 0 0 0 0 0 0
+[display.clut_crc] 3965554465 4126543936
+[display.time] 7442 0
+[display.pipeline] 1024 1361 0 0 0 0 0 0 0 0
+[display.clut_crc] 3965554465 4126543936
+[display.time] 12258 0
+[display.x] 994
+[display.y] 200
+[display.dma] 761 0
+[cpu.bus_clocks] 6145 0 6145 0
+[display.time] 12290 0
+[display.x] 2
+[display.y] 511
+[display.dma] 763 0
+[display.cas] 1526 0
+[display.frame] 0

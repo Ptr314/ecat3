@@ -226,6 +226,9 @@ DeviceManager::~DeviceManager()
 void DeviceManager::clear()
 {
     clocked_devices.clear();
+    instruction_devices.clear();
+    clock_rebuild_pending = false;
+    clock_precise = next_clock_precise = true;
     event_devices.clear();
     cpus.clear();
 
@@ -314,11 +317,28 @@ emulator::Result DeviceManager::load_devices_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{DeviceManager|" + std::string(QT_TRANSLATE_NOOP("DeviceManager", "No processor found in config")) + "}");
 
+    clocked_prefix.assign(cpus.size(), 0);
+    rebuild_clock_lists();
+    return emulator::Result::ok();
+}
+
+void DeviceManager::request_clock_precision(bool precise, bool immediate)
+{
+    next_clock_precise = precise;
+    if (clock_precise == precise) return;
+    if (immediate) rebuild_clock_lists();
+    else request_clock_rebuild();
+}
+
+void DeviceManager::rebuild_clock_lists()
+{
     //Every clocked device joins the domain of the processor it takes its clock
     //from (clock_source, "cpu" by default). The processors are not in any of
     //these lists: Emulator drives them itself
-    clocked_prefix.assign(cpus.size(), 0);
+    clock_rebuild_pending = false;
+    clock_precise = next_clock_precise;
     clocked_devices.assign(cpus.size(), std::vector<ClockedDevice>());
+    instruction_devices.assign(cpus.size(), std::vector<ComputerDevice*>());
     event_devices.assign(cpus.size(), std::vector<ComputerDevice*>());
     for (unsigned int i=0; i < device_count; i++)
     {
@@ -333,11 +353,12 @@ emulator::Result DeviceManager::load_devices_config(SystemData *sd)
         ClockedDevice c;
         c.device = d;
         c.direct = !d->own_system_clock() && d->clock_ratio_one();
-        clocked_devices[domain].push_back(c);
+        if (c.direct && d->select_instruction_clock())
+            instruction_devices[domain].push_back(d);
+        else
+            clocked_devices[domain].push_back(c);
         if (c.direct && d->has_clock_events()) event_devices[domain].push_back(d);
     }
-
-    return emulator::Result::ok();
 }
 
 ComputerDevice * DeviceManager::get_device_by_name(const std::string &name, bool required)
@@ -410,13 +431,19 @@ void DeviceManager::clock(unsigned int domain, unsigned int counter)
 {
     if (domain >= clocked_devices.size()) return;
 
-    if (clocked_prefix[domain]) {
-        const unsigned done = clocked_prefix[domain];
-        clocked_prefix[domain] = 0;
-        if (counter <= done) return;
-        counter -= done;
-    }
-    clock_devices(domain, counter);
+    const unsigned done = clocked_prefix[domain];
+    clocked_prefix[domain] = 0;
+    if (counter > done) clock_devices(domain, counter - done);
+
+    // Even when the last bus cycle consumed the entire step, its time
+    // is still owed to devices that did not see any prefixes.
+    const auto &list = instruction_devices[domain];
+    const unsigned elapsed = std::max(counter, done);
+    if (elapsed)
+        for (ComputerDevice *device : list) device->clock(elapsed);
+
+    // A frame may have ended in clock_to(), or in either list above.
+    if (clock_rebuild_pending) rebuild_clock_lists();
 }
 
 void DeviceManager::clock_to(const CPU *cpu, unsigned int offset)
@@ -439,10 +466,14 @@ void DeviceManager::clock_devices(unsigned int domain, unsigned int counter)
 
     //Only the devices that do something with a tick, in the order they are
     //declared - the processors are clocked by their own execute()
-    std::vector<ClockedDevice> &list = clocked_devices[domain];
-    for (size_t i=0; i < list.size(); i++) {
-        if (list[i].direct) list[i].device->clock(counter);
-        else list[i].device->system_clock(counter);
+    // The list stays stable until clock() services a pending rebuild.
+    // Separate call sites help predict the virtual targets in a short list.
+#if defined(__GNUC__) && __GNUC__ >= 8 && defined(__OPTIMIZE__) && !defined(__OPTIMIZE_SIZE__)
+#pragma GCC unroll 8
+#endif
+    for (const ClockedDevice &entry : clocked_devices[domain]) {
+        if (entry.direct) entry.device->clock(counter);
+        else entry.device->system_clock(counter);
     }
 }
 
@@ -2598,100 +2629,70 @@ void MemoryMapper::invalidate_pages()
     }
 }
 
-//Resolves a whole page at once, or marks it as one the scan has to walk every
-//time. Cacheable means: of the ranges that match this configuration, at most
-//one intersects the page, and if there is one it covers the page completely,
-//filters no addresses of its own (address_mask) and neither continues a read
-//(or_read) nor a write (through).
-//
-//With no range at all, a read and a write both answer nothing and report a bus
-//timeout, exactly as map() plus responds() would. With one range, it is the
-//only candidate for every address of the page, so the answer per direction is
-//the device when the mode fits, and otherwise a timeout when the range is
-//strict - which is what responds() says
+// Resolve the first read and write separately. A full-page ROM can hide
+// a routed MMU on reads while writes still reach it (or time out).
 MapperPage * MemoryMapper::fill_page(unsigned int page, uint64_t tag)
 {
-    MapperPage * e = &this->m_pages[page];
-    const unsigned int p_begin = page << MM_PAGE_SHIFT;
-    const unsigned int p_end = p_begin + (1u << MM_PAGE_SHIFT) - 1;
-    const unsigned int config = this->i_config.value;
+    MapperPage *e = &m_pages[page];
+    const unsigned p_begin = page << MM_PAGE_SHIFT;
+    const unsigned p_end = p_begin + (1u << MM_PAGE_SHIFT) - 1;
+    const unsigned config = i_config.value;
 
     e->tag = tag;
-    e->uncached = false;
-    e->device_r = e->device_w = nullptr;
-    e->offset = 0;
-    e->snoop = nullptr;
-    e->snoop_offset = 0;
+    e->uncached = true; // any incomplete or compound decode falls back to map()
+    e->device_r = e->device_w = e->snoop = nullptr;
+    e->offset_r = e->offset_w = e->snoop_offset = 0;
     e->timeout_r = e->timeout_w = true;
 
-    const MapperRange * found = nullptr;
-    for (unsigned int i = this->first_range; i <= this->ranges_count; i++)
-    {
-        const MapperRange * mr = &(this->ranges[i]);
-        if ((config & mr->config_mask) != mr->config_value) continue;
-        if (mr->range_end < p_begin || mr->range_begin > p_end) continue;
-        if (mr->routed && found == nullptr) {
-            //A routed range is asked once for the whole page: its device keeps
-            //route() constant over a page except where it answers THROUGH or
-            //OR, and calls routing_changed() when the answers change. It is
-            //asked at both ends of the page, both ways. One that takes a
-            //single direction is left to map(), which skips it for the other
-            if (mr->range_begin > p_begin || mr->range_end < p_end || mr->address_mask != 0
-                || mr->mode != MODE_RW || mr->through || mr->or_read) {
-                e->uncached = true;
-                return nullptr;
+    unsigned pending = MODE_RW;
+    for (unsigned i = first_range; i <= ranges_count; ++i) {
+        const MapperRange &mr = ranges[i];
+        if ((config & mr.config_mask) != mr.config_value) continue;
+        if (mr.range_end < p_begin || mr.range_begin > p_end) continue;
+        if (mr.range_begin > p_begin || mr.range_end < p_end || mr.address_mask ||
+            mr.address_value || mr.or_read || mr.through) return nullptr;
+
+        const unsigned bias = mr.base - mr.range_begin;
+        unsigned r = ROUTE_ANSWER, w = ROUTE_ANSWER;
+        if (mr.routed) {
+            // The device guarantees uniform routing within its own page.
+            // Keep split routes and compound replies on the full scan.
+            if (mr.mode != MODE_RW || (bias & ((1u << MM_PAGE_SHIFT) - 1))) return nullptr;
+            r = mr.device->route(p_begin + bias, MODE_R);
+            w = mr.device->route(p_begin + bias, MODE_W);
+            if (r != mr.device->route(p_end + bias, MODE_R) ||
+                w != mr.device->route(p_end + bias, MODE_W)) return nullptr;
+            if (r == ROUTE_PASS) {
+                if (w == ROUTE_SNOOP && !e->snoop && (pending & MODE_W)) {
+                    e->snoop = mr.device;
+                    e->snoop_offset = bias;
+                } else if (w != ROUTE_PASS) return nullptr;
+                continue;
             }
-            const unsigned int a0 = p_begin - mr->range_begin + mr->base;
-            const unsigned int a1 = p_end - mr->range_begin + mr->base;
-            const unsigned int r = mr->device->route(a0, MODE_R);
-            const unsigned int w = mr->device->route(a0, MODE_W);
-            //A listener of the writes counts as absent, like PASS: the page
-            //only remembers it, and one listener per page at most
-            const bool w_pass = (w == ROUTE_PASS || w == ROUTE_SNOOP);
-            if (r != mr->device->route(a1, MODE_R) || w != mr->device->route(a1, MODE_W)
-                || r == ROUTE_OR || r == ROUTE_THROUGH || r == ROUTE_SNOOP
-                || w == ROUTE_OR || w == ROUTE_THROUGH
-                || (r == ROUTE_PASS) != w_pass
-                || (w == ROUTE_SNOOP && e->snoop != nullptr)) {
-                e->uncached = true;
-                return nullptr;
-            }
-            if (w == ROUTE_SNOOP) {
-                e->snoop = mr->device;
-                e->snoop_offset = mr->base - mr->range_begin;
-            }
-            //Left to the ranges after it both ways: as if it were not there
-            if (r == ROUTE_PASS) continue;
-            //It decides the page; what follows it is shadowed
-            e->offset = mr->base - mr->range_begin;
-            if (r == ROUTE_ANSWER) { e->device_r = mr->device; e->timeout_r = false; }
-            else e->timeout_r = true;
-            if (w == ROUTE_ANSWER) { e->device_w = mr->device; e->timeout_w = false; }
-            else e->timeout_w = true;
-            return e;
+            if ((r != ROUTE_ANSWER && r != ROUTE_TIMEOUT) ||
+                (w != ROUTE_ANSWER && w != ROUTE_TIMEOUT)) return nullptr;
+        } else if (!mr.strict) {
+            // responds() counts a non-strict range even in the opposite
+            // direction. It acknowledges the bus without stopping the scan.
+            if (pending & MODE_R) e->timeout_r = false;
+            if (pending & MODE_W) e->timeout_w = false;
         }
-        if (found != nullptr) {
-            //More than one range of this configuration in the page: which one
-            //answers depends on the address
-            e->uncached = true;
-            return nullptr;
+
+        const unsigned take = pending & mr.mode;
+        if ((take & MODE_R) && r == ROUTE_ANSWER) {
+            e->device_r = mr.device;
+            e->offset_r = bias;
+            e->timeout_r = false;
         }
-        found = mr;
+        if ((take & MODE_W) && w == ROUTE_ANSWER) {
+            e->device_w = mr.device;
+            e->offset_w = bias;
+            e->timeout_w = false;
+        }
+        pending &= ~take; // a routed timeout also stops this direction
+        if (!pending) break;
     }
-
-    if (found == nullptr) return e;         //nothing is mapped here
-
-    if (found->address_mask != 0 || found->or_read || found->through || found->routed
-        || found->range_begin > p_begin || found->range_end < p_end) {
-        e->uncached = true;
-        return nullptr;
-    }
-
-    e->offset = found->base - found->range_begin;
-    if ((found->mode & MODE_R) != 0) { e->device_r = found->device; e->timeout_r = false; }
-    else e->timeout_r = found->strict;
-    if ((found->mode & MODE_W) != 0) { e->device_w = found->device; e->timeout_w = false; }
-    else e->timeout_w = found->strict;
+    e->uncached = false;
     return e;
 }
 
@@ -3043,7 +3044,7 @@ unsigned int MemoryMapper::read(unsigned int address)
         this->last_device = e->device_r;
         if (e->device_r != nullptr) {
             this->no_device = false;
-            return e->device_r->get_value(address + e->offset);
+            return e->device_r->get_value(address + e->offset_r);
         }
         this->no_device = e->timeout_r;
         return _FFFF;
@@ -3080,21 +3081,8 @@ void MemoryMapper::Selection::add(AddressableDevice *d, unsigned offset, unsigne
     else more.push_back(target);
 }
 
-MemoryMapper::Selection MemoryMapper::select_bus(unsigned address, bool write)
+void MemoryMapper::scan_bus(Selection &sel, unsigned address, bool write)
 {
-    if (!write && first_range == 0 && (address & cancel_init_mask)) {
-        first_range = 1;
-        invalidate_pages();
-    }
-    Selection sel;
-    if (MapperPage *p = find_page(address, page_tag())) {
-        if (write && p->snoop) sel.add(p->snoop, address + p->snoop_offset, address & 1, true);
-        AddressableDevice *d = write ? p->device_w : p->device_r;
-        if (d) sel.add(d, address + p->offset, address & 1, false);
-        sel.timeout = write ? p->timeout_w : p->timeout_r;
-        return sel;
-    }
-
     const unsigned mode = write ? MODE_W : MODE_R;
     unsigned offset, index = first_range, route = ROUTE_ANSWER;
     while (index <= ranges_count) {
@@ -3110,12 +3098,11 @@ MemoryMapper::Selection MemoryMapper::select_bus(unsigned address, bool write)
         ++index;
     }
     sel.timeout = !sel.device && !responds(address, mode);
-    return sel;
 }
 
 // Only memory ignores VA bit zero. An even VA may itself decode to
 // an odd register offset. Each responder has its own byte wiring.
-unsigned MemoryMapper::Selection::read(unsigned address, unsigned width) const
+unsigned MemoryMapper::Selection::read_slow(unsigned address, unsigned width) const
 {
     if (!first.device) return 0xffff;
     const auto get = [=](const Target &t) {
@@ -3264,7 +3251,7 @@ void MemoryMapper::write(unsigned int address, unsigned int value)
         this->last_device = e->device_w;
         if (e->device_w != nullptr) {
             this->no_device = false;
-            e->device_w->set_value(address + e->offset, value);
+            e->device_w->set_value(address + e->offset_w, value);
         } else
             this->no_device = e->timeout_w;
         return;
@@ -3308,7 +3295,7 @@ unsigned int MemoryMapper::read_word(unsigned int address)
         this->last_device = e->device_r;
         if (e->device_r != nullptr) {
             this->no_device = false;
-            return e->device_r->get_value_word(address + e->offset);
+            return e->device_r->get_value_word(address + e->offset_r);
         }
         this->no_device = e->timeout_r;
         return _FFFF;
@@ -3369,7 +3356,7 @@ void MemoryMapper::write_word(unsigned int address, unsigned int value)
         this->last_device = e->device_w;
         if (e->device_w != nullptr) {
             this->no_device = false;
-            e->device_w->set_value_word(address + e->offset, value);
+            e->device_w->set_value_word(address + e->offset_w, value);
         } else
             this->no_device = e->timeout_w;
         return;
@@ -3572,6 +3559,14 @@ void GenericDisplay::set_renderer(VideoRenderer & vr)
     was_updated = true;
 }
 
+void GenericDisplay::detach_renderer()
+{
+    m_renderer_valid = false;
+    screen_valid = false;
+    render_pixels = nullptr;
+    line_bytes = 0;
+    renderer = nullptr;
+}
 
 void GenericDisplay::state_restored()
 {
@@ -3605,6 +3600,7 @@ void GenericDisplay::validate_locked(bool force_render)
 // still locked so that the next line cannot write through a shared pointer.
 bool GenericDisplay::present(bool force)
 {
+    prepare_present();
     compat_lock_guard guard(m_surface_mutex);
     if (!m_renderer_valid || !renderer) return false;
     validate_locked(false);

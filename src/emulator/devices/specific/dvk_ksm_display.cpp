@@ -93,8 +93,13 @@ void KSMDisplay::clock(unsigned int counter)
     m_ticks += counter;
     if (m_ticks >= m_frame_ticks) {
         m_ticks -= m_frame_ticks;
-        m_frame++;
-        screen_valid = false;
+        {
+            // A delayed render_all() must not mark an older frame valid
+            // after the terminal has already advanced to the next one.
+            compat_lock_guard guard(m_surface_mutex);
+            m_frame++;
+            screen_valid = false;
+        }
         frame_complete();
     }
 }

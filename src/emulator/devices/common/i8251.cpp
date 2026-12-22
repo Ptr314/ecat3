@@ -65,6 +65,14 @@ emulator::Result I8251::load_config(SystemData *sd)
     return AddressableDevice::load_config(sd);
 }
 
+emulator::Result I8251::wiring_complete()
+{
+    // Only TxC/C edges can shift the transmitter in this wiring. Keep
+    // divided clocks on the list for their saved fractional phase.
+    if (clock_ratio_one() && external_tx_clock()) m_clocked = false;
+    return emulator::Result::ok();
+}
+
 void I8251::reset(const bool cold)
 {
     AddressableDevice::reset(cold);
@@ -335,7 +343,7 @@ void I8251::shift_clock()
 
 void I8251::clock(unsigned counter)
 {
-    if (i_txc.connected_bits() || i_c.connected_bits()) return;
+    if (external_tx_clock()) return;
     // Skip the body of a character, but deliver its completion before
     // deciding whether the next character can start (CTS may change).
     while (counter) {

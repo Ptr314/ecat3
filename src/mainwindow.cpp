@@ -1573,11 +1573,13 @@ void MainWindow::update_precise_action()
         });
     }
     precise_action->setText(tr("High precision"));
-    precise_action->setToolTip(tr("The picture follows the beam within a line, for programs that change the palette as it goes"));
 
     //What the emulator took from the ini when it loaded the machine
     GenericDisplay * d = dynamic_cast<GenericDisplay*>(e->dm->get_device_by_name("display", false));
     const bool available = d != nullptr && d->precise_available();
+    precise_action->setToolTip(available && d->type == "pk11-display"
+        ? tr("Synchronize video and both 8253 timers with the CPU bus")
+        : tr("The picture follows the beam within a line, for programs that change the palette as it goes"));
     precise_action->setVisible(available);
     QSignalBlocker block(precise_action);
     precise_action->setChecked(available && d->precise());

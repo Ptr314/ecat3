@@ -16,6 +16,7 @@
 
 #include "globals.h"
 #include "emulator/emulator.h"
+#include "emulator/core.h"
 #include "emulator/config_ext.h"
 #include "emulator/cache.h"
 #include "emulator/config_fields.h"
@@ -590,6 +591,76 @@ bool check_vm2_forms(std::string &message)
                     message = "opcode " + oct_str(w, 6) + " maps outside the table"; return false;
                 }
 
+    // The shortened fetch path must issue the same SYNC and DIN as the
+    // general plan, including overlaps and the second fetch of SOB/MARK.
+    using Bus = Vm1BusTiming;
+    Bus bus(8000000, Bus::CHIP_VM2);
+    for (unsigned form = 0; form < Bus::F2_COUNT; ++form) {
+        Bus::Vm2Plan plan;
+        plan.begin(bus, form, true);
+        plan.live_jump = form >= Bus::F2_JMP && form < Bus::F2_RTS;
+        for (; plan.i < plan.n; ++plan.i) {
+            if (plan.role() != Bus::R_STREAM && plan.role() != Bus::R_PREFETCH) continue;
+            for (unsigned mode = 0; mode < 3; ++mode) {
+                auto full = plan;
+                full.live_overlap = mode == 1;
+                full.after_src = mode == 2 && plan.i != 0;
+                full.strobe = 4 * Bus::TICKS_PER_CLOCK;
+                full.t = 14 * Bus::TICKS_PER_CLOCK;
+                auto fetch = full;
+                full.issue(bus);
+                fetch.issue_fetch(bus, plan.steps[plan.i]);
+                if (full.sync != fetch.sync || full.strobe != fetch.strobe || full.after_src != fetch.after_src) {
+                    message = "fetch of form " + std::to_string(form) + ", step " + std::to_string(plan.i);
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// The public bus_clocks field rounds to CLC. Check the data and polling
+// edges themselves in ticks, including the first reply after a phase change.
+bool check_vm2_reply(std::string &message)
+{
+    using Bus = Vm1BusTiming;
+    Bus bus(8000000, Bus::CHIP_VM2);
+    bus.restart_vm2(12);
+    BusReply ram;
+    ram.window_ns = 1000; // 96 ticks
+    ram.reply_ns = 188;   // 18 ticks
+    for (unsigned phase : {0u, 375u, 188u}) {
+        ram.phase_ns = phase;
+        // DIN at absolute tick 36. The memory takes it at 96, 36 or 114.
+        const unsigned data = phase == 0 ? 102 : phase == 375 ? 42 : 120;
+        const unsigned poll = phase == 375 ? 48 : 120;
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto c = bus.cycle_vm2(24, Bus::K_READ, &ram, nullptr, 0);
+            if (c.strobe != 24 || c.data != data || c.poll != poll || c.release != poll + 48) {
+                message = "DIN at phase " + std::to_string(phase) + ", pass " + std::to_string(pass);
+                return false;
+            }
+        }
+    }
+
+    struct Probe : WaitSource {
+        unsigned calls = 0, flags = 0, offset = 0;
+        unsigned wait_states(unsigned, bool, unsigned) override { return 0; }
+        unsigned wait_cycle(unsigned, unsigned f, unsigned at) override {
+            ++calls;
+            flags = f;
+            offset = at;
+            return 3;
+        }
+    } wait;
+    const unsigned flags = WaitSource::WAIT_BYTE | WaitSource::WAIT_RMW;
+    const auto c = bus.cycle_vm2(24, Bus::K_WRITE, &ram, &wait, 0, flags, 1);
+    if (wait.calls != 1 || wait.flags != (flags | WaitSource::WAIT_WRITE) || wait.offset != 2 ||
+        c.data != 60 || c.poll != 72 || c.release != 108) {
+        message = "WaitSource priority or DOUT edge";
+        return false;
+    }
     return true;
 }
 
@@ -954,6 +1025,195 @@ bool check_clock_publication()
     return valid && e.clock_now() == after;
 }
 
+// The window pumps paint events while the recorder finishes, after stop
+// has freed the surface. Exercise the same path without Qt or an encoder.
+bool check_late_repaint(const std::string &work_path, const std::string &data_path)
+{
+    NullRenderer renderer;
+    Emulator e(work_path, data_path, "", "", &renderer);
+    e.set_audio_enabled(false);
+    if (!e.load_config("../tests/files/cpu-static.cfg")) return false;
+    auto *display = dynamic_cast<GenericDisplay *>(e.dm->get_device_by_name("display"));
+    if (!display) return false;
+    e.init_video(nullptr);
+    if (!display->has_valid_renderer()) return false;
+    e.run();
+    e.invoke([] {});
+    e.stop_emulation();
+    if (display->has_valid_renderer() || renderer.get_buffer()) return false;
+    e.resize_screen();
+    if (display->present(true)) return false;
+    e.init_video(nullptr);
+    const bool resumed = display->present(true);
+    e.stop_video();
+    return resumed && !display->has_valid_renderer() && !renderer.get_buffer();
+}
+
+// SYNC freezes the responder and offset, but DIN must see fresh data.
+// Invalidate and refill the same cache entry while a transfer is pending.
+bool check_bus_selection(const std::string &work_path, const std::string &data_path)
+{
+    NullRenderer renderer;
+    Emulator e(work_path, data_path, "", "", &renderer);
+    e.set_audio_enabled(false);
+    if (!e.load_config("../tests/files/cpu-static.cfg")) return false;
+
+    EmulatorConfigDevice cfg("test-map", "memory-mapper");
+    cfg.add_parameter("cancelinit", "", "_256", "", "");
+    cfg.add_parameter("@memory", "[*][_0-_511]", "ram", "[_512]", "");
+    cfg.add_parameter("@memory", "[_0-_511]", "ram", "[_0]", "");
+    cfg.add_parameter("@memory", "[_512-_1023]", "ram", "", "mode=w");
+    cfg.add_parameter("@memory", "[_1024-_1535]", "ram", "[_0]", "or_read=1,through=1");
+    cfg.add_parameter("@memory", "[_1024-_1535]", "ram", "[_512]", "");
+    InterfaceManager interfaces(e.dm);
+    MemoryMapper mapper(&interfaces, &cfg);
+    if (!mapper.load_config(e.get_system_data())) return false;
+    mapper.reset(true);
+
+    const auto before = mapper.select_bus(2, false);
+    const auto pending = mapper.select_bus(2, true);
+    mapper.select_bus(256, false);
+    const auto after = mapper.select_bus(2, false);
+    pending.write(2, 16, 0x1234);
+    mapper.write_word(2, 0x4001);
+    if (before.read(2, 16) != 0x1234 || after.read(2, 16) != 0x4001) return false;
+
+    const auto ack = mapper.select_bus(512, false);
+    const auto missing = mapper.select_bus(1536, false);
+    if (ack.device || ack.timeout || ack.read(512, 16) != 0xffff || !missing.timeout) return false;
+    if (mapper.select_bus(1026, false).read(1026, 16) != 0x5235) return false;
+    mapper.select_bus(1026, true).write(1026, 16, 0x5678);
+    return before.read(2, 16) == 0x5678 && after.read(2, 16) == 0x5678;
+}
+
+// A guest cannot observe the individual clock() calls or supply a shorter
+// completion count than the prefix already delivered by the bus.
+bool check_instruction_clock(const std::string &work_path, const std::string &data_path)
+{
+    struct Probe : ComputerDevice {
+        Probe(InterfaceManager *im, EmulatorConfigDevice *cd) : ComputerDevice(im, cd) {
+            m_clocked = true;
+        }
+        bool whole = false, change = false;
+        std::vector<unsigned> calls;
+        std::string *trace = nullptr;
+        bool select_instruction_clock() override { return whole; }
+        bool has_clock_events() const override { return true; }
+        unsigned clocks_to_event() const override { return whole ? 1 : UINT_MAX; }
+        void clock(unsigned n) override {
+            calls.push_back(n);
+            if (trace) *trace += name + std::to_string(n) + " ";
+            if (change) {
+                change = false;
+                whole = !whole;
+                im->dm->request_clock_rebuild();
+            }
+        }
+    };
+    NullRenderer renderer;
+    EmulatorConfigDevice a("bus", "clock-probe"), b("step", "clock-probe");
+    std::vector<EmulatorConfigDevice> extra;
+    std::string trace;
+    Emulator e(work_path, data_path, "", "", &renderer);
+    e.set_audio_enabled(false);
+    if (!e.load_config("../tests/files/cpu-static.cfg")) return false;
+    DeviceManager &dm = *e.dm;
+    dm.register_device(a.type, [](InterfaceManager *im, EmulatorConfigDevice *cd) -> ComputerDevice * {
+        return new Probe(im, cd);
+    });
+    InterfaceManager interfaces(&dm);
+    if (!dm.add_device(&interfaces, &a) || !dm.add_device(&interfaces, &b)) return false;
+    auto &bus = *static_cast<Probe *>(dm.get_device_by_name(a.name));
+    auto &step = *static_cast<Probe *>(dm.get_device_by_name(b.name));
+    step.whole = true;
+    dm.rebuild_clock_lists();
+    CPU *cpu = dm.get_cpus().front();
+    if (dm.clocks_to_event(cpu) != 1) return false;
+    dm.clock(0, 0);
+    for (unsigned n : {10u, 8u, 6u}) {
+        dm.clock_to(cpu, 3);
+        dm.clock_to(cpu, 8);
+        dm.clock(0, n);
+    }
+    if (bus.calls != std::vector<unsigned>{3,5,2,3,5,3,5} ||
+        step.calls != std::vector<unsigned>{10,8,8}) return false;
+
+    // Swap policies during the first prefix. The remainder still uses
+    // the old lists. Only the following instruction sees the swap.
+    bus.change = step.change = true;
+    bus.calls.clear();
+    step.calls.clear();
+    for (int i = 0; i < 2; ++i) {
+        dm.clock_to(cpu, 2);
+        dm.clock(0, 7);
+    }
+    if (bus.calls != std::vector<unsigned>{2,5,7} || step.calls != std::vector<unsigned>{7,2,5})
+        return false;
+
+    // Cross a full unrolled group and its tail. E carries the first three
+    // cycles into the remaining five. Only bus takes the whole instruction.
+    bus.trace = step.trace = &trace;
+    for (char id = 'A'; id <= 'I'; ++id)
+        extra.emplace_back(std::string(1, id), a.type);
+    for (auto &cd : extra) {
+        if (cd.name == "E") cd.add_parameter("clock", "", "1/4", "", "");
+        if (!dm.add_device(&interfaces, &cd)) return false;
+        static_cast<Probe *>(dm.get_device_by_name(cd.name))->trace = &trace;
+    }
+    dm.rebuild_clock_lists();
+    dm.clock_to(cpu, 3);
+    dm.clock_to(cpu, 3);
+    dm.clock_to(cpu, 2);
+    dm.clock(0, 8);
+    return trace == "step3 A3 B3 C3 D3 F3 G3 H3 I3 "
+                    "step5 A5 B5 C5 D5 E2 F5 G5 H5 I5 bus8 ";
+}
+
+// Video capture takes samples even when playback is closed and muted.
+// Compare constant-level intervals with a reference clocked tick by tick.
+bool check_partial_samples()
+{
+    struct Probe : GenericSound {
+        Probe(EmulatorConfigDevice *cd) : GenericSound(nullptr, cd) {
+            m_system_clock = 1000003; // fractional ticks per sample
+            set_filter(5000);
+            set_muted(true);
+        }
+        int16_t level = 0;
+        int16_t calc_sound_value() override { return level; }
+        void interval(unsigned ticks) {
+            if (accumulate_partial(ticks, level)) return;
+            while (ticks) {
+                const unsigned n = sample_span(ticks);
+                clock(n);
+                ticks -= n;
+            }
+        }
+    };
+    EmulatorConfigDevice config("probe", "sample-probe");
+    Probe reference(&config), batched(&config);
+    for (int pass = 0; pass < 2; ++pass) {
+        reference.begin_video_capture();
+        batched.begin_video_capture();
+        for (unsigned i = 0; i < 200; ++i) {
+            reference.level = batched.level = (i & 1) ? 12345 : -23456;
+            const unsigned n = (i % 5 == 0) ? 73 : i % 17 + 1;
+            for (unsigned j = 0; j < n; ++j) reference.clock(1);
+            batched.interval(n);
+        }
+        std::vector<int16_t> expected, actual;
+        reference.take_video_samples(expected);
+        batched.take_video_samples(actual);
+        if (expected.empty() || expected != actual) return false;
+        reference.end_video_capture();
+        batched.end_video_capture();
+        // No consumer during the gap. The partial sample must survive.
+        reference.clock(41);
+        batched.interval(41);
+    }
+    return true;
+}
+
 // A WAV cannot tell which thread changed the mute flag. Use a stopped CPU
 // just to keep the real dispatch loop alive, without opening an audio device.
 bool check_mute_thread(const std::string &work_path, const std::string &data_path)
@@ -1039,7 +1299,12 @@ int run_selftest(const std::string &work_path, const std::string &data_path)
     message.clear();
     const bool vm2_ok = check_vm2_forms(message);
     if (!vm2_ok) { std::cout << "FAIL vm2 timing: " << message << std::endl; failed++; }
-    std::cout << "КМ1801ВМ2 form decoder: " << (vm2_ok ? "ok" : "FAILED") << std::endl;
+    std::cout << "КМ1801ВМ2 form decoder and fetch: " << (vm2_ok ? "ok" : "FAILED") << std::endl;
+
+    message.clear();
+    const bool reply_ok = check_vm2_reply(message);
+    if (!reply_ok) { std::cout << "FAIL vm2 RPLY: " << message << std::endl; failed++; }
+    std::cout << "КМ1801ВМ2 RPLY: " << (reply_ok ? "ok" : "FAILED") << std::endl;
 
     message.clear();
     const bool console_ok = vm2_checks::check(message);
@@ -1054,6 +1319,22 @@ int run_selftest(const std::string &work_path, const std::string &data_path)
     const bool clock_ok = check_clock_publication();
     if (!clock_ok) failed++;
     std::cout << "machine clock publication: " << (clock_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool selection_ok = check_bus_selection(work_path, data_path);
+    if (!selection_ok) failed++;
+    std::cout << "mapper bus selection: " << (selection_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool instruction_ok = check_instruction_clock(work_path, data_path);
+    if (!instruction_ok) failed++;
+    std::cout << "instruction clock: " << (instruction_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool repaint_ok = check_late_repaint(work_path, data_path);
+    if (!repaint_ok) failed++;
+    std::cout << "repaint after video stop: " << (repaint_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool samples_ok = check_partial_samples();
+    if (!samples_ok) failed++;
+    std::cout << "partial sound samples: " << (samples_ok ? "ok" : "FAILED") << std::endl;
 
     const bool mute_ok = check_mute_thread(work_path, data_path);
     if (!mute_ok) failed++;

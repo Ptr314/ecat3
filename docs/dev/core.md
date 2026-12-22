@@ -65,6 +65,8 @@ ram1: ram {
 
 ## Emulation loop, clock domains, speed
 
+**Display handoff.** The render thread calls `GenericDisplay::prepare_present()` before locking the surface in `present()`. Only the [ПК-11](machines.md#видео-пк-1116) uses this hook to decode a completed field outside the surface lock. GUI repaints through `validate(true)` draw the last prepared image. A display that provides a more recent beam slice through `capture_rgba()` must return dimensions and bytes together under the caller's surface lock. The default empty result selects the renderer. When both locks are needed, acquire the surface before the ПК-11 exchange lock.
+
 **Mute.** `Emulator::set_muted()` dispatches through `invoke()` like the volume slider. Before startup this runs inline. During emulation the same thread writes the flag, mixes samples and saves the device. Mute still applies only to the sound devices found by class, leaving the tape output alone.
 
 Emulation runs in a dedicated high-priority thread (not QTimer). `Emulator::run()` spawns two raw threads: `emulationThread` (TIME_CRITICAL priority on Windows, SCHED_FIFO on POSIX) and `renderThread`. The emulation loop polls wall-clock time with microsecond resolution, converts elapsed time to cycles of the master processor, and calls `cpu->execute()` which returns cycle count. `DeviceManager::clock(domain, counter)` then clocks the devices of that domain whose `clock()` does something — the per-domain `clocked_devices` lists built by `load_devices_config()` from the `m_clocked` flag every such class sets in its constructor. Processors are not in those lists: each is clocked by its own `execute()`.
@@ -77,7 +79,25 @@ Emulation runs in a dedicated high-priority thread (not QTimer). `Emulator::run(
 
 **Emulation > Speed** (`Emulator::set_speed()`, quarters: 1 = 0.25x ... 40 = 10x, up to 4000 from a script, 0 = as fast as possible - no wall clock, a fixed 20 ms slice, the elapsed wait skipped, silent to the device; script verb `SPEED`, `--speed` of both builds, `run_tests.py` runs at max by default (`--speed 1` for real time), parsed by `Emulator::parse_speed()`; ini `[Core] speed` (the choice of the menu) and `[Core] turbo` in the window - the Turbo button right of Stop applies that speed while pressed and 1x while released, and a choice in the menu presses it unless it is 1x (`MainWindow::apply_speed()`); localStorage `speed` and `wasm_set_speed` on the page; the console build only by --speed and SPEED) scales the wall time of a slice in `slice_ticks()`, nothing else: every processor and device keeps its clock, so the whole machine runs faster. Raising a processor's `clock` instead is not a speed control - the devices and the bus timing stay behind (the БК floppy stops working). At 4 the formula is the old one byte for byte; at any other speed the remainder is carried and a slice is capped at 50 ms of emulated time (a host that cannot keep up would otherwise make every slice longer, and `invoke()` waits for the slice). The audio device's stream is resampled by `GenericSound::s_speed_q` (averaged or repeated, so the pitch follows the speed); a WAV and a video take every sample. At any speed but 1x a pending `SCREEN` holds emulated time (`m_shot_hold`) until the render thread has taken it, or MAX would run a second past the moment asked for; 1x keeps running meanwhile, which is how the references were taken. A field a script reads must not come from the render thread for the same reason: `I8275Display` answers `resolution` from the last whole frame, not from the surface. Nor may a change of the screen size wait for the render thread: `I8275Display::frame_complete()` declares the size of the frame (sx/sy) itself, so the surface is resized and drawn on one pass - left to `follow_resolution()` in `render_all()`, the first pass only declared it, and a `SCREEN` on that pass saved the picture of the old size (`work-argo-zx`); `BKDisplay` applies a colour/mono switch at the end of the picture on the emulation thread (`apply_mode_switch()`, also from `get_screen_constraints()` for a stopped machine, both under the surface lock), not only when the render thread asks for the size (`work-bk-0011m-screen` read the old width). The size changes through `change_resolution()`, which stops drawing until the render thread has replaced the surface. With both, the suite passes at `--speed max` in under a minute (533 s at 1x, `-j 8`).
 
-**The high precision mode of a display** (`GenericDisplay::precise_available()` / `precise()` / `set_precise()`, field and command `precise`, menu Display > High precision, ini `[Display] precise_<config>`, on when absent, applied by `Emulator::apply_saved_device_options()`; `<config>` is `Emulator::settings_key()`, the machine file name up to its first dot, shared with the device options so the window and the core write and read the same key): a raster display that has it sets `m_precise_available` in its constructor and overrides `RasterDisplay::BEAM(line, clocks)`, called after every `clock()` of a line that started with the mode on (`m_beam`, taken at the line start so no line is drawn half one way). Off, the cost is that one flag test an instruction - keep it so: no virtual call on the path. Only `BKDisplay` has it (see machines.md). Not saved state: a setting, like the speed.
+**High precision** is a frontend setting. Displays that support it set
+`m_precise_available` in their constructor. `Emulator::apply_saved_device_options()`
+reads `[Display] precise_<config>` with `precise_default()` as fallback.
+The window uses the same key from `Emulator::settings_key()`, the machine file
+name up to its first dot. The menu and `precise` field show the requested mode.
+The БК defaults to high precision and latches it at the next line. On such
+lines `RasterDisplay::clock()` calls `BEAM(line, clocks)` after every advance.
+
+On the [ПК-11](machines.md#видео-пк-1116) the display and the shared i8253
+clock default to one advance per CPU step. High precision gives both devices
+the intermediate bus clocks. The VM2 keeps `bus_sync = 1` in both modes.
+The display accepts the initial choice before its first advance and subsequent
+changes after a frame, between steps.
+Both modes use `HSYNC(2)` at the end of each 512-clock line to finish DMA
+before the row changes, even when a step crosses several lines. If the base
+skipped `BEAM`, the device consumes the remainder itself, including on line zero.
+`seek_progressive(row, clocks)` resumes a row already in progress and makes the
+following row the next one to start. It assumes fixed-length progressive lines
+with no pending sample pulse.
 
 Two properties of that loop are deliberate and easy to "fix" into a regression:
 - **The loop spins.** Between slices it calls `yield()` rather than sleeping, so the thread holds a core even while the CPU is stopped. A `sleep_for` needs `timeBeginPeriod()` on Windows (the default timer granularity is ~15 ms, and 15 ms chunks of emulated time cost audio quality), which is what the removed `Core/TimerResolution` and `Core/TimerDelay` settings were once for. The regression suite cannot see the difference — it measures emulated time, not smoothness — so this is a change to make by ear, not by test.
@@ -101,20 +121,44 @@ DATIO continuation. Two different operands at the same address each start
 their own address phase. Mapper probes and debugger peeks never notify it.
 Without an observer no extra mapping probe or device call takes place.
 With VM2 `bus_sync = 1`, the calls bracket the timed transfer and include
-prefetch. Other profiles retain the functional order before `record/finish`.
+prefetch. The synchronous VM2 checks `BusObserver::observes(address)` at
+selection and keeps that decision through completion, including when the
+last trace entry is used at SYNC. The default accepts every address. A
+device can raise `m_observe_from` only when both callbacks below that address
+would have no effect. Other profiles retain the functional order before
+`record/finish`.
 The observer log itself has no timestamps.
 
 `MemoryMapper::select_bus` latches the responders and their offsets at SYNC.
 `Selection` keeps the first target inline and adds storage only for compound
-cycles. At DIN it ORs the selected registers. At DOUT it delivers one write
+cycles. The page lookup and the fallback scan fill the same local result.
+Never keep a pointer to the cache entry across a clock advance. At DIN
+the mapper ORs the selected registers. At DOUT it delivers one write
 per selected range in order, including snoops. A snoop does not supply RPLY.
 The first responding device supplies timing. The CPU observes one transfer
 regardless of the number of listeners.
-`DeviceManager::clock_to(cpu, offset)` advances the domain to an offset
-within execute(), in declaration order. The ordinary `clock(domain, dt)`
-consumes only the remaining clocks and clears the prefix. This includes
-single stepping. Tests calling execute() directly must supply the matching
-clock call. No prefix survives to the snapshot boundary.
+`DeviceManager::clock_to(cpu, offset)` advances the bus-clocked devices to
+an offset within execute(), in declaration order. `clock(domain, dt)` consumes
+their remaining clocks and clears the prefix. A direct 1:1 device can return
+true from `select_instruction_clock()` when the lists are built. It skips bus
+prefixes and receives the entire elapsed step once, after the other devices,
+even if the last prefix covered all of it. Both lists contribute deadlines
+to WAIT. A device changing its schedule in `clock()` calls
+`request_clock_rebuild()`. The manager rebuilds after both lists finish.
+On the ПК-11, `request_clock_precision()` latches one choice for the entire
+rebuild before visiting the first device. This matters because `pitclk`
+precedes `display`. Machines that never request fast timing keep bus clocks.
+This also applies to debugger steps. Tests calling execute()
+directly must supply the matching clock call. No prefix survives to a snapshot.
+
+`clock_devices()` takes the end iterator once per pass. A callback must
+defer any change to the lists, including a switch of display timing during
+a bus prefix. In speed-optimised GCC builds the loop requests eight-way
+unrolling to give successive virtual calls separate branch sites. The group
+size has no meaning in guest time. Each entry still receives its own call
+in declaration order, including entries with a fractional clock or a custom
+`system_clock()`. The instruction clock self-test exercises a mixed list
+longer than one group and a repeated prefix.
 
 `pk11-mmu` uses this contract for HR0/HR1 and EF. Its one HALT output combines
 EF0/EF1, PIC INT, PC2 and the transient P2 address term. PC3 has a separate
@@ -123,6 +167,21 @@ reports that drive enable; a port's old latch value alone cannot report it.
 Cold hardware reset deasserts CPU INIT before a RESET instruction pulses it:
 otherwise a PIC whose IR0 started at the interface's all-ones value loses
 the first rising edge. No CPU RESET clears the PK-11 register file or RAM.
+
+Two devices can avoid work without changing the order of bus events.
+After wiring, an i8251 with TxC or C connected and a 1:1 clock leaves
+the dispatch list. Only falling edges on those pins advance transmission.
+With a different ratio it stays on the list to preserve the divider phase
+in snapshots. RxC alone does not provide a transmit clock.
+
+For an i8279 with a divided input clock (1/N), `system_clock()` counts
+domain clocks strictly before the next row strobe. At equality the current
+bus prefix must already drive SL, sample RL and possibly raise IRQ.
+The deadline is `(row_period - phase) * N - clock_stored`, capped at
+`UINT_MAX`. A command, reset, field inspection or snapshot first accounts
+for any deferred clocks. A display clear always runs immediately because
+it gates data writes and is visible through the status port. The snapshot
+still contains the original row phase and input divider remainder.
 
 ### Shared clock for i8253 timers
 
@@ -134,12 +193,73 @@ the nearest load, strobe or output change. `advance` always updates the
 actual counter bytes. Writes, pin callbacks, reset and restore discard
 the interval. It is derived from the counters and pins and has no snapshot
 field. BCD, the first decrement of an odd square wave and an outstanding
-GATE sample use the ordinary transitions. The independent channel clock
-path is also the comparator in `test_timer_intervals`.
+GATE sample exclude this linear path. The independent channel clock
+path is the comparator in `pk11-reg-timers.ecat`.
+
+With a shared CLK, an unloaded chip still samples GATE on the rise.
+Before the first complete divisor write it has no CE, trigger or strobe
+to advance. A pin change after the rise still limits the batch to one
+fall. A control word or the first byte of a two-byte write alone cannot
+arm a channel. `state_restored()` derives `unloaded` from the restored
+channels and pins, without changing the saved GATE sample.
+
+The two-timer specialization (period 4, first fall at 2) can skip
+sampling and counting only when both timers are unloaded and neither
+has a pending GATE sample or trigger. OUT is then constant. Keep the
+same two possible observer intervals, up to the last fall and from
+there to the end of the slice. With no fall, deliver the whole slice
+once. The phase still advances. `pk11-pit-idle.ecat` checks the first
+partial write, a full divisor on D24 alone and reopening its GATE.
+
+`shared_limit` can cache eligibility for binary generators in modes 2
+and 3 on the same chip. Stopped channels stay stopped. Mode 2 starts its
+low pulse after CE−1 falls and reloads at CE=1. In mode 3 the next OUT
+edge is after (CE + OUT) / 2 falls rounded down, with a minimum of one.
+Both interpret zero as 65536. The first decrement of an odd square wave
+is one on high and three on low. `advance_square` implements this for
+both shared and independent clocks. Three mode 3 channels keep the
+linear interval path, which works well for long musical half-periods.
+
+When two or more falls fit, `run_group` asks each timer for the earliest
+event that bounds the batch. A single fall cannot be shortened, but
+`shared_limit(1)` still prepares the periodic and linear paths. Without
+it a stream of single falls never populates either cache. After a batch
+the next fall is exactly one period away. Sample GATE after publishing
+OUT if the remaining slice reaches the next rise, even if it ends on
+that rise.
+A write, pin callback, reset or restore clears `linear_ticks` and
+`periodic_ready` via `invalidate_interval()`. An upstream OUT can invalidate
+the downstream chip during publication. The two-timer group with divider
+4 and first fall at 2 uses the same loop with compile-time constants.
+`pk11-timer-start.ecat` compares both clock paths during programming,
+odd and even half-periods, GATE transitions and zero divisor wraps.
+`pk11-pit-fall.ecat` checks the cascaded timers and speaker integral
+across short VM2 bus intervals. `pk11-pit-precision.ecat` crosses a frame end
+in a timer write in each direction. The write uses the previous schedule.
+The next instruction uses the new one. The common divider, GATE samples and
+speaker accumulator survive both switches.
 
 Every CLK samples GATE on its rising edge and advances the counter on its falling edge. For an internal divider the rise occurs at half the denominator in accumulator units. `I8253::system_clock` handles partial device periods, including a slice ending at the rise. For independent channels, `clock_channels` combines the channel remainder at the last whole device tick with the elapsed fraction of the current tick. Both edges use the product of the two clock ratios. Both remainders belong to the clock source. They start at zero on construction, survive soft and cold PIT resets and retain their original snapshot units. The sample and any pending trigger are saved separately from the physical pin. A tied clock suppresses internal ticks for that channel. A free-running `generator` propagates every start and end inside a batch. Two synchronous timers still need to sample their inputs together.
 
 After every device has run `load_config`, DeviceManager calls `wiring_complete()` before building its clock lists. Use this hook to validate connections or cache masks that can depend on links declared on either end. `i8253-clock` claims each timer through `attach_clock` here. It bounds the batch by the earliest event on any member and advances all counters before publishing outputs downstream first. Calling a whole instruction on each chip in turn can lose a GATE pulse. A `ClockFeed` observer receives the preceding interval at the old levels, including any partial period up to a CPU access. Speaker is an optional observer. Only the clock source owns the divider phase. It samples GATE half a period before the count edge (rounded down in CPU clocks). If GATE changes between edges, the first fall uses the saved sample and ends the batch. Modes 2 and 3 still force OUT high immediately when GATE goes low.
+
+## Speaker intervals
+
+A speaker has up to eight mixer pins and one gated input. `Speaker::update_levels()` tabulates
+the signed level for each possible count of high pins on reset and on every volume change,
+including volume restored by `GenericSound::load_state()`. Round each level with the original
+integer division **before** weighting it by its duration. With no connected pins the level
+is the positive amplitude. Only `input` passes through `enable`. The raw `area` integral counts
+only high mixer pins and advances even when sound is off.
+
+A `clock_feed` sends constant-level intervals. For mixer pins alone, with no external
+sources or idle checks, `GenericSound::accumulate_partial()` can add the interval directly
+when it ends strictly inside a sample. Exactly reaching or crossing the boundary goes
+through `sample_span()` and the usual mixer, filters and output. This keeps the fractional
+phase and partial sum current for snapshots and volume changes. A WAV or video is a consumer
+even with playback closed. Muting affects output only. Speakers clocked per instruction keep
+their original integration boundaries. The partial sound samples self-test compares the
+muted video path against one tick at a time, including a gap between captures.
 
 ## Memory mapper
 
@@ -159,8 +279,9 @@ CPU holds a direct pointer `mm` to `MemoryMapper` (set in `CPU::load_config()`).
 - **`cancelinit`**: MemoryMapper feature where range index 0 (marked `[*]` in config) is active only after reset. Flips off when CPU reads an address matching the cancelinit mask. Models Agat boot-ROM-only-at-reset behavior.
 - **A 1801 word cycle at an odd address reaches a byte-wide device at that address**: the processor puts the address on the bus as it is, a memory ignores A0 and moves the word at the even address (the БК0011М БЕЙСИК tests a byte variable with a word TST of its odd address). `pdp11core::read_word_checked()`/`write_word_checked()` no longer mask the address; `k1801vm1::read_mem_word()`/`write_mem_word()` send an odd one to `MemoryMapper::read_word_odd()`/`write_word_odd()`, which give a device whose `byte_wide()` is true (the `i8255`, `i8259`, and `mc146818` with `register_step = 1`) the odd register on the low byte (high byte 0) and everything else the even word. Both VM2 paths use `select_bus()` for odd words, so each target in a `through`, `or_read` or snoop chain applies its own byte wiring to the original VA. The selection keeps both byte and word offsets. Within a range, align the VA before applying the range bias. At an odd range start, clear the local low bit for a word since the mapping can already point at the low lane (two adjacent ranges both mapping to RAM[0]). A whole cached page cannot start a range on an odd address within it. The bus cycle is timed and a timeout reported at the even address. `MemoryMapper::read_word()` is untouched: an x86 reads an unaligned word with it. The `i8255` also answers a word at an even address with that one register (`get_value_word()`/`set_value_word()`): RBTRON.SAV on the УК-НЦ drops the printer strobe with `BIC #200,@#177102`, and as two bytes the second wrote the control word back and cleared the ports. The ВМ3 (`vm3_read()`) is not affected
 - **`portstomemory = 1`**: Routes port I/O to the memory address map instead of the port map. Used by Agat-9 (6502 has no separate I/O space).
-- **The mapper resolves a whole 512-byte page at once, and the config value is part of the tag**: `MemoryMapper::find_page()` / `fill_page()` (`core.h`, `core.cpp`) answer `read`/`write`/`read_word`/`write_word` in O(1) when, of the ranges matching the current config, at most one intersects the page — and that one covers it entirely, filters no addresses of its own (`address_mask`) and does not continue a read (`or_read`) or a write (`through`). Anything else marks the page `uncached` and it goes the old way, which is what the I/O page of every 1801 machine does. Because the config value sits in the tag, **a configuration change invalidates nothing** — that matters, since `interface_callback` fires on every write to the config line, not only on a real change. Anything that ever changes `ranges[]` or `first_range` must call `invalidate_pages()`; today that is `load_config`, `reset()` and the `cancelinit` flip. 512 bytes is not arbitrary: it is the largest page that keeps the УК-НЦ ROM window (ending at 176777) whole and leaves 177000-177777 in one page
-- **A `routed = 1` range asks its device, address by address** (`AddressableDevice::route()`): answer, pass the address on to the ranges after it as if the range were not there, hold the bus with no reply, answer a write and pass it on (like `through`), or answer a read OR-ed with the ranges after it (like `or_read`). `route()` must be side-effect free - `map()`, `map_read()` (which then skips its read-modify-write memo), `responds()`, `fill_page()`, `peek_read_device()` and the debugger all ask it. The page cache asks it once per 512-byte page (at both ends, both ways) and keeps an ANSWER / TIMEOUT / PASS-both-ways answer, so the device must answer uniformly within a page except where it answers THROUGH or OR (those pages stay uncached), and must call `MemoryMapper::routing_changed()` whenever its answers change - the СМК does on a mode change. `map()` reports the route through its optional last argument, so the read and write loops do not ask twice. The СМК-512 of the БК (`smk512`) is the user: one range over 100000-177777 placed before the machine's own memory, which by its mode covers, switches off or leaves alone. Its spec is the gid АльтПро test v4.77F (tables `CODS`/`CODSR11`), run by `tests/scripts/smk-altpro-*.ecat`; the replica's RAM beats ROM and machine RAM on a read but is OR-ed with the I/O registers (the test polls 177716 in mode All, where its own sync word lies underneath), and the machine starts at 166400 because in SYS the ROM covers 177716 too
+- **The mapper resolves a whole 512-byte page at once, and the config value is part of the tag**. `MemoryMapper::fill_page()` walks the ranges in declaration order until it has resolved both directions. The first read and the first write can have different devices and biases (`offset_r`, `offset_w`). A full-page ROM over a routed MMU can supply the read while the MMU times out the write. A non-strict range acknowledges even the opposite direction, so `responds()` can be true with no data transfer. The search for an actual target in that direction continues. A routed timeout ends the search for that direction. Partial pages, address filters, `or_read` and `through` encountered during the search still require the full scan.
+- A config line change selects a different page tag. Anything changing `ranges[]` or `first_range` must call `invalidate_pages()`, including `load_config`, reset and the `cancelinit` flip. 512 bytes is the largest page that keeps the УК-НЦ ROM window ending at 176777 whole and leaves 177000-177777 in one I/O page.
+- **A `routed = 1` range asks its device, address by address** (`AddressableDevice::route()`): answer, pass the address on to the ranges after it as if the range were not there, hold the bus with no reply, answer a write and pass it on (like `through`), or answer a read OR-ed with the ranges after it (like `or_read`). `route()` must be side-effect free - `map()`, `map_read()` (which then skips its read-modify-write memo), `responds()`, `fill_page()`, `peek_read_device()` and the debugger all ask it. The page cache asks it once per 512-byte page (at both ends, both ways, for an aligned full device page) and keeps an ANSWER / TIMEOUT / PASS-both-ways answer, so the device must answer uniformly within a page except where it answers THROUGH or OR (those pages stay uncached), and must call `MemoryMapper::routing_changed()` whenever its answers change - the СМК does on a mode change. `map()` reports the route through its optional last argument, so the read and write loops do not ask twice. The СМК-512 of the БК (`smk512`) is the user: one range over 100000-177777 placed before the machine's own memory, which by its mode covers, switches off or leaves alone. Its spec is the gid АльтПро test v4.77F (tables `CODS`/`CODSR11`), run by `tests/scripts/smk-altpro-*.ecat`; the replica's RAM beats ROM and machine RAM on a read but is OR-ed with the I/O registers (the test polls 177716 in mode All, where its own sync word lies underneath), and the machine starts at 166400 because in SYS the ROM covers 177716 too
 - **A routed device can listen to writes without answering them: `ROUTE_SNOOP`** (writes only). The device stores the value and the cycle goes on to the ranges after it as if the device were not there: they answer, `last_device` (and so the bus timing) is theirs, and with nothing below the write times out. It exists for the shadow windows of the AZBK, which copy every write into the БК's own RAM without asserting RPLY; THROUGH would have given those writes the AZ's timing. `fill_page()` keeps such a page cached, remembering the listener in `MapperPage::snoop` (one per page; the read side must be PASS): `write()`/`write_word()` hand it the write before `device_w`, and `goes_through()` / `responds()` treat SNOOP as THROUGH / PASS
 - **`state_pages = 1` on a `ram` saves only its non-zero 4 KB pages**: a bitmap (`pages`) and one blob (`page_data`) instead of the hex dump - still the whole memory, since the load clears it before putting the pages back. The load accepts either form whatever the parameter says. Meant for the 32 MB of the AZBK, of which a program fills a part; the hex dump folds repeated lines, but megabytes of a game's data in it would be tens of megabytes of text
 - **A write reaches only the first matching range, unless it is `through = 1`**: `@memory[177714-177715] = ay {mode = w, through = 1}` followed by `port-ppi-out {mode = w}` delivers the write to both. Reads are unaffected; `LOG mapper.map` marks such ranges with `through`
@@ -180,8 +301,19 @@ beam DMA) and `physical` debugger fields. Selective WE modifies the RAM
 array without another bus read; mode 0 stores the byte directly. Both maps,
 diagnostic counters and last access are saved, RAM stays with its owner.
 `state_restored()` refreshes the buffer, rebuilds pages from the registers
-and re-evaluates the restored mode line through normal routing. This is S04
-functional logic; USER capture/HALT aggregation and bus timing follow later.
+and re-evaluates the restored mode line through normal routing.
+
+Both bytes of an aligned CPU word share the same 4 KiB page and RAM
+bank. Check the route again at DIN and use the physical address already
+recorded in the last access. An absent bank reads as zero. Keep the original
+byte path for an unaligned local offset or a changed route.
+Only addresses 174000–177777 can assert raw HALT. The MMU bus observer
+can suppress notifications below 174000 after completing a transfer with
+tracing off. A trace command and snapshot restore enable all addresses again
+so the next transfer can settle any pending raw HALT or virtual cycle.
+The PIC and PPI inputs have synchronous callbacks
+and register writes update EF themselves. Always finish a pending cycle even
+if the last trace entry was consumed at SYNC. See `pk11-reg-mmu-word`.
 
 ## Devices
 
@@ -211,6 +343,13 @@ signals page boundaries to the WD1010. Both controllers call
 This derives the reduced clock ratio, checks any explicit ratio and
 keeps the fractional remainder in `clock_stored` across slices and snapshots.
 `UPD765` calls `FDD::motion` to publish position, INDEX and spin-up state.
+For a pair of drives, a slice shorter than one revolution can bypass
+the event loop when neither drive is stepping or spinning up, READY
+is unchanged and the next command event is strictly later. Still check
+the medium on every execution slice before reducing both unload timers.
+A replacement can leave READY unchanged and a new write protection
+fault can start an unload. Publish both drives even in this path.
+INDEX falls at tick 16000, halfway through byte 62 of the 6250-byte track.
 
 `WD1010` uses a standard `hdd-unit`. Its `protected` field reports guest
 write protection. A volatile overlay accepts writes on a read-only file

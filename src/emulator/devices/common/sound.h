@@ -227,6 +227,20 @@ protected:
         const uint64_t left = (m_counts_per_sample - m_counter + 255) >> 8;
         return left < clocks ? unsigned(left) : clocks;
     }
+
+    // A clock feed often delivers just a few ticks at a constant level.
+    // With no sources the pipeline is mono. Leave mixes, idle checks
+    // and every sample boundary to clock(), including exact equality.
+    bool accumulate_partial(unsigned clocks, int16_t level) {
+        if (m_listening || !m_sources.empty()) return false;
+        if (!m_initialized && !m_capture && !m_video_capture) return true;
+        if (uint64_t(m_counter) + (uint64_t(clocks) << 8) >= m_counts_per_sample) return false;
+        m_accumulator += int64_t(level) * clocks;
+        m_acc_counter += clocks;
+        m_counter += clocks << 8;
+        return true;
+    }
+
     void init_sound(unsigned int clock_freq);
     virtual int16_t calc_sound_value() = 0;
 

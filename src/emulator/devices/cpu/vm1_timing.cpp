@@ -34,12 +34,6 @@ void Vm1BusTiming::align_vm2()
     m_phase_window = 0;
 }
 
-// The least the ВМ2 waits from a release to its next SYNC, by the kind of the
-// cycle released: the bus is free a clock later after a write. Between two
-// instructions, after a data read the previous one ended with, 7: the
-// microprogram takes the word in before anything else
-static const int VM2_BUS_GAP[3] = { 3, 4, 4 };
-static const int VM2_GAP_AFTER_DATA = 7;
 // Full first-step setup. The batch and live paths differ on when the
 // preceding instruction lets the microprogram start one f1 period early.
 static const int VM2_EARLY_LIMIT = 3;
@@ -92,7 +86,7 @@ static const int VM2_PC_SRC_STROBE = 5;
 //   form without data cycles (SEC, MUL R, a branch), whose microprogram does
 //   not wait for its prefetch and runs its tail from when a static memory
 //   would have released it (strobe + VM2_RELEASE_READ); its first SYNC comes
-//   its own gap after s0, but not before the bus allows (VM2_BUS_GAP, and
+//   its own gap after s0, but not before the bus allows (gap_vm2(), and
 //   VM2_GAP_AFTER_DATA after a data read that ended the previous one);
 // - a form whose own first gap is shorter than VM2_EARLY_LIMIT has it only
 //   after a form without data cycles; after any other the whole instruction
@@ -107,21 +101,45 @@ static const int VM2_PC_SRC_STROBE = 5;
 // Everything else is the chain of the ВМ1: SYNC a fixed gap after the
 // previous release, the release when the memory has replied
 
-uint32_t Vm1BusTiming::data_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
+static uint32_t window_reply(uint32_t x, uint32_t into, uint32_t window, uint32_t delay)
+{
+    const uint32_t half = Vm1BusTiming::TICKS_PER_HALF;
+    const uint32_t point = x + (into ? window - into : 0);
+    //The processor takes RPLY on its own clock edges; m_start is on one
+    const uint32_t seen = point + delay;
+    return (seen + half - 1) / half * half;
+}
+
+uint32_t Vm1BusTiming::wait_vm2(uint32_t strobe, uint8_t kind, WaitSource *wait,
                                unsigned int address, unsigned int flags, unsigned int clocked)
 {
-    uint32_t rply = strobe;                     //a static memory answers at once
-    if (wait != nullptr) {
-        // In live mode the domain has already advanced through SYNC.
-        //flags: WaitSource::WAIT_BYTE and WAIT_RMW of a write
-        const uint64_t at = m_start + strobe - m_now - (uint64_t)clocked * TICKS_PER_CLOCK;
-        const unsigned int clocks = wait->wait_cycle(address, (kind != K_READ) ? (flags | WaitSource::WAIT_WRITE) : 0,
-                                                     (unsigned int)(at / TICKS_PER_CLOCK));
-        if (clocks != 0) rply = strobe + clocks * TICKS_PER_CLOCK;
-    } else if (reply != nullptr) {
-        rply = reply_time(strobe, kind, false, reply);
+    // In live mode the domain has already advanced through SYNC.
+    const uint64_t at = m_start + strobe - m_now - (uint64_t)clocked * TICKS_PER_CLOCK;
+    const unsigned int clocks = wait->wait_cycle(address, kind != K_READ ? (flags | WaitSource::WAIT_WRITE) : 0,
+                                                 (unsigned int)(at / TICKS_PER_CLOCK));
+    return strobe + clocks * TICKS_PER_CLOCK;
+}
+
+uint32_t Vm1BusTiming::reply_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply)
+{
+    // For one- and eight-clock windows the compiler can reduce both
+    // remainders to constant arithmetic. Keep the full tick phase,
+    // including fractional setups. Cold or rephased replies take
+    // the normal conversion path. WaitSource always takes precedence.
+    for (const ReplyTicks &r : m_conv) {
+        if (r.reply != reply) continue;
+        if (r.phase_ns != reply->phase_ns) break;
+        const uint32_t x = strobe + (kind == K_READ ? r.setup_read : r.setup_write);
+        const uint32_t slot = 8 * TICKS_PER_CLOCK;
+        uint32_t into;
+        if (r.window == slot)
+            into = (uint32_t(m_start % slot) + x + r.shift) % slot;
+        else if (r.window == TICKS_PER_CLOCK)
+            into = (uint32_t(m_start % TICKS_PER_CLOCK) + x + r.shift) % TICKS_PER_CLOCK;
+        else break;
+        return window_reply(x, into, r.window, r.delay);
     }
-    return rply;
+    return reply_time(strobe, kind, false, reply);
 }
 
 // A processor half clock after the strobe for a read, a full clock for a
@@ -192,30 +210,18 @@ uint32_t Vm1BusTiming::reply_time(uint32_t strobe, uint8_t kind, bool rmw_write,
     //come phase_ns after the processor's time 0
     const uint32_t x = strobe + setup;
     const uint32_t into = (phase_of_start(r->window) + x + r->shift) % r->window;
-    const uint32_t point = x + (into ? r->window - into : 0);
-    //The processor takes RPLY on its own clock edges; m_start is on one
-    const uint32_t seen = point + r->delay;
-    return (seen + TICKS_PER_HALF - 1) / TICKS_PER_HALF * TICKS_PER_HALF;
+    return window_reply(x, into, r->window, r->delay);
 }
 
-void Vm1BusTiming::Vm2Plan::begin(const Vm1BusTiming &bus, unsigned f, bool live)
+void Vm1BusTiming::Vm2Plan::prepare(unsigned f)
 {
     *this = Vm2Plan();
     form = f;
     n = steps2_of(form, &steps);
     if (!n) return;
-    //bus.m_start is the previous release here, bus.m_s0 where this instruction
-    //starts, bus.m_kind2 the kind of the cycle released last. s0 may lie
-    //before bus.m_start: its offset is kept signed
-    s0 = (int64_t)bus.m_s0 - (int64_t)bus.m_start;
-    // In cpu11 pairs a data-free predecessor (even register EIS) still
-    // needs the full setup. A final DOUT or a still busy (PC) DIN
-    // can overlap decode. A late write refetch consumes the overlap.
-    after_write = live && ((bus.m_kind2 != K_READ && !(bus.m_flags2 & F2_REFETCH)) ||
-                           (bus.m_flags2 & F2_DECODED));
-    const bool early = live ? after_write : (bus.m_flags2 & F2_PREV_DATA_FREE) != 0;
-    if (!early && steps[0].gap < VM2_EARLY_LIMIT)
-        s0 += (int64_t)(VM2_EARLY_LIMIT - steps[0].gap) * TICKS_PER_CLOCK;
+    // Measure setup before any live PC form borrows another stream.
+    if (steps[0].gap < VM2_EARLY_LIMIT)
+        first_setup = (VM2_EARLY_LIMIT - steps[0].gap) * TICKS_PER_CLOCK;
     //The destination is (PC): the lowest four bits of a double or single
     //operand form, and of XOR, are the destination kind, (PC) is mode 1
     //with R7
@@ -232,18 +238,12 @@ void Vm1BusTiming::Vm2Plan::begin(const Vm1BusTiming &bus, unsigned f, bool live
     }
 }
 
-static unsigned vm2_bus_gap(const Vm1BusTiming &bus)
-{
-    return (bus.m_flags2 & Vm1BusTiming::F2_LAST_DATA_READ)
-        ? VM2_GAP_AFTER_DATA : VM2_BUS_GAP[bus.m_kind2];
-}
-
 uint32_t Vm1BusTiming::serial_sync_vm2() const
 {
     // Same two queues as issue(). The serial path has a 3 CLC setup
     // from microprogram readiness, which may be well past bus release.
     const uint64_t ready = m_s0 + 3 * TICKS_PER_CLOCK;
-    const uint64_t free = m_start + vm2_bus_gap(*this) * TICKS_PER_CLOCK;
+    const uint64_t free = m_start + gap_vm2() * TICKS_PER_CLOCK;
     return (uint32_t)((ready > free ? ready : free) - m_start);
 }
 
@@ -254,35 +254,31 @@ void Vm1BusTiming::Vm2Plan::issue(const Vm1BusTiming &bus)
     // One address microcycle can overlap the previous write or the
     // wait for A+2. Neither allows starting before the bus is free.
     if (live_overlap && i == 1 && (after_write || t - this->strobe > VM2_RELEASE_READ * TICKS_PER_CLOCK))
-        sync = t + VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
+        sync = t + VM2_READ_GAP * TICKS_PER_CLOCK;
     if (live_jump && i) {
         // cpu11: one microcycle of the static gap overlaps a delayed
         // link write or a delayed A+2 read on a register-based jump.
         const unsigned mode = (form - (form >= F2_JSR ? F2_JSR : F2_JMP)) >> 1;
         const unsigned duration = (t - this->strobe) / TICKS_PER_CLOCK;
         if (steps[i-1].kind == K_WRITE && duration > VM2_RELEASE_WRITE)
-            sync = t + VM2_BUS_GAP[K_WRITE] * TICKS_PER_CLOCK;
+            sync = t + VM2_WRITE_GAP * TICKS_PER_CLOCK;
         else if (i == 1 && (mode == 1 || mode == 2 || mode == 4) && duration > VM2_RELEASE_READ)
             sync -= 2 * TICKS_PER_CLOCK;
         else if (i == 1 && mode == 5) // @-(R) reads the pointer as soon as the bus is free
-            sync = t + VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
+            sync = t + VM2_READ_GAP * TICKS_PER_CLOCK;
     }
     if ((form == F2_SOB_TAKEN || form == F2_MARK) && i == 1) {
-        sync = (int64_t)t + (int64_t)VM2_BUS_GAP[K_READ] * TICKS_PER_CLOCK;
+        sync = (int64_t)t + (int64_t)VM2_READ_GAP * TICKS_PER_CLOCK;
         const int from_din = VM2_SOB_TARGET - (after_write ? 2 : 0);
         const int64_t target = (int64_t)this->strobe + from_din * TICKS_PER_CLOCK;
         if (sync < target) sync = target;
     }
-    if (i == 0) {
-        sync = s0 + (int64_t)s.gap * TICKS_PER_CLOCK;
-        const int64_t earliest = (int64_t)vm2_bus_gap(bus) * TICKS_PER_CLOCK;
-        if (sync < earliest) sync = earliest;
-    }
+    if (i == 0) sync = first_sync(bus, s);
     int64_t strobe = sync + (int64_t)s.strobe * TICKS_PER_CLOCK;
     if (after_src) {
         const unsigned int d = form & 15;
         const bool index = (d >> 1) == 6 || (d >> 1) == 7 || d == 7;
-        int gap = VM2_BUS_GAP[K_READ];
+        int gap = VM2_READ_GAP;
         if ((index || s.role == R_PREFETCH) && s.gap - VM2_PC_SRC_SAVED > gap) gap = s.gap - VM2_PC_SRC_SAVED;
         sync = (int64_t)t + (int64_t)gap * TICKS_PER_CLOCK;
         const int so = (s.kind == K_WRITE && s.strobe > VM2_PC_SRC_STROBE) ? VM2_PC_SRC_STROBE : s.strobe;
@@ -317,12 +313,15 @@ unsigned Vm1BusTiming::Vm2Plan::retire(unsigned address, unsigned prefetch_addre
         gap = VM2_GAP_AFTER_DATA;
         after_src = true;
     }
-    if (s.role == R_PREFETCH) prefetched = true;
-    else if (s.role == R_DATA && s.kind != K_READ && prefetched
+    if (s.role == R_PREFETCH || s.role == R_STREAM) {
+        retire_fetch(s.role);
+        return 0;
+    }
+    if (s.role == R_DATA && s.kind != K_READ && prefetched
              && (address & 0xFFFE) == (prefetch_address & 0xFFFE)) {
         if (pc_dest) {
             reread_from = t;
-            gap = VM2_BUS_GAP[K_WRITE];
+            gap = VM2_WRITE_GAP;
             reread = true;
         } else {
             refetch = true;

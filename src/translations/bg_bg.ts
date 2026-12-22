@@ -3253,6 +3253,11 @@
     </message>
     <message>
         <location line="+1"/>
+        <source>Synchronize video and both 8253 timers with the CPU bus</source>
+        <translation>Синхронизиране на видеото и двата таймера ВИ53 с процесорната шина</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The picture follows the beam within a line, for programs that change the palette as it goes</source>
         <translation>Картината следва лъча в рамките на реда - за програми, които сменят палитрата в движение</translation>
     </message>

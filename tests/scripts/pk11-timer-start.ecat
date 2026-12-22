@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11 startup PIT, shared CLK vs separate channel clocks.
+MACHINE "../tests/files/pk11-timers.ext"
+LOGDEFS _16,_16
+COMMAND cpu.pause()
+COMMAND ram.set16(001000,000777)
+COMMAND cpu.setreg(PC,001000)
+# An incomplete two-byte divisor must not start the timer on a GATE rise.
+COMMAND batch.set(3,$76)
+COMMAND single.set(3,$76)
+COMMAND batch.set(1,_13)
+COMMAND single.set(1,_13)
+COMMAND pins.set(0,2)
+COMMAND cpu.tstep(_7)
+LOG batch.counters
+LOG single.counters
+LOG batch.rises
+LOG single.rises
+# D16 at boot. Channel 0 unused, channel 1 square wave, channel 2 rate.
+COMMAND batch.set(1,0)
+COMMAND single.set(1,0)
+COMMAND batch.set(3,$B4)
+COMMAND single.set(3,$B4)
+COMMAND batch.set(2,0)
+COMMAND single.set(2,0)
+COMMAND batch.set(2,0)
+COMMAND single.set(2,0)
+COMMAND cpu.tstep(2)
+LOG batch.counters
+LOG single.counters
+LOG batch.outputs
+LOG single.outputs
+COMMAND cpu.tstep(1)
+LOG batch.counters
+LOG single.counters
+# Change the divisor during the low half and cross a 65536-count period.
+COMMAND batch.set(1,_14)
+COMMAND single.set(1,_14)
+COMMAND batch.set(1,0)
+COMMAND single.set(1,0)
+COMMAND cpu.tstep(_16386)
+LOG batch.counters
+LOG single.counters
+LOG batch.rises
+LOG single.rises
+LOG batch.outputs
+LOG single.outputs
+# GATE forces OUT high. The restart must take the new divisor on a fall.
+COMMAND pins.set(0,0)
+LOG batch.outputs
+LOG single.outputs
+COMMAND batch.set(1,_11)
+COMMAND single.set(1,_11)
+COMMAND batch.set(1,0)
+COMMAND single.set(1,0)
+COMMAND cpu.tstep(3)
+LOG batch.counters
+LOG single.counters
+COMMAND pins.set(0,2)
+COMMAND cpu.tstep(1)
+LOG batch.counters
+LOG single.counters
+# A zero square-wave divisor means a half-period of 32768 clocks.
+COMMAND batch.set(3,$B6)
+COMMAND single.set(3,$B6)
+COMMAND batch.set(2,0)
+COMMAND single.set(2,0)
+COMMAND batch.set(2,0)
+COMMAND single.set(2,0)
+COMMAND cpu.tstep(_8193)
+LOG batch.counters
+LOG single.counters
+LOG batch.outputs
+LOG single.outputs
+LOG batch.rises
+LOG single.rises
+LOG cpu.timeouts
+EXIT

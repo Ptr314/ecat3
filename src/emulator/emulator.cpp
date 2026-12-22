@@ -619,11 +619,10 @@ void Emulator::apply_saved_device_options()
         }
     }
 
-    //The high precision mode of the display, also chosen per machine; on unless
-    //the user turned it off
+    // The default belongs to the display. The saved choice is per machine.
     GenericDisplay * d = dynamic_cast<GenericDisplay*>(dm->get_device_by_name("display", false));
     if (d != nullptr && d->precise_available())
-        d->set_precise(read_setup("Display", "precise_" + config_key, "1") == "1");
+        d->set_precise(read_setup("Display", "precise_" + config_key, d->precise_default() ? "1" : "0") == "1");
 }
 
 //----------------------------- Remembered disks -----------------------------//
@@ -1558,7 +1557,7 @@ void Emulator::stop_emulation()
             emulationThread.join();
         }
 #endif
-        renderer->stop();
+        stop_video();
     }
 }
 
@@ -2072,8 +2071,11 @@ void Emulator::init_video(void *p)
 
 void Emulator::stop_video()
 {
-    //The renderer frees the surface here, so nothing may be drawing into it
-    SurfaceLock lock(video_display());
+    // A paint event can still reach validate(true) while the window waits
+    // for the video encoder. Withdraw the buffer before freeing it.
+    GenericDisplay *d = video_display();
+    SurfaceLock lock(d);
+    if (d) d->detach_renderer();
     renderer->stop();
 }
 
@@ -2114,7 +2116,8 @@ void Emulator::render_screen()
             //last one for as many frames as pass
             if (!m_video_from_screen && !m_video_locked && (rendered || m_video.frames() == 0)) {
                 unsigned sx, sy;
-                std::vector<uint8_t> image = grab_screen(&sx, &sy);
+                // Clock-grid recording follows the picture just presented.
+                std::vector<uint8_t> image = copy_screen(&sx, &sy, false);
                 if (sx && sy && image.size() >= (size_t)sx * sy * 4)
                     m_video.set_frame(image.data(), sx, sy);
             }
@@ -2341,9 +2344,18 @@ void Emulator::get_screen_size(unsigned *sx, unsigned *sy) const
 
 std::vector<uint8_t> Emulator::grab_screen(unsigned *sx, unsigned *sy)
 {
+    return copy_screen(sx, sy, true);
+}
+
+std::vector<uint8_t> Emulator::copy_screen(unsigned *sx, unsigned *sy, bool exact)
+{
     *sx = *sy = 0;
     if (!m_ready || !display) return {};
     SurfaceLock lock(display);
+    if (exact) {
+        std::vector<uint8_t> slice = display->capture_rgba(sx, sy);
+        if (!slice.empty()) return slice;
+    }
     //The machine may already request a different mode. The old pixels
     //and their dimensions stay together until resize replaces both.
     *sx = std::max(0, renderer->width());

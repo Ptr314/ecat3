@@ -5,6 +5,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QByteArrayView>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -29,7 +30,8 @@ static bool load(MainWindow &window, const QString &name)
 }
 
 // A new SCREEN pass must have consumed all earlier resize requests.
-static bool check(Emulator &e, unsigned width, unsigned height, bool wait)
+static bool check(Emulator &e, unsigned width, unsigned height, bool wait,
+                  QByteArrayView reference = {})
 {
     if (wait) {
         e.request_screenshot("");
@@ -47,6 +49,16 @@ static bool check(Emulator &e, unsigned width, unsigned height, bool wait)
         if (!e.take_screenshot_png(png)) return false;
         const QImage shot = QImage::fromData(png.data(), int(png.size()), "PNG");
         if (shot.size() != QSize(int(x), int(y))) return false;
+        if (!reference.isEmpty()) {
+            const QByteArrayView raw(pixels.data(), pixels.size());
+            const auto rgba = shot.convertToFormat(QImage::Format_RGBA8888);
+            const QByteArrayView decoded(rgba.constBits(), rgba.sizeInBytes());
+            if (raw != reference || decoded != reference) {
+                std::cerr << "Snapshot RGBA mismatch, grab_screen=" << (raw != reference)
+                          << " SCREEN=" << (decoded != reference) << std::endl;
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -90,20 +102,23 @@ static bool menu(MainWindow &window, unsigned width, unsigned height)
     return passed;
 }
 
-static bool exercise(MainWindow &window, const QString &fixture)
+static bool exercise(MainWindow &window, const QString &fixture, const QByteArray &reference)
 {
     if (!load(window, fixture)) return false;
     Emulator &e = *window.e;
     unsigned width, height;
     e.get_screen_size(&width, &height);
-    if (!width || !height || !check(e, width, height, true)) return false;
+    if (!width || !height || !check(e, width, height, true, reference)) return false;
     bool ok = menu(window, width, height);
+    auto resized = [&] {
+        return check(e, width, height, false) && check(e, width, height, true, reference);
+    };
     e.set_scale(2);
-    ok &= check(e, width, height, false) && check(e, width, height, true);
+    ok &= resized();
     e.set_ratio(SCREEN_RATIO_SQ);
-    ok &= check(e, width, height, false) && check(e, width, height, true);
+    ok &= resized();
     e.set_filtering(SCREEN_FILTERING_LINEAR);
-    ok &= check(e, width, height, false) && check(e, width, height, true);
+    ok &= resized();
 
     return ok;
 }
@@ -205,9 +220,16 @@ int main(int argc, char **argv)
 {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
+    QByteArray reference;
+    if (argc == 4) {
+        QFile file(app.arguments().at(3));
+        if (!file.open(QIODevice::ReadOnly)) return 2;
+        reference = file.readAll();
+        if (reference.isEmpty()) return 2;
+    }
     MainWindow window;
-    const bool ok = exercise(window, app.arguments().at(1)) && autosave(window, app.arguments().at(2));
+    const bool ok = exercise(window, app.arguments().at(1), reference) && autosave(window, app.arguments().at(2));
     if (window.e) window.e->stop_emulation();
     return ok ? 0 : 1;
 }

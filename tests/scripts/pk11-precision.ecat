@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11 clock policy at startup, during CLUT and across a frame.
+MACHINE "../tests/files/pk11-start.ext"
+COMMAND cpu.pause()
+LOGDEFS _16,_10
+LOG display.precise_available
+LOG display.precise
+LOG display.precise_active
+COMMAND ram.load("../tests/files/pk11/beam.bin")
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+# BR . takes 32T. Each 9984th step crosses the frame by 2T.
+COMMAND cpu.tstep(_100)
+LOG display.time
+LOG display.clut_crc
+COMMAND display.precise(1)
+LOG display.precise
+LOG display.precise_active
+COMMAND cpu.tstep(_9883)
+LOG display.time
+LOG display.precise_active
+COMMAND cpu.tstep(1)
+LOG display.time
+LOG display.precise_active
+LOG display.dma
+LOG display.cas
+LOG display.frame_crc
+COMMAND cpu.tstep(_100)
+LOG display.clut_crc
+COMMAND display.precise(0)
+LOG display.precise
+LOG display.precise_active
+COMMAND cpu.tstep(_9883)
+LOG display.time
+LOG display.precise_active
+COMMAND cpu.tstep(1)
+LOG display.time
+LOG display.precise_active
+LOG display.dma
+LOG display.cas
+LOG display.frame_crc
+LOG cpu.bus_clocks
+EXIT

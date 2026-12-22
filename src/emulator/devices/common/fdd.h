@@ -149,7 +149,15 @@ public:
     bool strict_mfm() const { return m_strict_mfm; }
     // A controller which schedules STEP and INDEX publishes the current
     // head position here. No second clock or delay in the drive.
-    void motion(int cylinder, int head, int byte, bool at_speed, bool index);
+    void motion(int cylinder, int head, int byte, bool at_speed, bool index)
+    {
+        m_external_motion = true;
+        track = cylinder;
+        side = head;
+        position = byte;
+        m_at_speed = at_speed;
+        m_index = index;
+    }
     bool is_index();
     bool is_track_00();
     bool is_led_on();

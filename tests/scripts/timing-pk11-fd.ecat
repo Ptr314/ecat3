@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: D59 spin-up, both INDEX edges and a seek on the other drive.
+# @timeout 45
+MACHINE "../tests/files/pk11-media.ext.zip"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001000)
+# Start FD0. The first stopped step leaves the motor 13 clocks into its turn.
+COMMAND rom.set16(001100,012737,022,161054,000777)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.until(001106)
+# BR . takes 16 clocks. Stop 3 clocks before and 13 after spin-up.
+COMMAND cpu.tstep(_149999)
+LOG fdc.fd_motion
+LOG fdd0.ready
+COMMAND cpu.tstep(1)
+LOG fdc.fd_motion
+LOG fdd0.ready
+# Wrap at 1,600,000 clocks. INDEX lasts 16,000 clocks, ending inside byte 62.
+COMMAND cpu.tstep(_49999)
+LOG fdc.fd_motion
+LOG fdd0.position
+LOG fdd0.index
+COMMAND cpu.tstep(1)
+LOG fdc.fd_motion
+LOG fdd0.position
+LOG fdd0.index
+COMMAND cpu.tstep(_999)
+LOG fdc.fd_motion
+LOG fdd0.position
+LOG fdd0.index
+COMMAND cpu.tstep(1)
+LOG fdc.fd_motion
+LOG fdd0.position
+LOG fdd0.index
+# Issue Seek cylinder 10 on FD1 with its motor stopped. Switch back to FD0.
+COMMAND rom.set16(001200,012737,006,161054,012737,017,161072,012737,1,161072)
+COMMAND rom.set16(001222,012737,_10,161072,000777)
+COMMAND cpu.setreg(PC,001200)
+COMMAND cpu.until(001230)
+COMMAND cpu.tstep(2)
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.until(001106)
+LOG fdc.fd_motion
+COMMAND cpu.tstep(_159994)
+LOG fdc.fd_motion
+LOG fdd1.track
+LOG fdc.fd_sis
+LOG storage.irq_fd
+COMMAND cpu.tstep(1)
+LOG fdc.fd_motion
+LOG fdd1.track
+LOG fdc.fd_sis
+LOG storage.irq_fd
+LOG cpu.timeouts
+EXIT

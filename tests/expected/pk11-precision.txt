@@ -1,0 +1,25 @@
+[display.precise_available] 1
+[display.precise] 0
+[display.precise_active] 0
+[display.time] 3202 0
+[display.clut_crc] 3965554465 719361614
+[display.precise] 1
+[display.precise_active] 0
+[display.time] 319458 0
+[display.precise_active] 0
+[display.time] 319490 0
+[display.precise_active] 1
+[display.dma] 18463 0
+[display.cas] 36926 0
+[display.frame_crc] 1178076756
+[display.clut_crc] 3965554465 719361614
+[display.precise] 0
+[display.precise_active] 1
+[display.time] 638946 0
+[display.precise_active] 1
+[display.time] 638978 0
+[display.precise_active] 0
+[display.dma] 36926 0
+[display.cas] 73852 0
+[display.frame_crc] 1178076756
+[cpu.bus_clocks] 319489 0 319489 0

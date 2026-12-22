@@ -80,7 +80,7 @@ def setup(root, case):
             (0o26, 0o64), (0o20, 53), (0o20, 0), (0o26, 0o264), (0o24, 101), (0o24, 0)])
         words(rom, end, 0o777)
         prefix += POWER + until(end)
-        if case == "pair":
+        if case in ("pair", "pixels"):
             # Reach p14 by instruction timing alone, after L and before H.
             addr = words(rom, end, 0o12700, 1, 0o5001, 0o5201, 0o10301, 0o13702, 0o161000)
             words(rom, addr, 0o777)
@@ -123,6 +123,7 @@ def run(exe, root, tag, machine, commands, expected_error=0, audio=False):
 FRAME = 312 * 1024
 CASES = {
     "line": (10000, 370194), "clut": (8485, 321714), "pair": (8769, 330958),
+    "pixels": (9979, 369678),
     "io": (0, 274762), "irq": (2, 542), "ack": (3, 994),
     "fd": (505000, 16161266), "hd": (0, 1083462),
 }
@@ -160,7 +161,7 @@ def start(root, case):
         prefix += "COMMAND ram.set16($8,$800,0)\n"
     elif n:
         prefix += steps(n)
-    if case == "line":
+    if case in ("line", "pixels"):
         prefix += "COMMAND ram.set16($4000,0,0,0,0)\n"
     if case == "clut":
         prefix += "COMMAND ram.set16($1030,$1234,$5678)\n"
@@ -247,6 +248,18 @@ def verify(case, plain, root):
         assert rows("display.x")[0] == [530] and rows("display.y")[0] == [474]
         assert media["media/displayline.rgba"][:530*4].count(255) > 530
         assert rows("display.frame_crc")[0] != rows("display.frame_crc")[-1]
+    elif case == "pixels":
+        # At p14 the second visible pair is latched. Both pairs in RAM
+        # have already been erased. Only the following scan sees zeros.
+        assert rows("display.x")[0] == [14] and rows("display.y")[0] == [474]
+        assert rows("display.pipeline")[0][1:3] == [0x1001, 0xe4e4e4e4]
+
+        def visible(parts):
+            return parts["media/displayimage.rgba"][37*3328:38*3328]
+
+        first = visible(unpack(root/"a-one.ecats.zip")[1])
+        equal("latched pixels", first, visible(media))
+        assert first != visible(unpack(root/"a-two.ecats.zip")[1])
     elif case == "pair":
         assert times[0] % 1024 == 206 and rows("display.y")[0] == [200]
         assert "pair = _67584\n" in state and "r = _2048\n" in state
@@ -365,10 +378,61 @@ def check(exe, root, case):
     negatives(exe, root, case)
 
 
+def check_slice(exe, root):
+    from PIL import Image
+    from zlib import crc32
+
+    # Erase data behind the beam, then change the palette for the next field.
+    # On the next visit to row 37 the instruction boundaries straddle x=832.
+    prefix = start(root, "line") + "COMMAND ram.set($104D,3)\nCOMMAND ram.set($114D,7)\n"
+    prefix += steps(FRAME // 32 + 9)
+    fields = logs("display.x display.y display.pipeline display.line_crc(_37,_37) "
+                  "display.line_crc(_36,_38) display.frame_crc")
+
+    def probes(label):
+        def point(tag):
+            name = label + tag
+            return (fields * 2 + f'SCREEN "{name}.png"\nSCREEN "{name}-again.png"\n'
+                    f'SAVESTATE "{name}.ecats.zip"\n')
+
+        return point("before") + steps(1) + point("after")
+
+    log = run(exe, root, "observe", "test.ext", prefix + probes(""))
+    run(exe, root, "quiet", "test.ext", prefix + steps(1) + 'SAVESTATE "quiet.ecats.zip"\nLOG display.x\n')
+    resumed = run(exe, root, "resume", "before.ecats.zip", probes("load-"))
+    equal("slice after restore", log, resumed)
+    entries = log.split("[display.x] ")[1:]
+    assert len(entries) == 4
+    images = []
+    for i, tag in enumerate(("before", "after")):
+        equal(tag, entries[2*i], entries[2*i+1])
+        lines = entries[2*i].splitlines()
+        assert int(lines[0]) == 818 + 32*i and lines[1] == "[display.y] 474"
+        state, parts = unpack(root/f"{tag}.ecats.zip")
+        assert (state, parts) == unpack(root/f"load-{tag}.ecats.zip")
+        if i:
+            assert (state, parts) == unpack(root/"quiet.ecats.zip")
+        image = parts["media/displayimage.rgba"]
+        images.append(image)
+        crcs = [crc32(image[j*3328:(j+1)*3328]) for j in range(36, 39)]
+        assert lines[3] == f"[display.line_crc] {crcs[1]}"
+        assert lines[4] == "[display.line_crc] " + " ".join(map(str, crcs))
+        assert lines[5] == f"[display.frame_crc] {crc32(image)}"
+        for name in (tag, "load-"+tag):
+            for suffix in ("", "-again"):
+                with Image.open(root/(name+suffix+".png")) as png:
+                    equal(name, image, png.convert("RGBA").tobytes())
+    a, b = images
+    assert a[:37*3328] == b[:37*3328] and a[38*3328:] == b[38*3328:] and a != b
+    print("slice: x=818/850, repeated reads, quiet run, restore and SCREEN OK")
+
+
 def check_rate(exe, root):
     # A partial sample of 256 CLC at 22050 Hz exceeds a whole sample
     # at 48000 Hz. Save immediately after switching, before another CLC.
-    prefix = "COMMAND sound.sample_rate(_22050)\n" + setup(root, "line") + steps(10012)
+    # The reference integral includes the guest's bus-timed PIT writes.
+    prefix = ("COMMAND display.precise(1)\nCOMMAND sound.sample_rate(_22050)\n"
+              + setup(root, "line") + steps(10012))
     switch = "COMMAND sound.sample_rate(_48000)\n"
 
     def record(name):
@@ -400,7 +464,9 @@ def fixture(exe, root, dest):
     script = (ROOT/"tests/scripts/state-pk11.ecat").read_text(encoding="utf8")
     commands = script.split("LOGDEFS _16,_10\n", 1)[1].split("EXIT")[0]
     commands = commands.replace("../results/state-pk11.png", "control.png")
-    control = run(exe, root, "control", "test.ext", start(root, "io") +
+    # Recreate the original timer phase before saving the IO fixture.
+    control = run(exe, root, "control", "test.ext", "COMMAND display.precise(1)\n" +
+                  start(root, "io") +
                   'SAVESTATE "state-pk11.ecats.zip"\n' + commands)
     expected = ROOT/"tests/expected"
     equal("fixture log", control, (expected/"state-pk11.txt").read_text(encoding="utf8"))
@@ -422,7 +488,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path)
     parser.add_argument("--audio-rate", action="store_true", help="also test rate change with a playback device")
     parser.add_argument("--make-fixture", type=Path, help="write the synthetic IO snapshot to a new file")
-    parser.add_argument("cases", nargs="*", help=", ".join(CASES))
+    parser.add_argument("cases", nargs="*", help=", ".join(CASES) + ", slice")
     args = parser.parse_args()
     with KeepIni(), tempfile.TemporaryDirectory() as tmp:
         if args.audio_rate:
@@ -430,9 +496,12 @@ if __name__ == "__main__":
                 check_rate(args.exe.resolve(), Path(audio_dir))
         if args.make_fixture or not args.cases or "io" in args.cases:
             fixture(args.exe.resolve(), Path(tmp), args.make_fixture)
-        for case in args.cases or ([] if args.make_fixture else CASES):
-            if case not in CASES:
+        for case in args.cases or ([] if args.make_fixture else [*CASES, "slice"]):
+            if case != "slice" and case not in CASES:
                 parser.error("unknown case " + case)
             folder = (args.output or Path(tmp)).resolve()/case
             folder.mkdir(parents=True)
-            check(args.exe.resolve(), folder, case)
+            if case == "slice":
+                check_slice(args.exe.resolve(), folder)
+            else:
+                check(args.exe.resolve(), folder, case)

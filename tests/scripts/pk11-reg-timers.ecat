@@ -57,5 +57,41 @@ LOG batch.outputs
 LOG single.outputs
 LOG batch.rises
 LOG single.rises
+# Three binary rate generators. Zero wraps from 65536, divisor 2
+# alternates every tick. Compare against the independent channel clocks.
+COMMAND batch.set(3,$14)
+COMMAND single.set(3,$14)
+COMMAND batch.set(0,0)
+COMMAND single.set(0,0)
+COMMAND batch.set(3,$54)
+COMMAND single.set(3,$54)
+COMMAND batch.set(1,2)
+COMMAND single.set(1,2)
+COMMAND batch.set(3,$94)
+COMMAND single.set(3,$94)
+COMMAND batch.set(2,7)
+COMMAND single.set(2,7)
+COMMAND cpu.tstep(_16385)
+LOG batch.counters
+LOG single.counters
+LOG batch.outputs
+LOG single.outputs
+LOG batch.rises
+LOG single.rises
+# Change the divisor during a cycle, then leave mode 2 on channel 1.
+COMMAND batch.set(2,5)
+COMMAND single.set(2,5)
+COMMAND cpu.tstep(_13)
+COMMAND batch.set(3,$56)
+COMMAND single.set(3,$56)
+COMMAND batch.set(1,7)
+COMMAND single.set(1,7)
+COMMAND cpu.tstep(_41)
+LOG batch.counters
+LOG single.counters
+LOG batch.outputs
+LOG single.outputs
+LOG batch.rises
+LOG single.rises
 LOG cpu.timeouts
 EXIT

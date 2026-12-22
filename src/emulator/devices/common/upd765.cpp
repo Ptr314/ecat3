@@ -623,8 +623,28 @@ void UPD765::check_media()
 
 void UPD765::clock(unsigned clocks)
 {
-    if (!running && !delay &&
-        std::none_of(d.begin(), d.end(), [](const Drive &v) { return v.step != 0; })) return;
+    // With two drives, most calls during rotation end before the next
+    // command event. STEP on either drive and spin-up need the sequencer.
+    if (d.size() == 2) {
+        const unsigned steps = d[0].step | d[1].step;
+        if (!running && !delay && !steps) return;
+        if (running && clocks && clocks < turn && (!delay || clocks < delay) &&
+            !(steps | d[0].spin | d[1].spin) && d[selected].ready == disk[selected]->is_ready()) {
+            Drive &v = d[selected];
+            // Eject, replacement and write protection may change between
+            // any two calls. A failed command can start head unload here.
+            if (phase == Execute) check_media();
+            if (delay) delay -= clocks;
+            v.angle += clocks;
+            if (v.angle >= turn) v.angle -= turn;
+            d[0].unload -= std::min(clocks, d[0].unload);
+            d[1].unload -= std::min(clocks, d[1].unload);
+            refresh_motion();
+            return;
+        }
+    } else if (!running && !delay &&
+               std::none_of(d.begin(), d.end(), [](const Drive &v) { return v.step != 0; })) return;
+
     while (clocks) {
         if (phase == Execute) check_media();
         unsigned dt = clocks;
@@ -657,11 +677,18 @@ void UPD765::state_restored()
 
 void UPD765::refresh_motion()
 {
-    for (unsigned i = 0; i < d.size(); ++i) {
+    static_assert(turn % IBM_MFM_TRACK_BYTES == 0, "Whole controller ticks per byte");
+    const auto publish = [this](unsigned i) {
         const Drive &v = d[i];
         const unsigned h = phase == Execute && active == i ? head : side;
-        disk[i]->motion(v.cylinder, h, uint64_t(v.angle) * IBM_MFM_TRACK_BYTES / turn,
+        disk[i]->motion(v.cylinder, h, v.angle / (turn / IBM_MFM_TRACK_BYTES),
                         v.ready, v.ready && v.angle < us * 2000);
+    };
+    if (d.size() == 2) {
+        publish(0);
+        publish(1);
+    } else {
+        for (unsigned i = 0; i < d.size(); ++i) publish(i);
     }
 }
 

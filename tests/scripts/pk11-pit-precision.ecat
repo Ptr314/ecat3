@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11 shared clock precision changes after the frame-crossing MOV.
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# The two mode 2 timers are programmed every 200 CLC. BR repeats all four MOVs.
+COMMAND rom.set16(001000,012737,000024,161016,012737,000005,161010)
+COMMAND rom.set16(001014,012737,000024,161026,012737,000003,161020,000763)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+# Start with the default fast clock. The first request waits until frame end.
+COMMAND cpu.tstep(_4)
+COMMAND display.precise(1)
+LOG display.precise
+LOG display.precise_active
+LOG cpu.bus_clocks
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+COMMAND cpu.tstep(_3989)
+LOG display.precise_active
+LOG display.time
+LOG pitclk.phase
+LOG sound.area
+COMMAND cpu.tstep(_1)
+LOG display.precise_active
+LOG cpu.bus_clocks
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+# A complete iteration now sees individual bus cycles.
+COMMAND cpu.tstep(_5)
+LOG display.precise_active
+LOG cpu.bus_clocks
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+# Restore the fast mode at the next frame, without resetting the divider.
+COMMAND display.precise(0)
+LOG display.precise
+COMMAND cpu.tstep(_3987)
+LOG display.precise_active
+LOG display.time
+LOG pitclk.phase
+LOG sound.area
+COMMAND cpu.tstep(_1)
+LOG display.precise_active
+LOG cpu.bus_clocks
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+COMMAND cpu.tstep(_7)
+LOG display.precise_active
+LOG cpu.bus_clocks
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+LOG cpu.timeouts
+EXIT

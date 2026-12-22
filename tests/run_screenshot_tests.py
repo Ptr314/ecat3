@@ -9,6 +9,9 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import zipfile
+
+DEFAULT_FIXTURE = Path("tests/files/state-pk11.ecats.zip")
 
 
 def run(build, work, fixture):
@@ -51,11 +54,22 @@ def run(build, work, fixture):
 }}
 """
     disks.write_text(config, encoding="utf-8")
+    args = [exe, fixture, disks]
+    # The default snapshot is stopped mid-field. Its saved slice is the
+    # reference even before the guest completes another frame.
+    if fixture == DEFAULT_FIXTURE.resolve():
+        reference = work / "image.rgba"
+        with zipfile.ZipFile(fixture) as bundle:
+            pixels = bundle.read("media/displayimage.rgba")
+        if len(pixels) != 832 * 300 * 4:
+            raise RuntimeError("Invalid PK-11 snapshot image")
+        reference.write_bytes(pixels)
+        args.append(reference)
     for mode in ("original", "shown"):
         print(mode, flush=True)
         (work / "ecat.ini").write_bytes(defaults.replace(b"screenshot=original",
                                                        b"screenshot=" + mode.encode()))
-        subprocess.run([exe, fixture, disks], cwd="deploy", check=True, timeout=45,
+        subprocess.run(args, cwd="deploy", check=True, timeout=45,
                        env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
 
 
@@ -63,5 +77,5 @@ if __name__ == "__main__":
     if sys.platform != "win32" or len(sys.argv) not in (2, 3):
         sys.exit("Usage on Windows: py tests/run_screenshot_tests.py <Qt 6 MinGW Ninja build> [machine file]")
     with tempfile.TemporaryDirectory() as temp:
-        fixture = Path(sys.argv[2]) if len(sys.argv) == 3 else Path("tests/files/state-pk11.ecats.zip")
+        fixture = Path(sys.argv[2]) if len(sys.argv) == 3 else DEFAULT_FIXTURE
         run(Path(sys.argv[1]).resolve(), Path(temp), fixture.resolve())

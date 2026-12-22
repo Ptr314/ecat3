@@ -15,10 +15,12 @@ pit : i8253 {
 }
 batch : i8253 {
     clock = 1/4
+    ~gate[1] = pins.value[1]
 }
 single : i8253 {
     clock = 1/4
     clock0 = 1
+    ~gate[1] = pins.value[1]
 }
 edges : i8253-clock {
     timers = batch

@@ -53,6 +53,39 @@ private:
     void clock_channels(uint64_t units, unsigned scale);
     // Derived interval strictly before the next OUT, reload or strobe.
     unsigned linear_ticks = 0;
+    // No completed divisor write since reset. GATE still gets sampled,
+    // but there is no trigger, count, reload or strobe to process.
+    bool unloaded = true;
+    // Stable periodic channels can cross OUT edges without reclassification.
+    bool periodic_ready = false;
+    void invalidate_interval() { linear_ticks = 0; periodic_ready = false; }
+    bool stable_periodic() const;
+    unsigned square_edge(unsigned ch, unsigned n) const {
+        const unsigned ticks = (n + ((next_output >> ch) & 1)) / 2;
+        return ticks ? ticks : 1;
+    }
+    void advance_square(unsigned ch, unsigned n, unsigned ticks, bool bcd) {
+        // Odd N: first decrement by one on high, three on low, then by two.
+        unsigned dec = ticks*2;
+        if (n & 1) dec = (next_output & (1u << ch)) ? dec - 1 : dec + 1;
+        if (dec >= n) {
+            Reload(ch);
+            next_output ^= 1u << ch;
+        } else if (bcd) store_count(ch, n - dec);
+        else store_binary(ch, n - dec);
+    }
+    unsigned binary_count(unsigned ch) const {
+        return Counters[2*ch] | (Counters[2*ch+1] << 8);
+    }
+    void store_binary(unsigned ch, unsigned value) {
+        Counters[2*ch] = uint8_t(value);
+        Counters[2*ch+1] = uint8_t(value >> 8);
+    }
+    void advance_linear(unsigned ticks) {
+        linear_ticks -= ticks;
+        for (unsigned ch = 0; ch < 3; ++ch)
+            store_binary(ch, binary_count(ch) - decrement[ch]*ticks);
+    }
     unsigned decrement[3] = {};
     void advance_channel(unsigned ch, unsigned ticks);
     void init();
@@ -62,7 +95,55 @@ private:
 public:
     // Shared clock source. Advance all counters before exposing any OUT.
     unsigned attach_clock(CPU *source, unsigned period);
+    // A GATE change since the last rise still needs the normal clock path.
+    bool shared_idle() const { return unloaded && !pending_samples(); }
     void sample_gates();
+    void shared_sample() {
+        if (unloaded) gate_sample = i_gate.value & 7;
+        else if (!linear_ticks && !periodic_ready) sample_gates();
+    }
+    unsigned shared_limit(unsigned limit) {
+        // A GATE change after the rise still delimits the first fall.
+        if (unloaded) return pending_samples() ? 1 : limit;
+        if (linear_ticks) return limit <= linear_ticks ? limit : linear_ticks + 1;
+        if (!periodic_ready) {
+            periodic_ready = stable_periodic();
+            if (!periodic_ready) return ticks_to_edge(limit);
+        }
+        // CE=0 denotes 65536. Mode 2 reloads at CE=1, mode 3 at
+        // the end of the current half-period (which may be odd).
+        for (unsigned ch = 0; ch < 3 && limit > 1; ++ch) {
+            if (!Counting[ch]) continue;
+            const unsigned n = binary_count(ch);
+            const unsigned edge = Modes[ch] == 3 ? square_edge(ch, n ? n : 65536) :
+                                  n == 1 ? 1 : uint16_t(n - 1);
+            if (edge < limit) limit = edge;
+        }
+        return limit;
+    }
+    void shared_advance(unsigned ticks) {
+        if (unloaded) return;
+        if (ticks <= linear_ticks) return advance_linear(ticks);
+        if (!periodic_ready) return advance(ticks);
+        // shared_limit never crosses an OUT transition or reload.
+        for (unsigned ch = 0; ch < 3; ++ch) {
+            if (!Counting[ch]) continue;
+            const unsigned n = binary_count(ch);
+            if (Modes[ch] == 3) {
+                advance_square(ch, n ? n : 65536, ticks, false);
+            } else if (n == 1) {
+                Reload(ch);
+                next_output |= 1u << ch;
+            } else {
+                const uint16_t next = uint16_t(n - ticks);
+                store_binary(ch, next);
+                if (next == 1) next_output &= ~(1u << ch);
+            }
+        }
+    }
+    void shared_publish() {
+        if (next_output != (i_output.value & 7)) publish();
+    }
     unsigned ticks_to_edge(unsigned limit);
     void advance(unsigned ticks);
     void publish();

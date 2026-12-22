@@ -13,9 +13,8 @@
 // Mixer inputs need not occupy consecutive bits.
 static unsigned mixer_count(unsigned bits)
 {
-    unsigned n = 0;
-    for (bits &= 0xff; bits; bits &= bits - 1) ++n;
-    return n;
+    static const unsigned char ones[16] = {0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4};
+    return ones[bits & 15] + ones[(bits >> 4) & 15];
 }
 
 Speaker::Speaker(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -28,30 +27,30 @@ Speaker::Speaker(InterfaceManager *im, EmulatorConfigDevice *cd):
 {
 }
 
+unsigned Speaker::high_inputs() const
+{
+    return mixer_count(i_mixer.value & i_mixer.connected_bits());
+}
+
+void Speaker::update_levels()
+{
+    const unsigned width = InputWidth + MixerWidth;
+    // Keep the integer division before integration, including its rounding.
+    for (unsigned n = 0; n <= width; ++n)
+        levels[n] = width ? (n * m_amplitude * 2 / width) - m_amplitude : m_amplitude;
+}
+
+void Speaker::set_volume(unsigned int volume)
+{
+    GenericSound::set_volume(volume);
+    update_levels();
+}
+
 int16_t Speaker::calc_sound_value()
 {
-    if (InputWidth + MixerWidth == 0) return m_amplitude;
-
-    //The enable lines gate the input the way an AND gate in front of the
-    //speaker does: on the Микроша it is the NAND of PC1 and the timer output,
-    //and an inverted wave sounds the same. A bit not connected reads as 1
-    const unsigned int in = ((i_enable.value & enable_mask) == enable_mask) ? input : 0;
-
-    //Called once per instruction, while the inputs change only when the program
-    //touches the port. The mixer interface has no callback of its own, so the
-    //result is kept against the values it was computed from rather than being
-    //invalidated from elsewhere. Same number, bit for bit
-    if (cache_valid && in == cached_input && i_mixer.value == cached_mixer && m_amplitude == cached_amplitude)
-        return cached_value;
-
-    const int32_t V = (InputWidth ? in : 0) + mixer_count(i_mixer.value & i_mixer.connected_bits());
-
-    cached_input = in;
-    cached_mixer = i_mixer.value;
-    cached_amplitude = m_amplitude;
-    cached_value = (V * m_amplitude * 2 / (InputWidth + MixerWidth)) - m_amplitude;
-    cache_valid = true;
-    return cached_value;
+    // On the Микроша PC1 gates the timer. An unconnected enable reads as 1.
+    const bool enabled = (i_enable.value & enable_mask) == enable_mask;
+    return levels[high_inputs() + (InputWidth && enabled ? (input & 1) : 0)];
 }
 
 void Speaker::reset(bool cold)
@@ -62,8 +61,7 @@ void Speaker::reset(bool cold)
     if (mode == SPK_MODE_LEVEL) input = i_input.with_ties(input) & 1;
     MixerWidth = mixer_count(i_mixer.connected_bits());
     enable_mask = i_enable.connected_bits() & 0xFF;
-    //The widths are part of the formula, so the kept result no longer applies
-    cache_valid = false;
+    update_levels();
 }
 
 emulator::Result Speaker::load_config(SystemData *sd)
@@ -95,7 +93,13 @@ emulator::Result Speaker::load_config(SystemData *sd)
 void Speaker::clock(unsigned counter)
 {
     if (!timed) return GenericSound::clock(counter);
-    area += uint64_t(mixer_count(i_mixer.value & i_mixer.connected_bits())) * counter;
+
+    // The area belongs to the machine even when no samples are requested.
+    const unsigned high = high_inputs();
+    area += uint64_t(high) * counter;
+    if (!InputWidth && accumulate_partial(counter, levels[high])) return;
+
+    // Split at every sample boundary, including a fractional last tick.
     while (counter) {
         const unsigned n = sample_span(counter);
         GenericSound::clock(n);
@@ -130,9 +134,6 @@ emulator::Result Speaker::load_state(const StateReader &r)
     if (!res) return res;
     r.u("input", input);
     if (timed) r.n64("area", area);
-    //The cached sample was computed from the inputs of the run that took the
-    //snapshot
-    cache_valid = false;
     if (timed) return load_mono_filter(r);
     return emulator::Result::ok();
 }

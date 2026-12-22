@@ -151,6 +151,17 @@ private:
     unsigned m_bus_reads = 0, m_bus_writes = 0;
     unsigned live_access(unsigned address, unsigned width, bool write, unsigned value,
                          bool stream, bool continuation);
+    // The key is the fetched opcode after console translation, never
+    // its address. No memory contents or bus state survive in a plan.
+    struct LiveForm {
+        Vm1BusTiming::Vm2Plan plan;
+        unsigned repeat = 0;
+        unsigned opcode = 0x10000;
+        void prepare(unsigned form);
+    };
+    static const unsigned LIVE_FORMS = 512;
+    std::vector<LiveForm> m_live_forms;
+    void live_begin(const LiveForm &form);
     void live_begin(unsigned form);
     void live_refetch();
     void live_clock_to(unsigned clocks);
@@ -169,8 +180,11 @@ private:
     void live_fault();
     void live_advance(unsigned offset);
     void live_clock(unsigned offset);
-    unsigned live_cycle(unsigned address, unsigned width, bool write, unsigned value,
+    template<bool write, bool from_plan = false>
+    unsigned live_cycle(unsigned address, unsigned width, unsigned value,
                         bool continuation, unsigned role, bool speculative = false);
+    template<bool from_plan>
+    void live_fetch_into(Fetch &dest, unsigned address, unsigned role);
     Fetch live_fetch(unsigned address, unsigned role);
     bool live_trace_transfer();
     bool live_tail();

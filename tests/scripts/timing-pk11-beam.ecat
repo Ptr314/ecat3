@@ -4,6 +4,7 @@
 # Description: S11, VM2 DOUT vs video DMA, WAIT and debugger pause.
 # @timeout 60
 MACHINE "../tests/files/pk11-start.ext"
+COMMAND display.precise(1)
 COMMAND cpu.pause()
 COMMAND ram.set16($4,$400,0,$800,0)
 COMMAND ram.set($104C,0,$1C,$E0,3)

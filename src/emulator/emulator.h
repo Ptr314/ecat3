@@ -242,6 +242,7 @@ private:
     void record_disk_choice(ComputerDevice * dev, const DiskChoice &from, const DiskChoice &to);
     void restore_disks();
     void store_screenshot();
+    std::vector<uint8_t> copy_screen(unsigned *sx, unsigned *sy, bool exact);
 
     //The video being recorded. The render thread feeds it the machine's
     //picture (unless the frontend sends the picture of the window) and the

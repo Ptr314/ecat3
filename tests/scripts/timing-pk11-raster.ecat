@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11 first line, D55 across resets and first visible line.
+MACHINE "../tests/files/pk11-start.ext"
+COMMAND cpu.pause()
+LOGDEFS _16,_10
+COMMAND ram.load("../tests/files/pk11/beam.bin")
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+LOG display.time
+LOG display.y
+# BR . crosses the first line end. The five refresh slots skip DMA.
+COMMAND cpu.tstep(_31)
+LOG cpu.bus_clocks
+LOG display.time
+LOG display.x
+LOG display.y
+LOG display.dma
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG display.time
+LOG display.x
+LOG display.y
+LOG display.dma
+LOG display.cas
+RESET soft
+LOG display.time
+# Cold reset in the CLUT transfer must preserve the beam and latched data.
+COMMAND cpu.tstep(_200)
+LOG cpu.bus_clocks
+LOG display.time
+LOG display.x
+LOG display.y
+LOG display.pipeline
+LOG display.clut_crc
+RESET cold
+LOG display.time
+LOG display.pipeline
+LOG display.clut_crc
+# The twelfth line ends at T=12288. Y jumps from 200 to 511.
+COMMAND cpu.tstep(_150)
+LOG display.time
+LOG display.x
+LOG display.y
+LOG display.dma
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG display.time
+LOG display.x
+LOG display.y
+LOG display.dma
+LOG display.cas
+LOG display.frame
+EXIT

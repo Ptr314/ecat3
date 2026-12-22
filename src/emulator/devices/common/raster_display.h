@@ -33,7 +33,8 @@ protected:
     // "vp1-037", the 320 line progressive raster of the БК video controller,
     // "uknc", the 312 line progressive raster of the УК-НЦ, or "apple-pal" /
     // "apple-ntsc", the 65 clock lines of the Apple //e (312 / 262 of them),
-    // or "oric", the 64 clock lines of the Oric ULA
+    // "oric", the 64 clock lines of the Oric ULA, or "pk11", the 312
+    // progressive lines of 512 CLC of the PK-11/16
     std::string m_standart;
     unsigned m_lines;
     unsigned m_top_blank;
@@ -45,12 +46,25 @@ protected:
     virtual void FRAME_SYNC() {};
     virtual void VSYNC(const unsigned sync_val) {};
     //sync_val 0 at the line's start, 1 where it is sampled, 2 where its
-    //horizontal sync pulse ends (only for a standard that knows the point)
+    //horizontal sync pulse ends (the line boundary for pk11)
     virtual void HSYNC(const unsigned line, const unsigned sync_val) {};
     //The high precision mode: after every clock() of a line that started with
     //the mode on, where the beam is - the visible line and the clocks of the
-    //line already passed, out of line_length(). Never called with the mode off
+    //line already passed, out of line_length(). With the mode off the base
+    //does not call BEAM. PK-11 also calls it directly to keep DMA running.
     virtual void BEAM(const unsigned line, const unsigned clocks) {};
+
+    // For a fixed-length progressive raster with no pending sample pulse.
+    // The row is already in progress. clock() will start the following one.
+    void seek_progressive(unsigned row, unsigned clocks) {
+        m_screen_line = row;
+        m_current_line = row + 1 == m_lines ? 0 : row + 1;
+        m_line_counter = m_hsync_counter = clocks;
+        m_hsync_active = false;
+    }
+    unsigned current_row() const { return m_screen_line; }
+    unsigned line_clock() const { return m_line_counter; }
+
     bool beam_active() const { return m_beam; }
     unsigned line_length() const { return m_line_length; }
     //Clocks of the display's own domain per frame, both fields of an

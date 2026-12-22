@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Cascaded PK-11 PITs at short intervals on the synchronous VM2 bus.
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND display.precise(1)
+COMMAND rom.set16(0,001000,000600)
+# D16.0 drives D24.0 GATE. Both generators use mode 2, divide by 5 and 3.
+COMMAND rom.set16(001000,012737,000024,161016,012737,000005,161010)
+COMMAND rom.set16(001014,012737,000024,161026,012737,000003,161020,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(4)
+LOG cpu.pc
+LOG cpu.bus_clocks
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.gates
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+# BR crosses four falls. D16 forces GATE low and D24 OUT high.
+COMMAND cpu.tstep(1)
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.gates
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+# After GATE reopens the next low pulse must reach the mixer.
+COMMAND cpu.tstep(1)
+LOG pitclk.phase
+LOG snd.counters
+LOG snl.gates
+LOG snl.counters
+LOG snl.outputs
+LOG snl.rises
+LOG sound.area
+LOG cpu.bus_clocks
+LOG cpu.timeouts
+EXIT

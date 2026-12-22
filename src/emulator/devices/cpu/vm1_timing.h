@@ -109,11 +109,11 @@ public:
     Vm2Cycle cycle_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
                        unsigned int address, unsigned int flags = 0, unsigned int clocked = 0)
     {
-        const uint32_t data = data_vm2(strobe, kind, reply, wait, address, flags, clocked);
+        const uint32_t data = wait ? wait_vm2(strobe, kind, wait, address, flags, clocked)
+                            : reply ? reply_vm2(strobe, kind, reply) : strobe;
         // The next polling edge of the strobe's own parity.
-        uint32_t d = (data - strobe + TICKS_PER_CLOCK - 1) / TICKS_PER_CLOCK;
-        d += d & 1;
-        const uint32_t poll = strobe + d * TICKS_PER_CLOCK;
+        const uint32_t edge = 2 * TICKS_PER_CLOCK;
+        const uint32_t poll = strobe + (data - strobe + edge - 1) / edge * edge;
         return {strobe, data, poll, poll + (kind == K_READ ? VM2_RELEASE_READ : VM2_RELEASE_WRITE) * TICKS_PER_CLOCK};
     }
 
@@ -130,14 +130,55 @@ public:
         bool live_jump = false, live_overlap = false, after_write = false;
         uint8_t pc_restart = 0; // source data step after -(PC) or @-(PC)
         unsigned last_read = 0;
+        // Only the role can differ from the immutable table entry.
+        uint8_t role() const {
+            if (pc_restart && !i) return R_PREFETCH; // discarded A+2
+            if (form == F2_MARK && i == 1) return R_DATA;
+            return steps[i].role;
+        }
         Step step() const {
             Step s = steps[i];
-            if (pc_restart && !i) s.role = R_PREFETCH; // discarded A+2
-            if (form == F2_MARK && i == 1) s.role = R_DATA;
+            s.role = role();
             return s;
         }
-        void begin(const Vm1BusTiming &bus, unsigned f, bool live = false);
+        // prepare() depends only on the instruction form. start() binds
+        // a fresh copy to the preceding release and microprogram tail.
+        unsigned first_setup = 0;
+        void prepare(unsigned f);
+        void start(const Vm1BusTiming &bus, bool live) {
+            if (!n) return;
+            // A final DOUT or a still busy (PC) DIN can overlap decode.
+            // A late write refetch consumes the overlap.
+            after_write = live && ((bus.m_kind2 != K_READ && !(bus.m_flags2 & F2_REFETCH)) ||
+                                   (bus.m_flags2 & F2_DECODED));
+            const bool early = live ? after_write : (bus.m_flags2 & F2_PREV_DATA_FREE) != 0;
+            // Microprogram readiness can precede the last release.
+            s0 = (int64_t)bus.m_s0 - (int64_t)bus.m_start + (early ? 0 : first_setup);
+        }
+        void begin(const Vm1BusTiming &bus, unsigned f, bool live = false) {
+            prepare(f);
+            start(bus, live);
+        }
+        int64_t first_sync(const Vm1BusTiming &bus, const Step &s) const {
+            const int64_t ready = s0 + (int64_t)s.gap * TICKS_PER_CLOCK;
+            const int64_t free = bus.gap_vm2() * TICKS_PER_CLOCK;
+            return ready > free ? ready : free;
+        }
         void issue(const Vm1BusTiming &bus);
+        void issue_fetch(const Vm1BusTiming &bus, const Step &s) {
+            // Later plain reads use just the table gap. Leave any
+            // overlap or special target timing to the full issue().
+            if (after_src || s.kind != K_READ) return issue(bus);
+            if (!i) sync = (uint32_t)first_sync(bus, s);
+            else if (!live_jump && !live_overlap && form != F2_SOB_TAKEN && form != F2_MARK)
+                sync = t + s.gap * TICKS_PER_CLOCK;
+            else return issue(bus);
+            strobe = sync + s.strobe * TICKS_PER_CLOCK;
+        }
+        void retire_fetch(unsigned role) {
+            if (role == R_PREFETCH) prefetched = true;
+            ++i;
+        }
         // Caller sets t to the actual release (both halves for DATIO).
         // Returns the gap to a compulsory extra read, or zero.
         unsigned retire(unsigned address, unsigned prefetch_address);
@@ -288,10 +329,18 @@ private:
     // Moment the processor sees RPLY for a strobe at t, both counted from
     // m_start: a whole instruction fits 32 bits easily
     uint32_t reply_time(uint32_t strobe, uint8_t kind, bool rmw_write, const BusReply * reply);
+    // Minimum from release to the next SYNC, in CLC. A final data
+    // read needs extra time to pass the operand to the microprogram.
+    enum { VM2_READ_GAP = 3, VM2_WRITE_GAP = 4, VM2_GAP_AFTER_DATA = 7 };
+    int gap_vm2() const {
+        return (m_flags2 & F2_LAST_DATA_READ) ? VM2_GAP_AFTER_DATA :
+               m_kind2 == K_READ ? VM2_READ_GAP : VM2_WRITE_GAP;
+    }
     // VM2: from the poll to the release, CLC.
     static const int VM2_RELEASE_READ = 4;
     static const int VM2_RELEASE_WRITE = 3;
-    uint32_t data_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply, WaitSource *wait,
+    uint32_t reply_vm2(uint32_t strobe, uint8_t kind, const BusReply *reply);
+    uint32_t wait_vm2(uint32_t strobe, uint8_t kind, WaitSource *wait,
                       unsigned int address, unsigned int flags, unsigned int clocked);
     uint32_t release_vm2(uint32_t strobe, uint8_t kind, const BusReply * reply, WaitSource * wait,
                          unsigned int address, unsigned int flags = 0)

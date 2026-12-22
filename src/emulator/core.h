@@ -303,7 +303,7 @@ struct MapperPage {
     uint64_t            tag;        //(generation << 32) | config value; 0 is empty
     AddressableDevice * device_r;   //nullptr: nothing answers a read here
     AddressableDevice * device_w;   //nullptr: nothing answers a write here
-    unsigned int        offset;     //address_on_device == address + offset
+    unsigned int        offset_r, offset_w; // address on device = address + bias
     //A routed device that listens to every write of the page (ROUTE_SNOOP):
     //it gets the write first, then device_w answers it as usual
     AddressableDevice * snoop;
@@ -360,6 +360,9 @@ public:
     //calls clock() straight away: two virtual calls per device per instruction
     //were one too many for what system_clock() does in that case - nothing
     virtual bool own_system_clock() const { return false; }
+    // Called only when building the lists, between instructions. A direct
+    // device may opt out of bus prefixes and take the whole step at its end.
+    virtual bool select_instruction_clock() { return false; }
     bool clock_ratio_one() const { return clock_miltiplier == clock_divider; }
 
     //The processor whose clock this device counts in, set by load_config()
@@ -515,8 +518,13 @@ public:
 // timestamps (the timed commit path is a separate contract).
 class BusObserver
 {
+protected:
+    // Below this address both callbacks are no-ops. The synchronous VM2
+    // checks once at SYNC, so a change applies to the next transfer.
+    unsigned m_observe_from = 0;
 public:
     virtual ~BusObserver() {}
+    bool observes(unsigned address) const { return address >= m_observe_from; }
     virtual void bus_address(unsigned int address, bool write, unsigned int width,
                              bool continuation, bool reply) = 0;
     virtual void bus_complete(unsigned int address, bool write, unsigned int width,
@@ -831,6 +839,12 @@ public:
     void clock(unsigned int domain, unsigned int counter);
     // Offset from the start of the current execute(), in domain clocks.
     void clock_to(const CPU *cpu, unsigned int offset);
+    void rebuild_clock_lists();
+    void request_clock_rebuild() { clock_rebuild_pending = true; }
+    bool precise_clock() const { return clock_precise; }
+    // At startup apply the choice immediately. During a step keep both
+    // lists intact until all devices have received the last interval.
+    void request_clock_precision(bool precise, bool immediate = false);
     //The nearest ComputerDevice::clocks_to_event() among the devices clocked by
     //this processor, UINT_MAX when none knows one
     unsigned int clocks_to_event(const CPU * cpu) const;
@@ -847,13 +861,15 @@ public:
 private:
     DeviceDescription devices[MAX_DEVICES];
     //Devices whose clock() does something, by clock domain and in device order,
-    //without the processors. Filled by load_devices_config(), walked once per
-    //instruction of the domain that owns them
+    //without the processors. Only the first list sees clock_to() prefixes.
     struct ClockedDevice {
         ComputerDevice * device;
         bool direct;        //clock() itself: no divider, no system_clock() of its own
     };
     std::vector<std::vector<ClockedDevice>> clocked_devices;
+    std::vector<std::vector<ComputerDevice*>> instruction_devices;
+    bool clock_rebuild_pending = false;
+    bool clock_precise = true, next_clock_precise = true;
     std::vector<unsigned int> clocked_prefix;
     void clock_devices(unsigned int domain, unsigned int counter);
     //Per domain, the direct devices with has_clock_events()
@@ -1200,15 +1216,46 @@ public:
         struct Target { AddressableDevice *device; unsigned offset, word_offset; };
         AddressableDevice *device = nullptr; // first responder for bus timing
         bool timeout = false;
-        unsigned read(unsigned address, unsigned width) const;
+        // A single aligned word (including a VM2 fetch) needs neither
+        // byte-lane selection nor a walk over additional responders.
+        unsigned read(unsigned address, unsigned width) const {
+            if (width == 16 && !(address & 1) && first.device && more.empty())
+                return first.device->get_value_word(first.offset) & 0xffff;
+            return read_slow(address, width);
+        }
         void write(unsigned address, unsigned width, unsigned value) const;
     private:
         friend class MemoryMapper;
+        unsigned read_slow(unsigned address, unsigned width) const;
         Target first = {nullptr, 0, 0};
         std::vector<Target> more;
         void add(AddressableDevice *d, unsigned offset, unsigned a0, bool snoop);
     };
-    Selection select_bus(unsigned address, bool write);
+    Selection select_bus(unsigned address, bool write)
+    {
+        if (!write && first_range == 0 && (address & cancel_init_mask)) {
+            first_range = 1;
+            invalidate_pages();
+        }
+        MapperPage *p = find_page(address, page_tag());
+        // Both paths build the same result in place, including on a scan.
+        Selection sel;
+        if (!p || (write && p->snoop)) {
+            scan_bus(sel, address, write);
+            return sel;
+        }
+
+        // Freeze the target and both offsets before advancing to DIN/DOUT.
+        // A callback may change the page or config after SYNC.
+        sel.device = write ? p->device_w : p->device_r;
+        const unsigned offset = address + (write ? p->offset_w : p->offset_r);
+        sel.first = {sel.device, offset, offset - (address & 1)};
+        sel.timeout = write ? p->timeout_w : p->timeout_r;
+        return sel;
+    }
+private:
+    void scan_bus(Selection &sel, unsigned address, bool write);
+public:
     // The device that answered the last access, null when none did. A
     // processor that times its bus cycles asks it how it replies. Meaningful
     // on the emulation thread only: a debugger window reading memory through
@@ -1313,11 +1360,9 @@ protected:
     bool m_renderer_valid;
     compat_mutex m_surface_mutex;   // Guards render_pixels against concurrent resize
 
-    //The high precision mode: the picture follows the beam within a line
-    //rather than being laid out a line at a time. Set by a subclass that has
-    //it, in its constructor
+    // The subclass defines the precision and when a change takes effect.
     bool m_precise_available = false;
-    bool m_precise = false;         //Asked for; a raster display takes it up at the next line
+    bool m_precise = false;         // Requested by the frontend
 
     virtual void render_all(bool force_render = false) = 0;
 
@@ -1335,6 +1380,8 @@ protected:
     }
 
 private:
+    // Called on the render thread before taking the surface lock.
+    virtual void prepare_present() {}
     void validate_locked(bool force_render);
     std::function<void()> m_frame_hook;
     std::atomic<unsigned> m_frames_done{0};
@@ -1369,8 +1416,12 @@ public:
     virtual unsigned int get_scan_lines() { return sy; }
     virtual void reset(bool cold) override;
     virtual void set_renderer(VideoRenderer &vr);
+    // Like set_renderer(), called with the surface locked.
+    void detach_renderer();
     virtual void validate(bool force_render = false);
     bool present(bool force = false);
+    // Optional exact slice under the surface lock. Empty uses the renderer.
+    virtual std::vector<uint8_t> capture_rgba(unsigned *, unsigned *) { return {}; }
 
     //A display that paints on every write to its video memory - the Орион,
     //the Ириша - has a surface holding what the run that took the snapshot
@@ -1383,10 +1434,11 @@ public:
     void unlock_surface();
 
     bool precise_available() const { return m_precise_available; }
+    virtual bool precise_default() const { return true; }
     bool precise() const { return m_precise; }
     //On the emulation thread (a window goes through Emulator::invoke). Not
     //saved state: a setting of the frontend, like the speed
-    void set_precise(bool on) { m_precise = on && m_precise_available; }
+    virtual void set_precise(bool on) { m_precise = on && m_precise_available; }
 
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) override;

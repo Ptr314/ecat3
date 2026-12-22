@@ -40,4 +40,16 @@ COMMAND cpu.tstep(1)
 LOG cpu.registers
 LOG cpu.timeout_address
 LOG cpu.timeouts
+# BR +0 fetches 040022 twice, first as A+2 and then as the target.
+# MOV consumes the buffered opcode and reads its literal only once.
+COMMAND ram.set16(020,000400,012702,000123,000777)
+COMMAND cpu.setreg(PC,040020)
+COMMAND mmu.trace(_24)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG mmu.din
+LOG cpu.bus_clocks
 EXIT

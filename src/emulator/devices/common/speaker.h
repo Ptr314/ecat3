@@ -18,22 +18,20 @@ private:
     //Lets input through only while every connected bit is 1 (Микроша: PC1)
     Interface i_enable;
     unsigned int mode;
-    unsigned int InputWidth;
-    unsigned int MixerWidth;
+    unsigned int InputWidth = 0;
+    unsigned int MixerWidth = 0;
     unsigned int enable_mask = 0;   //connected bits of i_enable, 0 - always enabled
     unsigned int input;
 
-    //Last result of calc_sound_value() and the inputs it came from
-    bool cache_valid = false;
-    unsigned int cached_input = 0;
-    unsigned int cached_mixer = 0;
-    int64_t cached_amplitude = 0;
-    int16_t cached_value = 0;
-
+    // One input and up to eight mixer pins, including the all-low case.
+    int16_t levels[10] = {};
+    void update_levels();
+    unsigned high_inputs() const;
     virtual int16_t calc_sound_value() override;
 
 public:
     Speaker(InterfaceManager *im, EmulatorConfigDevice *cd);
+    void set_volume(unsigned int volume) override;
     void clock(unsigned counter) override;
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;

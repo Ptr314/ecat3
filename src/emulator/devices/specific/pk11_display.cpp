@@ -13,10 +13,14 @@
 #include <cstring>
 
 namespace {
+unsigned hardware_y(unsigned row)
+{
+    return row < 12 ? 211 - row : 523 - row;
+}
+
 unsigned raster_y(uint64_t t)
 {
-    const unsigned row = (t / 1024) % 312;
-    return row < 12 ? 211 - row : 523 - row;
+    return hardware_y((t / 1024) % 312);
 }
 
 uint32_t rgba(unsigned h, unsigned l)
@@ -32,14 +36,29 @@ uint32_t rgba(unsigned h, unsigned l)
 // nominal pixel position by 2T. A hold can be copied in one run, but
 // never across a VRF write, D15 transfer or D68 transition.
 enum Action { Hold, LoadLow, LoadHigh, Shift };
-struct Step { uint8_t byte_shift, action, run; };
+struct Step {
+    uint8_t byte_shift, action, run;
+    uint8_t source, pair;
+    static const unsigned Incoming = 32; // D34 above the four VRF bytes
+};
 struct Shifter {
     Step steps[32][64];  // VD, VN, PB (PN only affects the palette)
     uint8_t nibble[2][256];
+    uint8_t pairs[9][16];
     Shifter() {
         for (unsigned i = 0; i < 256; ++i) {
             nibble[0][i] = i & 15;
             nibble[1][i] = i >> 4;
+        }
+        // Pack two successive D34 states, earlier sample in the low
+        // nibble. Each T shifts by 0, 1 or 2 bits, filling with ones.
+        for (unsigned a = 0; a < 3; ++a) {
+            for (unsigned b = 0; b < 3; ++b) {
+                for (unsigned v = 0; v < 16; ++v) {
+                    const unsigned first = (v | 0xf0) >> a;
+                    pairs[3 * a + b][v] = uint8_t((first & 15) | ((first >> b) << 4));
+                }
+            }
         }
         for (unsigned m = 0; m < 32; ++m) {
             const unsigned vd = (m >> 2) & 3, vn = m & 3;
@@ -59,10 +78,20 @@ struct Shifter {
                         s.action = LoadHigh;
                 } else if (bits < 8 && pos == period / 2) s.action = LoadHigh;
                 else if (pos % repeat == 0) s.action = Shift;
+                s.source = s.action == LoadLow ? s.byte_shift :
+                           s.action == LoadHigh ? s.byte_shift + 4 : Step::Incoming;
                 s.run = 1;
                 if (x != 63 && steps[m][x+1].action == Hold &&
                     steps[m][x+1].byte_shift == s.byte_shift)
                     s.run += steps[m][x+1].run;
+            }
+            const unsigned amount = 1 + (vn & 1);
+            for (unsigned x = 0; x < 64; ++x) {
+                Step &s = steps[m][x];
+                const Step &next = steps[m][(x + 1) & 63];
+                const unsigned a = s.action == Shift ? amount : 0;
+                const unsigned b = next.action == Shift ? amount : 0;
+                s.pair = uint8_t(3 * a + b);
             }
         }
     }
@@ -76,8 +105,10 @@ bool refresh(unsigned x, unsigned y)
 }
 
 PK11Display::PK11Display(InterfaceManager *im, EmulatorConfigDevice *cd)
-    : GenericDisplay(im, cd)
+    : RasterDisplay(im, cd)
 {
+    m_standart = "pk11";
+    m_precise_available = true;
     sx = Width;
     sy = Height;
     m_clocked = true;
@@ -85,7 +116,7 @@ PK11Display::PK11Display(InterfaceManager *im, EmulatorConfigDevice *cd)
 
 emulator::Result PK11Display::load_config(SystemData *sd)
 {
-    emulator::Result result = GenericDisplay::load_config(sd);
+    emulator::Result result = RasterDisplay::load_config(sd);
     if (!result) return result;
     mmu = dynamic_cast<PK11MMU*>(im->dm->get_device_by_name(cd->get_parameter("mmu", false).value, false));
     if (!mmu || m_system_clock != 8000000 || clock_miltiplier != 1 || clock_divider != 1)
@@ -94,6 +125,8 @@ emulator::Result PK11Display::load_config(SystemData *sd)
     // Only a new machine starts at T=0. D55 keeps counting across resets
     // on the VM2 bus time axis, including a page already sampled at p11.
     image.assign(Width * Height, rgba(0, 0));
+    displayed = image;
+    staging.resize(image.size());
     std::fill_n(line, Width, rgba(0, 0));
     std::fill_n(colors, 1024, rgba(0, 0));
     return emulator::Result::ok();
@@ -111,11 +144,12 @@ void PK11Display::reset(bool cold)
 // D46 at the first CAS rise (p7). Combine the five VU1 sections into
 // a single 20-bit adder. A push can commit to the new top immediately:
 // there is no intervening stack read before the next falling edge.
+template<bool active>
 void PK11Display::address(unsigned x, unsigned y)
 {
     unsigned next = 0; // unused direct input during blank, as on the S09 stand
     const unsigned k = x & 255;
-    if (y >= 212 && x < Width) {
+    if (active) {
         if (!b.count || !b.gate) {
             next = (x & 16) ? b.r : b.stack[b.sp] + 1;
         } else {
@@ -151,45 +185,45 @@ void PK11Display::address(unsigned x, unsigned y)
 
 // Both page-mode words are fixed by p11. The second CAS is at p14.5.
 // The CPU half of this slot has already finished, including a possible WE.
-void PK11Display::fetch(unsigned x, unsigned y)
+void PK11Display::fetch(uint64_t time)
 {
-    if (refresh(x, y)) {
-        if (x == 848 + 11) b.sp = (b.sp + 3) & 3;
-        return;
-    }
     const unsigned pa = b.mpc << 2;
-    b.pair = mmu->physical_byte(pa) | (mmu->physical_byte(pa+1) << 8) |
-             (mmu->physical_byte(pa+2) << 16) | (mmu->physical_byte(pa+3) << 24);
-    b.last = b.time;
+    b.pair = mmu->physical_pair(pa);
+    b.last = time;
     ++b.dma;
     ++b.cas;
     if (trace_left && pa >= trace_lo && pa <= trace_hi) {
-        trace.insert(trace.end(), {unsigned(b.time), unsigned(b.time >> 32), pa, b.pair, b.mode, b.count});
+        trace.insert(trace.end(), {unsigned(time), unsigned(time >> 32), pa, b.pair, b.mode, b.count});
         --trace_left;
     }
 }
 
-void PK11Display::latch(unsigned x, unsigned y, bool high)
+template<bool active>
+void PK11Display::latch(unsigned x, unsigned y, bool low, bool high)
 {
-    if (refresh(x, y)) return;
+    // The span contains p13, p15 or both. Only the final VRF is
+    // observable here. CapturedLine replays the two loads for pixels.
     const unsigned k = x & 240;
-    const bool active = y >= 212 && x < Width;
+    b.vrf = high ? b.pair : (b.vrf & 0xffff0000u) | (b.pair & 65535);
+    // Only the first half of a stripe with an expired count can be a
+    // descriptor. The second half advances the counter on p15 only.
+    if (active && ((x & 16) || b.count)) {
+        if (high && (x & 16)) count_stripe();
+        return;
+    }
     const bool blank = !active && y > 210;
     const bool root = (y == 210 && k == 224) || (y == 200 && k == 192);
     const bool row = (blank || y == 200) && k == 208;
-    const bool segment = ((blank || y == 200) && k == 224) ||
-                         (active && !(x & 16) && !b.count);
+    const bool segment = active || ((blank || y == 200) && k == 224);
     const bool pointer = root || row || segment;
-    if (!high) {
-        b.vrf = (b.vrf & 0xffff0000u) | (b.pair & 65535);
+    if (low) {
         if (pointer || (blank && k == 240))
             b.r = (b.r & 0xf0000) | (b.pair & 65535);
-        if ((blank && (k == 64 || k == 160 || k == 208)) || (active && segment))
+        if (active || (blank && (k == 64 || k == 160 || k == 208)))
             b.sp = (b.sp + 3) & 3;
-        return;
     }
+    if (!high) return;
 
-    b.vrf = b.pair;
     if (blank && (k == 64 || k == 160)) b.sp = (b.sp + 3) & 3;
     if (y == 200 && k == 176) b.mpc = 1;
     if (pointer) {
@@ -212,12 +246,15 @@ void PK11Display::latch(unsigned x, unsigned y, bool high)
         b.d14 = ((b.pair >> 20) & 63) | ((b.pair >> 25) & 64);
         b.gate = b.count != 0;
         b.count = (b.pair >> 26) & 31;
-    } else if ((active && (x & 16)) || ((blank || y == 200) && k == 240)) {
-        // Isolated LL: load only R.low, and count a stripe, even at x=1023.
-        b.r = (b.r & 0xf0000) | (b.pair >> 16);
-        b.count = (b.count + 1) & 31;
-        b.gate = 1;
-    }
+    } else if ((blank || y == 200) && k == 240) count_stripe();
+}
+
+void PK11Display::count_stripe()
+{
+    // Isolated LL: load only R.low, and count a stripe, even at x=1023.
+    b.r = (b.r & 0xf0000) | (b.pair >> 16);
+    b.count = (b.count + 1) & 31;
+    b.gate = 1;
 }
 
 // D48/D49. Logical index = CA xor 30f. Odd Y writes both planes,
@@ -234,7 +271,9 @@ void PK11Display::palette(unsigned x, unsigned y, unsigned end)
     }
 }
 
-void PK11Display::shift_pixels(unsigned x, unsigned y, unsigned end)
+void PK11Display::PixelDecoder::decode(unsigned x, unsigned y, unsigned end, unsigned mode,
+                                       unsigned vrf, bool gate, const uint32_t (&colors)[1024],
+                                       uint32_t (&line)[Width])
 {
     const bool visible = y >= 212 && x < Width;
     const bool output = visible || y == 200 || y > 212;
@@ -246,71 +285,262 @@ void PK11Display::shift_pixels(unsigned x, unsigned y, unsigned end)
         if (end <= 1022) return;
         x = std::max(x, 1022u);
     }
-    const unsigned vn = (b.mode >> 2) & 3;
-    const bool wide = (b.mode & 76) == 76;
-    const unsigned bank = wide ? 512 + 256 * (b.mode & 1) : 4 * (b.mode & 64);
-    const unsigned base = bank + (wide ? 0 : (b.mode & 15) * 16);
-    const Step *steps = shifter.steps[b.mode >> 2];
+    const unsigned vn = (mode >> 2) & 3;
+    const bool wide = (mode & 76) == 76;
+    const unsigned bank = wide ? 512 + 256 * (mode & 1) : 4 * (mode & 64);
+    const unsigned base = bank + (wide ? 0 : (mode & 15) * 16);
+    const unsigned mask = vn == 0 ? 14 : vn == 1 ? 12 : 0;
+    const Step *steps = shifter.steps[mode >> 2];
+    // CapturedLine splits the span at every change of mode, VRF or gate.
+    // Leave the clipped right edge and the carry at 1022 to the scalar path.
+    if (visible) {
+        const unsigned limit = std::min(end, unsigned(Width - 2));
+        while (x + 2 <= limit) {
+            const Step &s = steps[x & 63];
+            const Step &next = steps[(x + 1) & 63];
+            const uint64_t input = (uint64_t(shift) << 32) | vrf;
+            unsigned packed = shifter.pairs[s.pair][(input >> s.source) & 15];
+            // A load on the second T replaces the upper nibble only.
+            if (next.source != Step::Incoming)
+                packed = (packed & 15) | (((vrf >> next.source) & 15) << 4);
+            for (unsigned i = 0; i < 2; ++i) {
+                shift = (packed >> (4 * i)) & 15;
+                if (wide)
+                    index = bank | ((vrf >> steps[(x + i) & 63].byte_shift) & 240) | shift;
+                else
+                    index = base | mask | shift;
+                line[x + i + 2] = colors[index];
+            }
+            // Apply both border samples after data. The last pending
+            // data sample survives if the next span opens the gate.
+            if (!gate) {
+                for (unsigned i = 0; i < 2; ++i) {
+                    index = ((x + i) & 30) == 24 ? bank : base;
+                    line[x + i + 1] = colors[index];
+                }
+            }
+            x += 2;
+        }
+    }
     while (x < end) {
         const Step &s = steps[x & 63];
-        const unsigned data = (b.vrf >> (y > 200 && y <= 210 ? 24 : s.byte_shift)) & 255;
+        const unsigned data = (vrf >> (y > 200 && y <= 210 ? 24 : s.byte_shift)) & 255;
         if (s.action == Shift)
-            b.shift = (vn & 1) ? 12 | (b.shift >> 2) : 8 | (b.shift >> 1);
+            shift = (vn & 1) ? 12 | (shift >> 2) : 8 | (shift >> 1);
         else if (s.action != Hold)
-            b.shift = shifter.nibble[s.action - LoadLow][data];
+            shift = shifter.nibble[s.action - LoadLow][data];
         unsigned n = std::min(unsigned(s.run), end - x);
         // D34 loads at b-2, D68 opens at b-1. Align both to the same
         // stripe boundary b at the output. The two leading samples come
         // from the previous line, before /DAC_EN. Never wrap the trailing
         // prefetch into the visible line.
         const unsigned dst = (x + 2) & 1023;
-        if (wide) {
-            b.index = bank | (data & 240) | b.shift;
-        } else {
-            const unsigned code = vn == 0 ? 14 | (b.shift & 1) :
-                                  vn == 1 ? 12 | (b.shift & 3) : b.shift;
-            b.index = base | code;
-        }
+        if (wide)
+            index = bank | (data & 240) | shift;
+        else
+            index = base | mask | shift;
         if (output && dst < Width)
-            std::fill_n(line + dst, std::min(n, Width - dst), colors[b.index]);
-        if (!b.gate) {
+            std::fill_n(line + dst, std::min(n, Width - dst), colors[index]);
+        if (!gate) {
             // NET00109 suppresses D39, not the bank bits from D38.
             // The border overrides the pending data one T later. Its
             // last sample must leave the first pixel of the new stripe.
             const bool middle = visible && (x & 30) == 24;
             if (middle) n = std::min(n, 26 - (x & 31));
-            b.index = middle ? bank : base;
+            index = middle ? bank : base;
             if (visible && x + 1 < Width)
-                std::fill_n(line + x + 1, std::min(n, Width - x - 1), colors[b.index]);
+                std::fill_n(line + x + 1, std::min(n, Width - x - 1), colors[index]);
         }
         x += n;
     }
 }
 
-void PK11Display::clock(unsigned counter)
+// CLUT writes finish before the first visible line. After a restore the
+// saved line already contains the prefix, including any pending border.
+void PK11Display::begin_line(unsigned y, unsigned x)
 {
-    advance(counter * 2);
+    CapturedLine &row = frame->rows[511 - y];
+    decoded = x;
+    row.from = x;
+    row.leading[0] = line[0];
+    row.leading[1] = line[1];
+    row.pixels = b.pixels;
+    row.vrf = b.vrf;
+    row.mode = b.mode;
+    row.gate = b.gate;
 }
 
-void PK11Display::advance(unsigned ticks)
+void PK11Display::CapturedLine::store(unsigned slot, const Beam &beam)
 {
-    // time is the next T. Stop also inside a slot: a bus write before
-    // p11 must still be visible, one at the next CLC must not be.
-    while (ticks) {
-        const unsigned x = b.time & 1023, y = raster_y(b.time), p = x & 15;
-        const unsigned stop = p < 8 ? 8 : p < 11 ? 11 : p < 13 ? 13 : p < 15 ? 15 : 16;
-        const unsigned n = std::min(ticks, stop - p);
-        if (p == 8) b.mode = b.d14;
-        if (p == 11) fetch(x, y);
-        if (p == 13 || p == 15) latch(x, y, p == 15);
-        if (y <= 210) palette(x, y, x + n);
-        shift_pixels(x, y, x + n);
-        if (p + n == 8) address(x & ~15u, y);
-        if (p + n == 15 && !refresh(x, y)) ++b.cas;
+    pairs[slot] = beam.pair;
+    control[slot] = uint8_t(beam.mode | (beam.gate << 7));
+}
+
+PK11Display::PixelDecoder PK11Display::CapturedLine::decode(
+    unsigned y, unsigned end, const uint32_t (&palette)[1024], uint32_t (&line)[Width]) const
+{
+    PixelDecoder out = pixels;
+    unsigned data = vrf, select = mode;
+    bool open = gate;
+    line[0] = leading[0];
+    line[1] = leading[1];
+    for (unsigned x = from; x < end; ) {
+        const unsigned slot = x >> 4, p = x & 15;
+        if (p == 8) select = control[slot] & 127;
+        if (p == 13) data = (data & 0xffff0000u) | (pairs[slot] & 65535);
+        if (p == 15) {
+            data = pairs[slot];
+            open = (control[slot] & 128) != 0;
+        }
+        // The p11 fetch alone changes no pixel input.
+        const unsigned stop = p < 8 ? 8 : p < 13 ? 13 : p < 15 ? 15 : 16;
+        const unsigned next = std::min(end, x + stop - p);
+        out.decode(x, y, next, select, data, open, palette, line);
+        x = next;
+    }
+    return out;
+}
+
+// Observations can fall before the last slot is sealed at p15.
+// Only transitions strictly before the next T are consumed.
+void PK11Display::sync_pixels()
+{
+    const unsigned x = b.time & 1023, y = raster_y(b.time);
+    if (tail) {
+        // D34 is reloaded at 1022. Keep only the leading samples already
+        // generated in blanking. The rest is the preceding sealed row.
+        const uint32_t carry[] = {line[0], line[1]};
+        PixelDecoder end = tail->rows[tail_row].decode(511 - tail_row, Width, tail->palette, line);
+        std::copy_n(carry, leading_count, line);
+        if (tail_pixels) b.pixels = end;
+        tail = nullptr;
+    }
+    if (y < 212 || x == decoded || x >= Width) return;
+    CapturedLine &row = frame->rows[511 - y];
+    if (x & 15) row.store(x >> 4, b);
+    b.pixels = row.decode(y, x, frame->palette, line);
+    decoded = x;
+}
+
+void PK11Display::set_precise(bool on)
+{
+    GenericDisplay::set_precise(on);
+    // Apply the ini or a command on a stopped machine before its first
+    // step, even when resuming a snapshot partway through a field.
+    if (!started) im->dm->request_clock_precision(m_precise, true);
+}
+
+void PK11Display::clock(unsigned counter)
+{
+    started = true;
+    // HSYNC(2) finishes every crossed line. Always consume the remainder,
+    // even before the first HSYNC. Preserve a half CLC from a saved beam.
+    const unsigned half = b.time & 1;
+    RasterDisplay::clock(counter);
+    if (!beam_active() || half) draw_until(current_row(), 2 * line_clock() + half);
+}
+
+void PK11Display::HSYNC(unsigned row, unsigned event)
+{
+    if (event == 2) BEAM(row, line_length());
+}
+
+void PK11Display::BEAM(unsigned row, unsigned clocks)
+{
+    draw_until(row, 2 * clocks);
+}
+
+// Consume only edges in [p, q) of one 16T slot. The endpoint can
+// come from a bus prefix or from a whole CPU step in either region.
+template<bool active>
+void PK11Display::advance_slot(unsigned x, unsigned y, unsigned p, unsigned q)
+{
+    const unsigned slot = x - p;
+    if (p <= 7 && q > 7) address<active>(slot, y);
+    if (p <= 8 && q > 8) b.mode = b.d14;
+    if (q <= 11) return;
+    if (!active && refresh(slot, y)) {
+        // The first refresh still pops the stack at p11.
+        if (slot == 848 && p <= 11) b.sp = (b.sp + 3) & 3;
+        return;
+    }
+    if (p <= 11) fetch(b.time + (11 - p));
+    if (p <= 14 && q > 14) ++b.cas; // independent of either VRF load
+    if (q == 16 || (p <= 13 && q > 13))
+        latch<active>(slot + 15, y, p <= 13, q == 16);
+}
+
+void PK11Display::draw_until(unsigned row, unsigned end)
+{
+    // b.time is the next unconsumed T. Only the raster sets the endpoint.
+    const unsigned y = hardware_y(row);
+    unsigned x = b.time & 1023;
+    while (x < end) {
+        const unsigned p = x & 15, ticks = end - x;
+        unsigned n;
+        if (y >= 212 && x < Width) {
+            n = std::min(ticks, 16 - p);
+            advance_slot<true>(x, y, p, p + n);
+            if (p + n == 16) frame->rows[511 - y].store(x >> 4, b);
+        } else {
+            // CLUT sees VRF at p1/5/9/13. The two leading pixels at
+            // x=1022/1023 also need separate low and high loads.
+            unsigned stop = 16;
+            if (y <= 210 || x >= 1008)
+                stop = p < 13 ? 13 : p < 15 ? 15 : 16;
+            n = std::min(ticks, stop - p);
+            advance_slot<false>(x, y, p, p + n);
+            if (y <= 210) palette(x, y, x + n);
+            if (x + n > 1022) {
+                b.pixels.decode(x, y, x + n, b.mode, b.vrf, b.gate, colors, line);
+                tail_pixels = false;
+                if (y == 200 || y > 212) leading_count = x + n - 1022;
+            }
+        }
         b.time += n;
-        ticks -= n;
-        if (x + n == Width && y >= 212) publish(511 - y);
-        if (x + n == 1024 && y == 212) frame_complete();
+        x += n;
+        if (x == Width && y >= 212) {
+            // A partial row restored from a snapshot has no full input
+            // record. Seal that single row eagerly, using the saved prefix.
+            if (frame->rows[511 - y].from) {
+                b.pixels = frame->rows[511 - y].decode(y, Width, frame->palette, line);
+                frame->prefix.insert(frame->prefix.end(), line, line + Width);
+            } else {
+                tail = frame;
+                tail_row = 511 - y;
+                leading_count = 0;
+                tail_pixels = true;
+            }
+            publish(511 - y);
+        }
+        if (x == 1024) {
+            if (y == 200) {
+                {
+                    compat_lock_guard guard(exchange);
+                    previous = frame;
+                    for (Capture &next : captures) {
+                        if (&next != previous && &next != reader) {
+                            frame = &next;
+                            break;
+                        }
+                    }
+                    published = 0;
+                }
+                frame->prefix.clear();
+                std::copy_n(colors, 1024, frame->palette);
+                begin_line(511, 0);
+            } else if (y > 212) begin_line(y - 1, 0);
+            else if (y == 212) {
+                frame->number = b.time / Frame;
+                {
+                    compat_lock_guard guard(exchange);
+                    latest = frame;
+                }
+                frame_complete();
+                // DMA and the shared PIT clock change lists together.
+                im->dm->request_clock_precision(m_precise);
+            }
+        }
     }
 }
 
@@ -322,12 +552,17 @@ void PK11Display::get_screen_constraints(unsigned *width, unsigned *height)
 
 bool PK11Display::native_frame_rate(uint64_t &num, uint64_t &den)
 {
-    return reduced_rate(16000000, Frame, num, den);
+    return raster_frame_rate(num, den);
 }
 
 void PK11Display::set_renderer(VideoRenderer &vr)
 {
     GenericDisplay::set_renderer(vr);
+    {
+        compat_lock_guard guard(exchange);
+        ++generation;
+        shown = 0;
+    }
     native_rgba = vr.MapRGB(1, 2, 3) == 0xff030201u;
     if (!native_rgba) {
         // Qt uses BGRA, SDL can use a third channel order.
@@ -339,9 +574,8 @@ void PK11Display::set_renderer(VideoRenderer &vr)
     }
 }
 
-void PK11Display::copy_line(unsigned row)
+void PK11Display::copy_line(unsigned row, const uint32_t *src)
 {
-    const uint32_t *src = image.data() + row * Width;
     uint8_t *dest = static_cast<uint8_t*>(render_pixels) + row * line_bytes;
     if (native_rgba) std::memcpy(dest, src, Width * 4);
     else for (unsigned x = 0; x < Width; ++x) {
@@ -353,19 +587,111 @@ void PK11Display::copy_line(unsigned row)
 
 void PK11Display::publish(unsigned row)
 {
-    compat_lock_guard guard(m_surface_mutex);
-    std::copy_n(line, Width, image.data() + row * Width);
-    if (!m_renderer_valid || !render_pixels || line_bytes < Width * 4) return;
-    if (!screen_valid) render_all(false);
-    else copy_line(row);
-    if (row + 1 == Height) was_updated = true;
+    compat_lock_guard guard(exchange);
+    published = row + 1;
+    dirty[row] = frame->rows[row].from == 0;
+    if (!dirty[row]) std::copy_n(line, Width, image.data() + row * Width);
+}
+
+bool PK11Display::CapturedLine::matches(const CapturedLine &other) const
+{
+    return leading[0] == other.leading[0] && leading[1] == other.leading[1] &&
+           vrf == other.vrf && mode == other.mode && gate == other.gate &&
+           pixels.shift == other.pixels.shift && pixels.index == other.pixels.index &&
+           from == other.from &&
+           std::memcmp(pairs, other.pairs, sizeof(pairs)) == 0 &&
+           std::memcmp(control, other.control, sizeof(control)) == 0;
+}
+
+void PK11Display::prepare_present()
+{
+    uint64_t epoch;
+    {
+        compat_lock_guard guard(exchange);
+        if (!latest || latest->number == shown) return;
+        reader = latest;
+        epoch = generation;
+    }
+    const Capture &view = *reader;
+    // Restored rows have raw pixels instead of complete input records.
+    // Reject the whole field as a key in that case, even on the next pass.
+    const bool complete = view.prefix.empty();
+    const bool same_palette = complete && cache.valid && cache.generation == epoch &&
+        std::memcmp(view.palette, cache.palette, sizeof(view.palette)) == 0;
+    std::copy(view.prefix.begin(), view.prefix.end(), staging.begin());
+    uint32_t pixels[Width];
+    unsigned changed[Height], count = 0;
+    for (unsigned i = view.prefix.size() / Width; i < Height; ++i) {
+        if (same_palette && view.rows[i].matches(cache.rows[i])) continue;
+        cache.ends[i] = view.rows[i].decode(511 - i, Width, view.palette, pixels);
+        std::copy_n(pixels, Width, staging.data() + i * Width);
+        cache.rows[i] = view.rows[i];
+        changed[count++] = i;
+    }
+    if (complete && !same_palette) std::copy_n(view.palette, 1024, cache.palette);
+    cache.generation = epoch;
+    cache.valid = complete;
+
+    // Only publication touches the surface. All paths needing both
+    // locks take the surface first, including renderer replacement.
+    compat_lock_guard surface(m_surface_mutex);
+    compat_lock_guard guard(exchange);
+    reader = nullptr;
+    if (generation != epoch) return;
+    shown = view.number;
+    // On a partial hit the unchanged rows are already in displayed.
+    // Still present the new frame number even if every row matched.
+    if (!complete || count == Height) {
+        staging.swap(displayed);
+    } else {
+        for (unsigned j = 0; j < count; ++j) {
+            const unsigned offset = changed[j] * Width;
+            std::copy_n(staging.data() + offset, Width, displayed.data() + offset);
+        }
+    }
+    screen_valid = false;
+    was_updated = true;
+}
+
+std::vector<uint8_t> PK11Display::capture_rgba(unsigned *width, unsigned *height)
+{
+    std::vector<uint8_t> result(Width * Height * 4);
+    compat_lock_guard guard(exchange);
+    if (image.empty()) return {};
+    sync_rows(0, Height);
+    std::memcpy(result.data(), image.data(), result.size());
+    *width = Width;
+    *height = Height;
+    return result;
+}
+
+// Only sealed rows are read here. The beam can be filling the next row
+// while the renderer rebuilds its surface. Never use the live line as scratch.
+void PK11Display::sync_rows(unsigned first, unsigned end)
+{
+    uint32_t pixels[Width];
+    for (unsigned i = first; i < end; ++i) {
+        if (!dirty[i]) continue;
+        const Capture &source = i < published ? *frame : *previous;
+        source.rows[i].decode(511 - i, Width, source.palette, pixels);
+        std::copy_n(pixels, Width, image.data() + i * Width);
+        dirty[i] = false;
+    }
+}
+
+void PK11Display::read_rows(unsigned first, unsigned end)
+{
+    // Only the emulation thread can dirty a row. The bytes remain stable
+    // after unlocking, even during a concurrent render_all().
+    compat_lock_guard guard(exchange);
+    sync_rows(first, end);
 }
 
 void PK11Display::render_all(bool)
 {
     // Called with the surface locked. Never revisit RAM or live CLUT here.
-    if (image.empty()) return;
-    for (unsigned row = 0; row < Height; ++row) copy_line(row);
+    if (displayed.empty()) return;
+    for (unsigned row = 0; row < Height; ++row) copy_line(row, displayed.data() + row * Width);
     screen_valid = true;
     was_updated = true;
 }
@@ -379,6 +705,7 @@ std::vector<DeviceFieldInfo> PK11Display::get_device_fields()
 {
     auto fields = GenericDisplay::get_device_fields();
     fields.insert(fields.end(), {
+        {"precise_active", "1 when DMA and the shared PIT clock follow VM2 bus cycles", false},
         {"frame", "Completed frames", false}, {"frame_clocks", "CLC per frame", false},
         {"time", "Next raster T, low/high", false}, {"dram_phase", "D55 phase", false},
         {"x", "Raster X", false}, {"y", "Hardware Y", false},
@@ -400,8 +727,9 @@ std::vector<DeviceFieldInfo> PK11Display::get_device_fields()
 bool PK11Display::get_field(const std::string &field, unsigned from, unsigned to, DeviceFieldValue &out)
 {
     auto &v = out.values;
-    if (field == "frame") v.push_back(unsigned(b.time / Frame));
-    else if (field == "frame_clocks") v.push_back(Frame / 2);
+    if (field == "precise_active") v.push_back(im->dm->precise_clock());
+    else if (field == "frame") v.push_back(unsigned(b.time / Frame));
+    else if (field == "frame_clocks") v.push_back(frame_clocks());
     else if (field == "time" || field == "last" || field == "dma" || field == "cas") {
         const uint64_t value = field == "time" ? b.time : field == "last" ? b.last :
                                field == "dma" ? b.dma : b.cas;
@@ -415,19 +743,22 @@ bool PK11Display::get_field(const std::string &field, unsigned from, unsigned to
     else if (field == "lh") v = {b.descriptor & 65535, b.descriptor >> 16};
     else if (field == "mode") v = {(b.mode >> 4) & 3, (b.mode >> 2) & 3, b.mode >> 6, b.mode & 3};
     else if (field == "length") v.push_back((32 - b.count) & 31);
-    else if (field == "pipeline")
-        v = {b.r, b.mpc, b.pair, b.vrf, b.d14, b.mode, b.count, b.gate, b.shift, b.index};
-    else if (field == "clut") {
+    else if (field == "pipeline") {
+        sync_pixels();
+        v = {b.r, b.mpc, b.pair, b.vrf, b.d14, b.mode, b.count, b.gate, b.pixels.shift, b.pixels.index};
+    } else if (field == "clut") {
         if (from > to || to >= 1024) return false;
         for (unsigned i = from; i <= to; ++i) v.push_back((b.high[i] << 8) | b.low[i]);
     } else if (field == "clut_crc") v = {lodepng_crc32(b.high, 1024), lodepng_crc32(b.low, 1024)};
     else if (field == "line_crc") {
         if (from > to || to >= Height) return false;
+        read_rows(from, to + 1);
         for (unsigned i = from; i <= to; ++i)
             v.push_back(lodepng_crc32(reinterpret_cast<const uint8_t*>(&image[i * Width]), Width * 4));
-    } else if (field == "frame_crc")
+    } else if (field == "frame_crc") {
+        read_rows(0, Height);
         v.push_back(lodepng_crc32(reinterpret_cast<const uint8_t*>(image.data()), image.size() * 4));
-    else if (field == "trace") v = trace;
+    } else if (field == "trace") v = trace;
     else return GenericDisplay::get_field(field, from, to, out);
     out.numeric = true;
     out.width = field == "clut" || field == "lh" ? 16 : 32;
@@ -460,6 +791,10 @@ emulator::Result PK11Display::send_command(const std::string &command, const std
 
 void PK11Display::save_state(StateWriter &w)
 {
+    sync_pixels();
+    read_rows(0, Height);
+    // Keep the original snapshot format. state_restored() derives the
+    // raster counters from time, the sole saved beam position.
     GenericDisplay::save_state(w);
     w.n64("time", b.time); w.n64("last", b.last);
     w.n64("dma", b.dma); w.n64("cas", b.cas);
@@ -467,7 +802,7 @@ void PK11Display::save_state(StateWriter &w)
     w.n("tap", b.tap); w.n("tas", b.tas); w.n("tao", b.tao);
     w.n("descriptor", b.descriptor); w.n("pair", b.pair); w.n("vrf", b.vrf);
     w.n("d14", b.d14); w.n("mode", b.mode); w.n("count", b.count);
-    w.n("gate", b.gate); w.n("shift", b.shift); w.n("index", b.index);
+    w.n("gate", b.gate); w.n("shift", b.pixels.shift); w.n("index", b.pixels.index);
     w.blob("high", "display/high.bin", b.high, 1024);
     w.blob("low", "display/low.bin", b.low, 1024);
     w.blob("line", "display/line.rgba", reinterpret_cast<const uint8_t*>(line), sizeof(line));
@@ -484,10 +819,10 @@ emulator::Result PK11Display::load_state(const StateReader &r)
     r.u("tap", b.tap); r.u("tas", b.tas); r.u("tao", b.tao);
     r.u("descriptor", b.descriptor); r.u("pair", b.pair); r.u("vrf", b.vrf);
     r.u("d14", b.d14); r.u("mode", b.mode); r.u("count", b.count);
-    r.u("gate", b.gate); r.u("shift", b.shift); r.u("index", b.index);
+    r.u("gate", b.gate); r.u("shift", b.pixels.shift); r.u("index", b.pixels.index);
     if (b.sp > 3 || b.mpc > Mask || b.r > Mask || *std::max_element(b.stack, b.stack + 4) > Mask ||
         ((b.tap | b.tas | b.tao) & ~0x3ffffcu) || b.d14 > 127 || b.mode > 127 ||
-        b.count > 31 || b.gate > 1 || b.shift > 15 || b.index > 1023 || b.last > b.time ||
+        b.count > 31 || b.gate > 1 || b.pixels.shift > 15 || b.pixels.index > 1023 || b.last > b.time ||
         !r.blob_into("high", b.high, 1024) || !r.blob_into("low", b.low, 1024) ||
         !r.blob_into("line", reinterpret_cast<uint8_t*>(line), sizeof(line)) ||
         !r.blob_into("image", reinterpret_cast<uint8_t*>(image.data()), image.size() * 4))
@@ -497,10 +832,26 @@ emulator::Result PK11Display::load_state(const StateReader &r)
 
 void PK11Display::state_restored()
 {
+    compat_lock_guard guard(m_surface_mutex);
+    compat_lock_guard lock(exchange);
+    ++generation;
+    shown = 0;
+    latest = nullptr;
+    tail = nullptr;
+    seek_progressive((b.time / 1024) % 312, (b.time & 1023) / 2);
+    displayed = image;
+    std::fill_n(dirty, Height, false);
     for (unsigned i = 0; i < 1024; ++i) colors[i] = rgba(b.high[i], b.low[i]);
+    const unsigned y = raster_y(b.time), x = b.time & 1023;
+    published = y >= 212 ? 511 - y + (x >= Width) : 0;
+    frame->prefix.assign(image.begin(), image.begin() + published * Width);
+    if (y >= 212) {
+        frame->prefix.reserve((published + (x < Width && x > 0)) * Width);
+        std::copy_n(colors, 1024, frame->palette);
+        if (x < Width) begin_line(y, x);
+    }
     trace_left = 0;
     trace.clear();
-    compat_lock_guard guard(m_surface_mutex);
     GenericDisplay::state_restored();
     if (m_renderer_valid && render_pixels && line_bytes >= Width * 4) render_all(false);
 }

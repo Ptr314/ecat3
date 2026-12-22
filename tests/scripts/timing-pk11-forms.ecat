@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 instruction form collisions, DATIO and both SOB outcomes.
+# @timeout 15
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# R1 points at RAM, R5 supplies the bit mask, R3 counts iterations.
+COMMAND rom.set16(001000,012701,040002,012705,4,012703,3)
+# MOV #1,R0 and BIS R5,(R1) share a plan slot. So do MOV R0,(R1)
+# and BIT R1,(R1). Each pair must keep its own stream and data cycles.
+COMMAND rom.set16(001014,012700,1,010011,050511,030111,060011,077307)
+COMMAND rom.set16(001032,011102,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001014)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(_6)
+LOG cpu.registers
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+LOG ram.value16(2,3)
+COMMAND cpu.tstep(_6)
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+COMMAND cpu.tstep(_6)
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+LOG cpu.timeouts
+EXIT

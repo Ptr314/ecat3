@@ -3137,6 +3137,11 @@
     </message>
     <message>
         <location line="+1"/>
+        <source>Synchronize video and both 8253 timers with the CPU bus</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>The picture follows the beam within a line, for programs that change the palette as it goes</source>
         <translation type="unfinished"></translation>
     </message>

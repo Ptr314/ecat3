@@ -1,0 +1,26 @@
+[fdc.fd_motion] 0 799997 3 0 0 0 0 0 0 0
+[fdd0.ready] 0
+[fdc.fd_motion] 0 800013 0 0 1 0 0 0 0 0
+[fdd0.ready] 1
+[fdc.fd_motion] 0 1599997 0 0 1 0 0 0 0 0
+[fdd0.position] 6249
+[fdd0.index] 0
+[fdc.fd_motion] 0 13 0 0 1 0 0 0 0 0
+[fdd0.position] 0
+[fdd0.index] 1
+[fdc.fd_motion] 0 15997 0 0 1 0 0 0 0 0
+[fdd0.position] 62
+[fdd0.index] 1
+[fdc.fd_motion] 0 16013 0 0 1 0 0 0 0 0
+[fdd0.position] 62
+[fdd0.index] 0
+[fdc.fd_motion] 0 16067 2399987 0 0 0 0 0 255917 0
+[fdc.fd_motion] 0 975971 0 0 1 9 0 0 13 0
+[fdd1.track] 9
+[fdc.fd_sis] 0
+[storage.irq_fd] 0
+[fdc.fd_motion] 0 975987 0 0 1 10 0 0 0 0
+[fdd1.track] 10
+[fdc.fd_sis] 2 33 10
+[storage.irq_fd] 1
+[cpu.timeouts] 0

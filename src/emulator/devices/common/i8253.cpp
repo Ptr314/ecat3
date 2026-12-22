@@ -80,14 +80,20 @@ void I8253::reset(const bool cold)
 
 void I8253::state_restored()
 {
-    linear_ticks = 0;
+    invalidate_interval();
     next_output = i_output.value & 7;
-    for (unsigned ch = 0; ch < 3; ++ch) Gates[ch] = (i_gate.value >> ch) & 1;
+    // Recover the shortcut conservatively, including older snapshots.
+    unloaded = !trigger_pending && next_output == 7;
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        Gates[ch] = (i_gate.value >> ch) & 1;
+        if (Loaded[ch] || Counting[ch] || NeedRestart[ch] || strobe[ch]) unloaded = false;
+    }
 }
 
 void I8253::init()
 {
-    linear_ticks = 0;
+    invalidate_interval();
+    unloaded = true;
     memset(write_high, 0, sizeof(write_high));
     memset(strobe, 0, sizeof(strobe));
     memset(rises, 0, sizeof(rises));
@@ -139,7 +145,7 @@ unsigned I8253::get_direct(unsigned address)
 
 void I8253::set_value(const unsigned address, const unsigned value, MAYBE_UNUSED bool force)
 {
-    linear_ticks = 0;
+    invalidate_interval();
     const unsigned a = address & 0x03;
     if (a == 3) {
         const unsigned ch = (value >> 6) & 3;
@@ -182,6 +188,7 @@ void I8253::set_value(const unsigned address, const unsigned value, MAYBE_UNUSED
     StartData[2*a+1] = Orders[a] == 1 ? 0 : uint8_t(value);
     write_high[a] = 0;
     Loaded[a] = 1;
+    unloaded = false;
     // Running generators take the new divisor on reload. Hardware-triggered
     // channels wait for GATE even when both bytes have arrived.
     if (mode == 0 || mode == 4 || ((mode == 2 || mode == 3) && !Counting[a]))
@@ -190,7 +197,7 @@ void I8253::set_value(const unsigned address, const unsigned value, MAYBE_UNUSED
 
 unsigned I8253::count_value(unsigned ch) const
 {
-    const unsigned v = Counters[2*ch] | (Counters[2*ch+1] << 8);
+    const unsigned v = binary_count(ch);
     if (!IsBCD[ch]) return v ? v : 65536;
     return v ? (v >> 12)*1000 + ((v >> 8)&15)*100 + ((v >> 4)&15)*10 + (v&15) : 10000;
 }
@@ -199,8 +206,7 @@ void I8253::store_count(unsigned ch, unsigned n)
 {
     if (IsBCD[ch])
         n = ((n/1000 % 10) << 12) | ((n/100 % 10) << 8) | ((n/10 % 10) << 4) | (n % 10);
-    Counters[2*ch] = uint8_t(n);
-    Counters[2*ch+1] = uint8_t(n >> 8);
+    store_binary(ch, n);
 }
 
 void I8253::drive(unsigned ch, bool high)
@@ -227,8 +233,23 @@ unsigned I8253::next_event(unsigned ch) const
     if (Counting[ch] != 1 || (!enabled(ch) && (Modes[ch] == 0 || Modes[ch] == 4))) return UINT_MAX;
     const unsigned n = count_value(ch);
     if (Modes[ch] == 2 && n > 1) return n - 1;
-    if (Modes[ch] == 3) return std::max(1u, (n + ((next_output >> ch) & 1)) / 2);
+    if (Modes[ch] == 3) return square_edge(ch, n);
     return n;
+}
+
+bool I8253::stable_periodic() const
+{
+    if (pending_samples()) return false;
+    // Keep the cached linear intervals for banks of square waves.
+    if (Modes[0] == 3 && Modes[1] == 3 && Modes[2] == 3) return false;
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        if (NeedRestart[ch] || strobe[ch]) return false;
+        const bool periodic = Modes[ch] == 2 || Modes[ch] == 3;
+        if (Counting[ch] && (!periodic || IsBCD[ch] || Counting[ch] != 1)) return false;
+        // A low GATE can still stop CE on the next rise.
+        if (periodic && !Gates[ch] && (Counting[ch] || !(next_output & (1u << ch)))) return false;
+    }
+    return true;
 }
 
 unsigned I8253::ticks_to_edge(unsigned limit)
@@ -282,15 +303,7 @@ void I8253::advance_channel(unsigned ch, unsigned ticks)
         return;
     }
     if (mode == 3) {
-        // Odd N: first decrement by one on high, three on low, then by two.
-        const bool high = (next_output >> ch) & 1;
-        unsigned dec = ticks*2;
-        if (n & 1) dec = high ? dec - 1 : dec + 1;
-        if (dec < n) store_count(ch, n - dec);
-        else {
-            Reload(ch);
-            drive(ch, !high);
-        }
+        advance_square(ch, n, ticks, IsBCD[ch] != 0);
     } else if (mode == 2) {
         if (n == 1) {
             Reload(ch);
@@ -313,17 +326,8 @@ void I8253::advance(unsigned ticks)
 {
     // Update the actual CE bytes even inside an event-free interval:
     // reads, latches and snapshots can observe them after any call.
-    if (ticks <= linear_ticks) {
-        linear_ticks -= ticks;
-        for (unsigned ch = 0; ch < 3; ++ch) {
-            const unsigned value = Counters[2*ch] | (Counters[2*ch+1] << 8);
-            const unsigned next = value - decrement[ch]*ticks;
-            Counters[2*ch] = uint8_t(next);
-            Counters[2*ch+1] = uint8_t(next >> 8);
-        }
-        return;
-    }
-    linear_ticks = 0;
+    if (ticks <= linear_ticks) return advance_linear(ticks);
+    invalidate_interval();
     for (unsigned ch = 0; ch < 3; ++ch) {
         if (Counting[ch] || NeedRestart[ch] || strobe[ch]) advance_channel(ch, ticks);
         if (!Gates[ch] && (Modes[ch] == 2 || Modes[ch] == 3)) drive(ch, true);
@@ -465,7 +469,7 @@ void I8253::sample_gates()
 
 void I8253::interface_callback(unsigned id, unsigned value, unsigned old)
 {
-    linear_ticks = 0;
+    invalidate_interval();
     const unsigned changed = value ^ old;
     for (unsigned ch = 0; ch < 3; ++ch) {
         const unsigned mask = 1u << ch;
@@ -519,7 +523,8 @@ void I8253::save_state(StateWriter &w)
 
 emulator::Result I8253::load_state(const StateReader &r)
 {
-    linear_ticks = 0;
+    invalidate_interval();
+    unloaded = false;
     clock_stored = 0; // zero phase is omitted from snapshots
     emulator::Result res = AddressableDevice::load_state(r);
     if (!res) return res;
