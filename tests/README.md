@@ -517,6 +517,26 @@ JavaScript-проверки не требуют npm или браузера: п�
 Таблицы не заменяют проверку доставки настоящих событий ОС: вручную проверить ввод и запись/воспроизведение
 в обоих окнах Qt на Windows, macOS, Linux X11/Wayland и в Chromium, Firefox, Safari.
 
+## Магнитофон в WASM
+
+Для [браузерной проверки](wasm_tape_tests.js) нужны [сборка WASM](../docs/BUILD.md#webassembly-браузер),
+Node.js, `playwright-core` и установленный Chrome. Запустите из корня проекта
+`python src/wasm/serve_wasm.py <каталог-веб-сборки>`. В другом терминале выполните
+команды для PowerShell.
+
+~~~powershell
+npm install --prefix build-principles/probes/p03 --ignore-scripts playwright-core
+$env:NODE_PATH = (Resolve-Path build-principles/probes/p03/node_modules).Path
+node tests/wasm_tape_tests.js http://localhost:8080/
+~~~
+
+Для Edge задайте `$env:CHROME_CHANNEL = "msedge"`. Тест подставляет в браузере
+временный `launch.bundle` с командами из `work-unior-tape-save`, `work-argo-tape-write`
+и `work-argo-zx`. Сценарий стартует через `PLATFORM` и ждёт нажатия кнопки записи.
+Тест сверяет скачанные BT и TAP с эталонами, загружает их обратно, запускает
+и останавливает ленту. На Арго он также проверяет повторный экспорт TAP после
+ошибки открытия файла в MEMFS и замену играющего TAP на BT.
+
 ## Синтетический стенд ПК-11/16
 
 В `pk11-input` собственная программа выполняет 360, получает IR4, задаёт

@@ -3041,6 +3041,9 @@ function renderTapes() {
 async function loadTape(module, tape, file) {
     try {
         const data = new Uint8Array(await file.arrayBuffer());
+        // Reading the file yields to the page. The user may have switched
+        // machines or started recording while it was pending.
+        if (!tapes.includes(tape) || tape.recording) return;
         // The name stays as it is: a БК tape carries it in its header
         mkdirRecursive(module, "/tmp/tape");
         const path = "/tmp/tape/" + file.name;
@@ -3088,6 +3091,10 @@ function saveTapeRecord(module, tape) {
         data = module.FS.readFile(path);
         module.FS.unlink(path);
     } catch (e) {
+        setStatus("stTapeSaveFailed", "error", -5);
+        return;
+    }
+    if (data.length !== size) {
         setStatus("stTapeSaveFailed", "error", -5);
         return;
     }

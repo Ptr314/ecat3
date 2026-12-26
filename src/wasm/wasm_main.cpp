@@ -884,10 +884,13 @@ int wasm_tape_load(const char* device_name, const char* file_path)
     std::string ext = str_tolower(dsk_tools::get_file_ext(file_path));
     if (!ext.empty() && ext[0] == '.') ext = ext.substr(1);
 
-    std::string fmt = tape->format_for_extension(ext);
+    emulator::Result res = emulator::Result::ok();
+    std::string fmt;
+    g_emulator->invoke([&]() {
+        fmt = tape->format_for_extension(ext);
+        if (!fmt.empty()) res = tape->load_file(file_path, fmt);
+    });
     if (fmt.empty()) return -3;
-
-    emulator::Result res = tape->load_file(std::string(file_path), fmt);
     if (!res) {
         printf("eCat3 WASM: tape load_file failed: %s\n", res.message.c_str());
         return -4;
@@ -902,16 +905,19 @@ int wasm_tape_control(const char* device_name, int action, int value)
 {
     TapeRecorder * tape = wasm_tape(device_name);
     if (tape == nullptr) return -2;
-    switch (action) {
-        case 0: tape->play(); break;
-        case 1: tape->stop(); break;
-        case 2: tape->rewind(); break;
-        case 3: tape->set_recording(value != 0); break;
-        case 4: tape->mute(value != 0); break;
-        case 5: tape->wind_to_end(); break;
-        default: return -3;
-    }
-    return 0;
+    int result = 0;
+    g_emulator->invoke([&]() {
+        switch (action) {
+            case 0: tape->play(); break;
+            case 1: tape->stop(); break;
+            case 2: tape->rewind(); break;
+            case 3: tape->set_recording(value != 0); break;
+            case 4: tape->mute(value != 0); break;
+            case 5: tape->wind_to_end(); break;
+            default: result = -3;
+        }
+    });
+    return result;
 }
 
 // Writes what the machine has recorded to a file of the virtual FS, for the
@@ -922,13 +928,19 @@ int wasm_tape_save(const char* device_name, const char* file_path)
     TapeRecorder * tape = wasm_tape(device_name);
     if (tape == nullptr || file_path == nullptr) return -2;
 
-    const std::vector<uint8_t> * data = tape->get_record_data();
-    if (data->empty()) return 0;
-
-    std::ofstream file(file_path, std::ios::binary);
-    if (!file.is_open()) return -4;
-    file.write(reinterpret_cast<const char*>(data->data()), static_cast<std::streamsize>(data->size()));
-    return static_cast<int>(data->size());
+    // save_file builds the entire cassette and acknowledges it only after
+    // closing the file. Keep both operations in the same emulation slice.
+    int result = 0;
+    g_emulator->invoke([&]() {
+        if (!tape->get_record_size()) return;
+        if (!tape->save_file(file_path)) {
+            result = -4;
+            return;
+        }
+        const long long size = dsk_tools::utf8_file_size(file_path);
+        result = size > 0 ? static_cast<int>(size) : -4;
+    });
+    return result;
 }
 
 // A drive by its device name, or nullptr when there is no such drive
