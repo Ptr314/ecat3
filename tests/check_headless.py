@@ -252,6 +252,28 @@ mapper:@memory[$F000-$F000] = port
                 self.put("computers/bad.ext", header + edit + "\n")
                 self.cli("--print-config", "bad.ext", error=error)
 
+    def test_page_mapper_errors(self):
+        self.put("bad.ecat", 'MACHINE "bad.cfg"\nEXIT\n')
+        for params, error in (
+            ("@page[-1] = ram", "Page index must be between 0 and 31"),
+            ("@page[_32] = ram", "Page index must be between 0 and 31"),
+            ("@page = ram", "Expected a page index"),
+            ("pages = 0\n@page[0] = ram", "Page count must be between 1 and 32"),
+            ("pages = _33\n@page[0] = ram", "Page count must be between 1 and 32"),
+            ("@page[0] = cpu", "Expected a memory device"),
+            ("@page[0] = missing", "Expected a memory device"),
+            ("frame = 0\n@page[0] = ram", "Window size must be a positive power of two"),
+            ("frame = _3k\n@page[0] = ram", "Window size must be a positive power of two"),
+            ("frame = _128\n@page[0] = ram", "Page must hold a power of two windows"),
+            ("frame = _128k\n@page[0] = ram", "Page must hold a power of two windows"),
+            ("frame = _16k\n@page[0] = ram\n@page[1] = small", "Segmented pages must have the same size"),
+            ("pages = 4", "No memory pages configured"),
+        ):
+            with self.subTest(params=params):
+                self.put("computers/bad.cfg", self.config + "probe : page-mapper {\n"
+                         + params + "\n}\nsmall : ram { size = _32k }\n")
+                self.cli("--script", "bad.ecat", error=error)
+
     def test_state_archive(self):
         # A RAM device starts at 5A after reset. Missing bytes after a '*'
         # cannot silently pass by happening to be zero already.

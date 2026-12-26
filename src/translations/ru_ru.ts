@@ -4249,7 +4249,6 @@
     </message>
     <message>
         <location line="+77"/>
-        <location filename="../emulator/devices/common/page_mapper.cpp" line="+47"/>
         <location filename="../emulator/devices/common/wait_map.cpp" line="+18"/>
         <source>Incorrect range for</source>
         <translation>Некорректный диапазон для</translation>
@@ -4524,6 +4523,54 @@
         <location filename="../emulator/devices/specific/oric_ula.cpp" line="+37"/>
         <source>A RAM of 64K is expected</source>
         <translation>Ожидается ОЗУ на 64 Кб</translation>
+    </message>
+</context>
+<context>
+    <name>PageMapper</name>
+    <message>
+        <location filename="../emulator/devices/common/page_mapper.cpp" line="+33"/>
+        <source>Page count must be between 1 and 32</source>
+        <translation>Число позиций в карте должно быть от 1 до 32</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Expected a page index in brackets</source>
+        <translation>Укажите индекс страницы в квадратных скобках</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Page index must be between 0 and 31</source>
+        <translation>Индекс страницы должен быть от 0 до 31</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Expected a memory device</source>
+        <translation>Ожидается устройство памяти</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Window size must be a positive power of two</source>
+        <translation>Размер окна должен быть степенью двойки и больше нуля</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Empty memory device</source>
+        <translation>Размер устройства памяти равен нулю</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Page must hold a power of two windows (1 to 256)</source>
+        <translation>Число окон на странице должно быть степенью двойки от 1 до 256</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Segmented pages must have the same size</source>
+        <translation>Все страницы с сегментацией должны быть одного размера</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>No memory pages configured</source>
+        <translation>Не задано ни одной страницы памяти</translation>
     </message>
 </context>
 <context>

@@ -3677,7 +3677,6 @@
     </message>
     <message>
         <location line="+77"/>
-        <location filename="../emulator/devices/common/page_mapper.cpp" line="+47"/>
         <location filename="../emulator/devices/common/wait_map.cpp" line="+18"/>
         <source>Incorrect range for</source>
         <translation>Невалиден диапазон за</translation>
@@ -3944,6 +3943,54 @@
         <location filename="../emulator/devices/specific/oric_ula.cpp" line="+37"/>
         <source>A RAM of 64K is expected</source>
         <translation>Очаква се ОЗУ от 64 КБ</translation>
+    </message>
+</context>
+<context>
+    <name>PageMapper</name>
+    <message>
+        <location filename="../emulator/devices/common/page_mapper.cpp" line="+33"/>
+        <source>Page count must be between 1 and 32</source>
+        <translation>Броят на позициите в картата трябва да е от 1 до 32</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Expected a page index in brackets</source>
+        <translation>Посочете индекса на страницата в квадратни скоби</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Page index must be between 0 and 31</source>
+        <translation>Индексът на страницата трябва да е от 0 до 31</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Expected a memory device</source>
+        <translation>Очаква се устройство с памет</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Window size must be a positive power of two</source>
+        <translation>Размерът на прозореца трябва да е степен на две и да е по-голям от нула</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Empty memory device</source>
+        <translation>Размерът на паметта е нула</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Page must hold a power of two windows (1 to 256)</source>
+        <translation>Броят на прозорците в страницата трябва да е степен на две от 1 до 256</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Segmented pages must have the same size</source>
+        <translation>Всички сегментирани страници трябва да са с еднакъв размер</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>No memory pages configured</source>
+        <translation>Не е зададена страница от паметта</translation>
     </message>
 </context>
 <context>

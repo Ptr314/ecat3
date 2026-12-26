@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Check bank selection, empty slots and the last segment of page 31.
+
+MACHINE "../tests/files/page-mapper.ext"
+LOGDEFS 8,16
+COMMAND ram.set(0,$11)
+COMMAND testmem.set(0,$22)
+LOG probe.pages
+LOG probe.page
+LOG probe.device
+LOG probe.value(0)
+COMMAND probe.set(0,$33)
+LOG testmem.value(0)
+
+COMMAND bank.set(0,9)
+LOG probe.page
+LOG probe.device
+LOG probe.value(0)
+COMMAND probe.set(0,$44)
+COMMAND bank.set(0,0)
+LOG probe.value(0)
+COMMAND bank.set(0,8)
+LOG probe.value(0)
+
+LOG window.page
+LOG window.segment
+COMMAND window.set($1FFF,$55)
+LOG testmem.value($7FFF)
+EXIT

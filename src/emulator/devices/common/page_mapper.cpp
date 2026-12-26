@@ -3,8 +3,7 @@
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
 // Description: RAM pages memory manager device
 
-#include <cmath>
-#include <cstring>
+#include <algorithm>
 
 #include "page_mapper.h"
 #include "emulator/utils.h"
@@ -12,12 +11,15 @@
 
 PageMapper::PageMapper(InterfaceManager *im, EmulatorConfigDevice *cd):
       AddressableDevice(im, cd)
-    , PagesCount(0)
-    , address_mask(_FFFF)
     , i_page(this, im, 8, "page", MODE_R)
     , i_segment(this, im, 8, "segment", MODE_R)
 {
-    memset(&pages, 0, sizeof(pages));
+}
+
+static emulator::Result page_error(const char *message, const std::string &detail)
+{
+    return emulator::Result::error(emulator::ErrorCode::ConfigError,
+        "{PageMapper|" + std::string(message) + "} " + detail);
 }
 
 emulator::Result PageMapper::load_config(SystemData *sd)
@@ -25,46 +27,75 @@ emulator::Result PageMapper::load_config(SystemData *sd)
     emulator::Result res = ComputerDevice::load_config(sd);
     if (!res) return res;
 
-    std::string parameter_name, range;
-    unsigned int page_id;
+    const auto count = cd->get_parameter("pages", false);
+    PagesCount = count.name.empty() ? 0 : parse_numeric_value(count.value);
+    if (!count.name.empty() && (PagesCount == 0 || PagesCount > pages.size()))
+        return page_error(QT_TRANSLATE_NOOP("PageMapper", "Page count must be between 1 and 32"),
+                          name + ":pages = " + count.value);
 
-    try {
-        PagesCount = parse_numeric_value(cd->get_parameter("pages").value);
-    } catch (std::exception &e) {
-        PagesCount = 0;
+    pages.fill(nullptr);
+    for (const auto &parameter : cd->parameters) {
+        if (parameter.name != "@page") continue;
+        const auto &range = parameter.left_range;
+        if (range.size() < 3 || range.back() != ']')
+            return page_error(QT_TRANSLATE_NOOP("PageMapper", "Expected a page index in brackets"),
+                              name + ":" + parameter.key());
+
+        const unsigned index = parse_numeric_value(range.substr(1, range.size() - 2));
+        if (index >= pages.size())
+            return page_error(QT_TRANSLATE_NOOP("PageMapper", "Page index must be between 0 and 31"),
+                              name + ":" + parameter.key());
+
+        auto *memory = dynamic_cast<Memory *>(im->dm->get_device_by_name(parameter.value, false));
+        if (!memory)
+            return page_error(QT_TRANSLATE_NOOP("PageMapper", "Expected a memory device"),
+                              name + ":" + parameter.key() + " = " + parameter.value);
+
+        pages[index] = memory;
+        PagesCount = std::max(PagesCount, index + 1);
     }
 
-    std::fill_n(pages, sizeof(pages)/sizeof(pages[0]), nullptr);
+    // Decode every bit of the highest index. Unpopulated slots stay open.
+    PageMask = 0;
+    while (PageMask + 1 < PagesCount)
+        PageMask = (PageMask << 1) | 1;
 
-    unsigned last_page_size = 0;
+    const auto frame = cd->get_parameter("frame", false);
+    m_single_frame = frame.name.empty();
+    Frame = m_single_frame ? 0 : parse_numeric_value(frame.value);
+    if (!m_single_frame && (Frame == 0 || (Frame & (Frame - 1)) != 0))
+        return page_error(QT_TRANSLATE_NOOP("PageMapper", "Window size must be a positive power of two"),
+                          name + ":frame = " + frame.value);
 
-    for (auto & parameter : cd->parameters)
-    {
-        if (parameter.name == "@page")
-        {
-            range = parameter.left_range;
-            if (range.empty()) {
-                return emulator::Result::error(emulator::ErrorCode::ConfigError, "{MemoryMapper|" + std::string(QT_TRANSLATE_NOOP("MemoryMapper", "Incorrect range for")) + "} " + parameter_name);
-            }
-            page_id = parse_numeric_value(range.substr(1, range.length()-2));
-            if (page_id >= PagesCount) PagesCount = page_id + 1;
-            pages[page_id] = dynamic_cast<Memory*>(im->dm->get_device_by_name(parameter.value));
-            last_page_size = pages[page_id]->get_size();
+    return emulator::Result::ok();
+}
+
+emulator::Result PageMapper::wiring_complete()
+{
+    // A target declared after the mapper acquires its size in load_config().
+    unsigned page_size = 0;
+    for (auto *memory : pages) {
+        if (!memory) continue;
+        const unsigned size = memory->get_size();
+        if (!size)
+            return page_error(QT_TRANSLATE_NOOP("PageMapper", "Empty memory device"), name + ": " + memory->name);
+        if (!m_single_frame) {
+            // A single segment mask serves all banks on the 8-bit selector.
+            if (size < Frame || (size & (size - 1)) != 0 || size / Frame > 256)
+                return page_error(QT_TRANSLATE_NOOP("PageMapper", "Page must hold a power of two windows (1 to 256)"),
+                                  name + ": " + memory->name + ", frame = " + std::to_string(Frame));
+            if (page_size && size != page_size)
+                return page_error(QT_TRANSLATE_NOOP("PageMapper", "Segmented pages must have the same size"),
+                                  name + ": " + memory->name);
         }
+        page_size = size;
     }
+    if (!page_size)
+        return page_error(QT_TRANSLATE_NOOP("PageMapper", "No memory pages configured"), name);
 
-    PageMask = create_mask(round(log2(PagesCount+1)), 0);
-
-    m_single_frame = false;
-    try {
-        Frame = parse_numeric_value(cd->get_parameter("frame").value);
-    } catch (std::exception &e) {
-        Frame = last_page_size;
-        m_single_frame = true;
-    }
-    SegmentMask = create_mask(round(log2(last_page_size / Frame)), 0);
-    address_mask = create_mask(round(log2(Frame)), 0);
-
+    if (m_single_frame) Frame = page_size;
+    SegmentMask = page_size / Frame - 1;
+    address_mask = Frame - 1;
     return emulator::Result::ok();
 }
 

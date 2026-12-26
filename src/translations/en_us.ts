@@ -3625,7 +3625,6 @@
     </message>
     <message>
         <location line="+77"/>
-        <location filename="../emulator/devices/common/page_mapper.cpp" line="+47"/>
         <location filename="../emulator/devices/common/wait_map.cpp" line="+18"/>
         <source>Incorrect range for</source>
         <translation type="unfinished"></translation>
@@ -3890,6 +3889,54 @@
     <message>
         <location filename="../emulator/devices/specific/oric_ula.cpp" line="+37"/>
         <source>A RAM of 64K is expected</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>PageMapper</name>
+    <message>
+        <location filename="../emulator/devices/common/page_mapper.cpp" line="+33"/>
+        <source>Page count must be between 1 and 32</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Expected a page index in brackets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Page index must be between 0 and 31</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Expected a memory device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Window size must be a positive power of two</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Empty memory device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Page must hold a power of two windows (1 to 256)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Segmented pages must have the same size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>No memory pages configured</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

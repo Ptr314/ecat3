@@ -7,7 +7,7 @@
 The emulator uses a device-based architecture where computers are built from interconnected components:
 
 - **CPU Layer** (`emulator/devices/cpu/`): i8080, Z80, 6502, 65C02, К1801ВМ1 (PDP-11), 8088/8086 - independent instruction execution engines
-- **Memory Mapper** (`emulator/devices/common/page_mapper.h`): Central address-space manager that routes memory access to correct devices
+- **Memory Mapper** (`emulator/core.h`): Central address-space manager that routes memory access to correct devices
 - **Device Types**:
   - **Common Devices** (`emulator/devices/common/`): Generic peripherals (RAM, ROM, i8255, i8253, WD1793 and GMD70 disk controllers, etc.)
   - **Machine-Specific Devices** (`emulator/devices/specific/`): Agat/Orion/Irisha/БК display controllers, БК timer, FDC variants
@@ -34,16 +34,17 @@ Interface wiring happens in `ComputerDevice::load_config()`, not constructors. C
 
 Propagation is **synchronous**: calling `interface.change(value)` immediately cascades through all linked interfaces and triggers callbacks. No event queue.
 
-Config example:
+In this example bit 2 selects the RAM bank and bits 0 and 1 select the 16 KiB segment.
 ```
-memory_mapper: page-mapper {
-  ~address = cpu.address
-  ~data_read = cpu.data_read
-}
-ram1: ram {
-  size = 64k
-  ~address[0-15] = memory_mapper.address[0-15]
-  ~data = memory_mapper.data
+bank : port {}
+ram0 : ram { size = 64k }
+ram1 : ram { size = 64k }
+window : page-mapper {
+  frame = 16k
+  @page[0] = ram0
+  @page[1] = ram1
+  ~page = bank.value[2]
+  ~segment = bank.value[0-1]
 }
 ```
 
@@ -263,6 +264,7 @@ muted video path against one tick at a time, including a gap between captures.
 
 ## Memory mapper
 
+- [PageMapper](../../src/emulator/devices/common/page_mapper.cpp) selects a memory bank inside a mapped range. The highest slot, including any reserved by `pages`, determines the selector mask. Keep holes in the table, including the unused codes above the last slot. The Ириша uses only four of sixteen codes. Check the target type and index in `load_config()`, then validate the shared segment mask in `wiring_complete()` when even later RAM and ROM declarations have a size. See [page-mapper](../CONFIG.md#page-mapper) and [work-page-mapper](../../tests/scripts/work-page-mapper.ecat).
 - `LOG mapper.crc32(first,last)` computes CRC-32 (as in zlib) over up to 65536 bytes of the current map. Both ends are inclusive. It uses `get_direct` for each byte, including at a device boundary. No guest bus strobes are generated.
 - A binary `rom` with `exact_size = 1` requires the file to fill the socket. By default a shorter image still works.
 - `low_byte = 1` on `i8251` and `i8253` connects only AD0…7 for a word cycle, including odd VM2 addresses. By default a word still spans two registers. The PK-11 mapper supplies the same index for both addresses of each register.

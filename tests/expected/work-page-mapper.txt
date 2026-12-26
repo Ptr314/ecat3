@@ -1,0 +1,13 @@
+[probe.pages] $09
+[probe.page] $08
+[probe.device] testmem
+[probe.value] $22
+[testmem.value] $0000: $33
+[probe.page] $09
+[probe.device] -
+[probe.value] $FF
+[probe.value] $11
+[probe.value] $33
+[window.page] $1F
+[window.segment] $03
+[testmem.value] $7FFF: $55

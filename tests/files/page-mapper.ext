@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Sparse RAM banks and a segmented window for the page mapper test.
+@extends radio-86rk/Radio-86rk.cfg
+@version page-mapper
+
+bank : port {
+    default = 8
+}
+probe : page-mapper {
+    @page[0] = ram
+    @page[8] = testmem
+    ~page = bank.value
+}
+window : page-mapper {
+    pages = 32
+    frame = 8k
+    @page[31] = testmem
+    ~page = 31
+    ~segment = 3
+}
+testmem : ram {
+    size = 32k
+}
