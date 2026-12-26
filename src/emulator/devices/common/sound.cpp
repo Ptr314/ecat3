@@ -7,24 +7,13 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <iostream>
 
 #include "sound.h"
 #include "dsk_tools/core.h"
 //UTF8_ofstream: see the same pair of includes in core.cpp
 #include "libs/dsk_tools/src/utils.h"
 #include "emulator/utils.h"
-#include "emulator/audio/audio_driver.h"
-
-#ifdef USE_SDL_AUDIO
-    #include "emulator/audio/audio_driver_sdl.h"
-#else
-    #include "emulator/audio/audio_driver_miniaudio.h"
-#endif
-
-#if defined(__EMSCRIPTEN__)
-    #include <emscripten/threading.h>
-#endif
+#include "platform/audio_driver.h"
 
 std::atomic<int> GenericSound::s_speed_q(4);
 
@@ -43,9 +32,7 @@ GenericSound::GenericSound(InterfaceManager *im, EmulatorConfigDevice *cd):
     , m_initialized(false)
     , m_clock_freq(0)
     , m_counter(0)
-    , m_samples_per_buffer(2048)
     , m_sample_rate(22050)
-    , m_audio_driver(NULL)
     , m_volume(100)
     , m_muted(false)
     , m_use_lpf(false)
@@ -59,7 +46,6 @@ GenericSound::GenericSound(InterfaceManager *im, EmulatorConfigDevice *cd):
     //whatever the config calls them
     device_class = "sound";
     m_amplitude = m_volume * 32000 / 100;
-    m_buffer.resize(m_samples_per_buffer);
     //The CPU is not looked up here: a constructor must not reach for another
     //device (it may not exist yet). ComputerDevice::load_config() fills in
     //m_system_clock, and init_sound() below runs after that call
@@ -83,22 +69,9 @@ emulator::Result GenericSound::load_config(SystemData *sd)
     m_forced_rate = (forced >= 8000 && forced <= 192000) ? (unsigned int)forced : 0;
     m_sample_rate = m_forced_rate ? m_forced_rate : m_config_rate;
 
-    // The period of the audio device, [Sound] period in ms of the ini: the
-    // latency is about four of them (the device holds three, the buffer here
-    // one). It was 2048 samples at 22050 Hz, 93 ms, and the sound came a third
-    // of a second after the picture. The waveOut of the XP build and the
-    // ScriptProcessorNode of a web page, which runs on the busy main thread,
-    // need longer ones
-#if defined(__EMSCRIPTEN__)
-    const char * period_default = "40";
-#elif defined(_WIN32) && defined(__GNUC__) && (__GNUC__ < 5)
-    const char * period_default = "40";
-#else
-    const char * period_default = "10";
-#endif
-    m_period_ms = atoi(sd->read_setup ? sd->read_setup("Sound", "period", period_default).c_str() : period_default);
-    if (m_period_ms < 2 || m_period_ms > 200) m_period_ms = atoi(period_default);
-    m_samples_per_buffer = period_samples(m_sample_rate);
+    // Keep the request in ms across rate changes. The driver chooses the
+    // default and converts it to a supported frame count at each open.
+    m_period_ms = sd->read_setup ? atoi(sd->read_setup("Sound", "period", "0").c_str()) : 0;
 
     // The Sound latency menu of the window: ms the buffer is kept at, 0 finds
     // it out by itself
@@ -150,30 +123,13 @@ emulator::Result GenericSound::load_config(SystemData *sd)
 // The most the buffer is kept at, automatic or set, ms
 static const unsigned int LATENCY_MAX_MS = 150;
 
-unsigned int GenericSound::period_samples(unsigned int rate) const
-{
-    unsigned int period = (unsigned int)((uint64_t)rate * m_period_ms / 1000);
-#if defined(__EMSCRIPTEN__) || defined(USE_SDL_AUDIO)
-    // A power of two: a ScriptProcessorNode takes nothing else, nor do some
-    // SDL backends
-    unsigned int p2 = 64;
-    while (p2 < period) p2 <<= 1;
-    period = p2;
-#endif
-    return std::max(period, 32u);
-}
-
 void GenericSound::close_sound()
 {
     if (!m_initialized) return;
     m_initialized = false;
-    if (m_audio_driver) {
-        // Returns when the callback of the device has finished
-        m_audio_driver->stop();
-        m_audio_driver->close();
-        delete m_audio_driver;
-        m_audio_driver = NULL;
-    }
+    // Stop waits for the callback. The driver destructor closes the device.
+    m_audio_driver->stop();
+    m_audio_driver.reset();
 }
 
 void GenericSound::set_sample_rate(unsigned int forced)
@@ -183,12 +139,8 @@ void GenericSound::set_sample_rate(unsigned int forced)
     // Without sound (--no-sound) nothing is played; a WAV or a video takes the
     // rate it began with to its end
     if (!m_audio_wanted || m_capture || m_video_capture) return;
-#if defined(__EMSCRIPTEN__)
-    // Web Audio exists only on the page's main thread (Emulator::set_sound_rate
-    // calls from there); a script runs on the emulation thread
-    if (!emscripten_is_main_runtime_thread()) return;
-#endif
     if (m_initialized && rate == m_sample_rate) return;
+    if (!AudioDriver::can_reopen()) return;
     const unsigned int old = m_sample_rate;
     close_sound();
     open_at(rate);
@@ -201,7 +153,6 @@ void GenericSound::set_sample_rate(unsigned int forced)
 void GenericSound::open_at(unsigned int rate)
 {
     m_sample_rate = rate;
-    m_samples_per_buffer = period_samples(rate);
     init_sound((unsigned int)m_clock_freq);
 }
 
@@ -227,30 +178,20 @@ void GenericSound::init_sound(unsigned int clock_freq)
     m_clock_freq = clock_freq;
     discard_partial_sample();
 
-#ifdef USE_SDL_AUDIO
-    m_audio_driver = new SDLAudioDriver();
-#else
-    m_audio_driver = new MiniaudioDriver();
-#endif
-
-    if (!m_audio_driver->open(m_sample_rate, m_channels, m_samples_per_buffer, audio_callback, this)) {
-        std::cerr << "Audio driver: failed to open device" << std::endl;
-        delete m_audio_driver;
-        m_audio_driver = NULL;
-        return;
-    }
+    m_audio_driver = AudioDriver::create(m_sample_rate, m_channels, m_period_ms, audio_callback, this);
+    if (!m_audio_driver) return;
 
     m_sample_rate = m_audio_driver->getObtainedSampleRate();
-    m_samples_per_buffer = m_audio_driver->getObtainedBufferSamples();
+    const unsigned int period = m_audio_driver->getObtainedBufferSamples();
 
     // The reserve is against a late slice of the emulation, which runs in 1 ms
     // slices whatever the period: one period, but no more than 15 ms. A late
     // device only lets the buffer grow. It was one period on the web page too,
     // 46 ms of the 1024 samples a ScriptProcessorNode takes. Room for five
     // periods and 50 ms over the target before a burst is cut
-    const size_t target = std::min(m_samples_per_buffer, m_sample_rate * 15 / 1000);
+    const size_t target = std::min(period, m_sample_rate * 15 / 1000);
     const size_t max_target = m_sample_rate * LATENCY_MAX_MS / 1000;
-    m_burst_room = m_samples_per_buffer * 5 + m_sample_rate / 20;
+    m_burst_room = period * 5 + m_sample_rate / 20;
     m_buffer.resize((max_target + m_burst_room) * m_channels);
     m_buffer_pos = 0;
     m_rate_match.setup(m_sample_rate, (double)target, (double)max_target);

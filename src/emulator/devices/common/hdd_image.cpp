@@ -9,34 +9,13 @@
 #include "hdd_image.h"
 #include "emulator/state.h"
 #include "dsk_tools/core.h"
-//Часть помощников dsk_tools объявлена в его внутреннем заголовке, и звать
-//его надо по полному пути (см. uknc_hdd.cpp)
-#include "libs/dsk_tools/src/utils.h"
-
-#ifdef _WIN32
-#include <cwchar>
-#include <share.h>
-#endif
+#include "platform/host_dir.h"
 
 HddImage::SourceFactory HddImage::source_factory = nullptr;
 
 HddImage::~HddImage()
 {
     close();
-}
-
-// Имя файла в кодировке UTF-8: на Windows его надо перевести в UTF-16, иначе
-// путь с кириллицей не откроется. И открывать без запрета совместного
-// доступа: _wfopen на запись не пускает к файлу другие процессы, и
-// параллельный прогон тестов на одном образе не открывал его даже на чтение
-static std::FILE * open_file(const std::string &file_name, bool for_write)
-{
-#ifdef _WIN32
-    std::wstring w = dsk_tools::utf8_to_wide(file_name);
-    return _wfsopen(w.c_str(), for_write? L"r+b" : L"rb", _SH_DENYNO);
-#else
-    return std::fopen(file_name.c_str(), for_write? "r+b" : "rb");
-#endif
 }
 
 bool HddImage::open(const std::string &file_name, std::string &error, bool read_only_wanted)
@@ -63,10 +42,11 @@ bool HddImage::open(const std::string &file_name, std::string &error, bool read_
     }
 
     bool read_only = read_only_wanted;
-    std::FILE * f = read_only ? nullptr : open_file(file_name, true);
+    // Other processes may be using the same image, even when open for writing.
+    std::FILE * f = read_only ? nullptr : host_fopen(file_name, "r+b");
     if (f == nullptr) {
         read_only = true;
-        f = open_file(file_name, false);
+        f = host_fopen(file_name, "rb");
     }
     if (f == nullptr) {
         error = "not found";

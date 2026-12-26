@@ -5,8 +5,6 @@
 
 #pragma once
 
-#ifdef USE_SDL_AUDIO
-
 #include "audio_driver.h"
 #include <SDL.h>
 
@@ -30,5 +28,3 @@ private:
     bool m_opened;
     bool m_subsystemInit;
 };
-
-#endif // USE_SDL_AUDIO

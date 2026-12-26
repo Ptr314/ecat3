@@ -170,8 +170,10 @@ endif()
 # SDL2 is only required when using SDL2 renderer or SDL2 audio
 if(RENDERER_SDL2 OR USE_SDL_AUDIO)
     # For Windows, path to SDL should be added to CMAKE_PREFIX_PATH global environment variable
+    # WIN32_EXECUTABLE selects the subsystem per target. SDL's MinGW package
+    # would otherwise pass -mwindows to the console executables too.
+    set(SDL2_NO_MWINDOWS ON)
     find_package(SDL2 REQUIRED)
-    include_directories(${SDL2_INCLUDE_DIRS})
 endif()
 
 set(ENABLE_DSK_TOOLS OFF CACHE BOOL "Disable command line tools from the library")
@@ -406,6 +408,7 @@ endif()
 
 # SDL2 libraries (only when using SDL2 renderer or SDL2 audio)
 if(RENDERER_SDL2 OR USE_SDL_AUDIO)
+    target_include_directories(${PROJECT_NAME} BEFORE PRIVATE ${SDL2_INCLUDE_DIRS})
     target_link_libraries(${PROJECT_NAME} PRIVATE ${SDL2_LIBRARIES})
 endif()
 
@@ -559,7 +562,11 @@ if(ENABLE_HEADLESS OR ENABLE_SELFTEST)
     endif()
 
     if(USE_SDL_AUDIO)
-        target_link_libraries(ecat_console_core PUBLIC ${SDL2_LIBRARIES})
+        # Only the GUI entry point includes SDL.h and provides SDL_main.
+        set(sdl_audio_libraries ${SDL2_LIBRARIES})
+        list(REMOVE_ITEM sdl_audio_libraries SDL2::SDL2main SDL2main ${SDL2MAIN_LIBRARY})
+        target_include_directories(ecat_console_core BEFORE PRIVATE ${SDL2_INCLUDE_DIRS})
+        target_link_libraries(ecat_console_core PUBLIC ${sdl_audio_libraries})
     else()
         if(WIN32)
             target_link_libraries(ecat_console_core PUBLIC ole32)

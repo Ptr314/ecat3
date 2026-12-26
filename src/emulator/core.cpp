@@ -15,10 +15,6 @@
 // where it finds emulator/utils.h. Pull in the real one explicitly.
 #include "libs/dsk_tools/src/utils.h"
 
-#ifdef RENDERER_SDL2
-    #include <SDL.h>
-#endif
-
 #include "core.h"
 #include "disasm.h"
 #include "emulator/utils.h"

@@ -7,6 +7,7 @@
 #include "platform/checked_file.h"
 #include "base64.h"
 #include "cache.h"
+#include "platform/host_dir.h"
 #include "utils.h"
 
 #include <algorithm>
@@ -170,10 +171,10 @@ emulator::Result unpack_archive(const std::string &file, const std::string &cach
     for (size_t i = 0; i < zip.entries().size(); i++)
         if (!ZipReader::is_safe_name(zip.entries()[i].name))
             return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading the archive"), file + ": " + zip.entries()[i].name);
-    cache_make_dirs(dir);
+    host_make_dirs(dir);
     //Used now: the cache cleanup goes by the time of this directory, and a
     //load that finds every file already there writes nothing that would move it
-    cache_touch(dir);
+    host_touch(dir);
     std::vector<uint8_t> bytes;
     for (size_t i = 0; i < zip.entries().size(); i++)
     {
@@ -182,7 +183,7 @@ emulator::Result unpack_archive(const std::string &file, const std::string &cach
         if (!zip.read(i, bytes))
             return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error reading the archive"), file + ": " + zip.error());
         const std::string out = dir + en.name;
-        cache_make_dirs(dsk_tools::get_file_path(out));
+        host_make_dirs(dsk_tools::get_file_path(out));
         if (!cache_write(out, bytes.data(), bytes.size()))
             return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error writing file"), out);
     }
@@ -1130,11 +1131,11 @@ emulator::Result materialize_inline_data(EmulatorConfig &config, const std::stri
             //Checked on every load: a drive may have written into the copy
             //the last time, and the machine must start from the data in the
             //configuration
-            cache_make_dirs(dir);
+            host_make_dirs(dir);
             if (!cache_write(path, data.data(), data.size()))
                 return load_error(QT_TRANSLATE_NOOP("EmulatorConfig", "Error writing file"), path);
             //Used now, even when the same bytes were already there
-            cache_touch(path);
+            host_touch(path);
             p.value = path;
             p.right_extended.clear();
         }

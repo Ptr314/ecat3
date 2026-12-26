@@ -3,8 +3,6 @@
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
 // Description: SDL2-based audio driver (optional, behind USE_SDL_AUDIO)
 
-#ifdef USE_SDL_AUDIO
-
 #include "audio_driver_sdl.h"
 
 #include <iostream>
@@ -94,5 +92,3 @@ void SDLAudioDriver::close()
         m_subsystemInit = false;
     }
 }
-
-#endif // USE_SDL_AUDIO

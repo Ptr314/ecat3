@@ -5,60 +5,15 @@
 
 #include "video_recorder.h"
 
-#include <algorithm>
-#include <cstring>
-#include <sstream>
+#include "platform/host_dir.h"
 
-#if defined(_WIN32)
-    #ifndef NOMINMAX
-        #define NOMINMAX
-    #endif
-    #ifndef WIN32_LEAN_AND_MEAN
-        #define WIN32_LEAN_AND_MEAN
-    #endif
-    #include <windows.h>
-    #include "libs/dsk_tools/src/utils.h"
-#elif !defined(__EMSCRIPTEN__)
-    #include <csignal>
-    #include <cerrno>
-    #include <fcntl.h>
-    #include <unistd.h>
-    #include <sys/wait.h>
-#endif
+#include <cstring>
 
 namespace {
 
 //Pictures waiting for ffmpeg. Copies of one picture take no room, so this is
 //reached only when ffmpeg encodes slower than the pictures change
 const size_t QUEUE_LIMIT = 256u * 1024 * 1024;
-
-FILE * open_file(const std::string &path, const char * mode)
-{
-#ifdef _WIN32
-    return _wfopen(dsk_tools::utf8_to_wide(path).c_str(), dsk_tools::utf8_to_wide(mode).c_str());
-#else
-    return fopen(path.c_str(), mode);
-#endif
-}
-
-void delete_file(const std::string &path)
-{
-#ifdef _WIN32
-    DeleteFileW(dsk_tools::utf8_to_wide(path).c_str());
-#else
-    remove(path.c_str());
-#endif
-}
-
-bool move_file(const std::string &from, const std::string &to)
-{
-#ifdef _WIN32
-    return MoveFileExW(dsk_tools::utf8_to_wide(from).c_str(), dsk_tools::utf8_to_wide(to).c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0;
-#else
-    return rename(from.c_str(), to.c_str()) == 0;
-#endif
-}
 
 //"dir/name.mp4" -> "dir/name" + suffix
 std::string with_suffix(const std::string &file, const std::string &suffix)
@@ -96,26 +51,6 @@ void write_wav_header(FILE * f, unsigned int rate, uint32_t data_bytes)
     put32(f, rate); put32(f, rate * 2); put16(f, 2); put16(f, 16);
     fwrite("data", 1, 4, f); put32(f, data_bytes);
 }
-
-#ifdef _WIN32
-//The quoting CommandLineToArgvW and the C runtime undo
-std::wstring quote_argument(const std::wstring &a)
-{
-    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
-    std::wstring r = L"\"";
-    size_t slashes = 0;
-    for (size_t i = 0; i < a.size(); i++) {
-        if (a[i] == L'\\') { slashes++; continue; }
-        if (a[i] == L'"') r.append(slashes * 2 + 1, L'\\');
-        else r.append(slashes, L'\\');
-        slashes = 0;
-        r += a[i];
-    }
-    r.append(slashes * 2, L'\\');
-    r += L'"';
-    return r;
-}
-#endif
 
 } // namespace
 
@@ -208,12 +143,10 @@ bool VideoRecorder::start(const VideoSettings &s, uint64_t clock_freq, std::stri
     m_audio = nullptr;
     m_audio_rate = 0;
     m_audio_samples = 0;
-    m_process = Process();
-    m_mux = Process();
     m_process_started = false;
     m_aborted = false;
     m_frames_written = 0;
-    if (!s.log_file.empty()) delete_file(s.log_file);
+    if (!s.log_file.empty()) host_remove_file(s.log_file);
     //The size known beforehand: ffmpeg starts here, on the caller's thread.
     //With the first picture it started on the thread of the frame hook, the
     //emulation thread, which the tens of milliseconds of a process start
@@ -307,7 +240,7 @@ bool VideoRecorder::launch(std::string &error)
     }
     a.push_back(m_video_file);
 
-    if (!spawn(a, s.log_file, true, m_process, error)) return false;
+    if (!m_process.start(a, s.log_file, true, error)) return false;
     m_process_started = true;
     return true;
 }
@@ -429,7 +362,7 @@ void VideoRecorder::add_audio(const int16_t * samples, size_t count, unsigned in
     if (m_audio == nullptr) {
         if (m_audio_rate != 0) return;     //It could not be opened
         m_audio_rate = rate;
-        m_audio = open_file(m_audio_file, "wb");
+        m_audio = host_fopen(m_audio_file, "wb");
         if (m_audio == nullptr) return;
         write_wav_header(m_audio, rate, 0);
     }
@@ -457,8 +390,7 @@ void VideoRecorder::abort()
     m_queue.clear();
     m_queued_bytes = 0;
     //The worker sees a broken pipe or the exit code and stops there
-    kill_process(m_process);
-    kill_process(m_mux);
+    m_process.terminate();
 }
 
 std::string VideoRecorder::message()
@@ -478,7 +410,7 @@ void VideoRecorder::fail(const std::string &why)
 std::string VideoRecorder::log_tail()
 {
     if (m_settings.log_file.empty()) return std::string();
-    FILE * f = open_file(m_settings.log_file, "rb");
+    FILE * f = host_fopen(m_settings.log_file, "rb");
     if (f == nullptr) return std::string();
     std::string text;
     char buf[4096];
@@ -513,7 +445,7 @@ void VideoRecorder::worker()
             continue;
         }
         for (uint64_t i = 0; i < f.count && !broken; i++) {
-            if (write_input(m_process, f.pixels->data(), f.pixels->size())) m_frames_written++;
+            if (m_process.write_input(f.pixels->data(), f.pixels->size())) m_frames_written++;
             else broken = true;
         }
         {
@@ -543,7 +475,7 @@ void VideoRecorder::finish()
     const bool with_audio = m_audio_samples > 0;
 
     if (!m_process_started) {
-        if (with_audio) delete_file(m_audio_file);
+        if (with_audio) host_remove_file(m_audio_file);
         fail(m_message.empty() ? "No picture was recorded" : m_message);
         return;
     }
@@ -556,22 +488,21 @@ void VideoRecorder::finish()
     const std::string left = "The video was not finished. Left on disk: " + m_video_file
                              + (with_audio ? ", " + m_audio_file : std::string());
 
-    close_input(m_process);
-    const int code = wait_exit(m_process);
+    const int code = m_process.wait_exit();
     if (aborted()) {
         fail(left);
         return;
     }
     if (code != 0) {
-        if (with_audio) delete_file(m_audio_file);
-        delete_file(m_video_file);
+        if (with_audio) host_remove_file(m_audio_file);
+        host_remove_file(m_video_file);
         const std::string tail = log_tail();
         fail(tail.empty() ? "ffmpeg exited with code " + std::to_string(code) : tail);
         return;
     }
 
     if (!with_audio) {
-        if (!move_file(m_video_file, m_settings.file)) {
+        if (!host_move_file(m_video_file, m_settings.file)) {
             fail("Unable to write " + m_settings.file);
             return;
         }
@@ -600,234 +531,29 @@ void VideoRecorder::finish()
         }
         a.push_back(m_settings.file);
 
-        Process mux;
         std::string error;
         int mux_code = -1;
-        if (spawn(a, m_settings.log_file, false, mux, error)) {
-            {
-                compat_lock_guard lock(m_mutex);
-                m_mux = mux;
-                if (m_aborted) kill_process(m_mux);
-            }
-            mux_code = wait_exit(m_mux);
+        if (m_process.start(a, m_settings.log_file, false, error)) {
+            // An abort between the two runs may have found no child to kill.
+            if (aborted()) m_process.terminate();
+            mux_code = m_process.wait_exit();
         }
         if (aborted()) {
             fail(left);
             return;
         }
-        delete_file(m_audio_file);
+        host_remove_file(m_audio_file);
         if (mux_code != 0) {
             //The picture is there: better a video without sound than nothing
             const std::string tail = error.empty() ? log_tail() : error;
-            move_file(m_video_file, m_settings.file);
+            host_move_file(m_video_file, m_settings.file);
             fail("The sound was not added: " + tail);
             return;
         }
-        delete_file(m_video_file);
+        host_remove_file(m_video_file);
     }
 
     compat_lock_guard lock(m_mutex);
     m_message = m_settings.file;
     m_state = DONE;
 }
-
-// --- The ffmpeg process ---
-
-#if defined(__EMSCRIPTEN__)
-
-bool VideoRecorder::spawn(const std::vector<std::string> &, const std::string &, bool, Process &, std::string &error)
-{
-    error = "Video recording is not available here";
-    return false;
-}
-bool VideoRecorder::write_input(Process &, const uint8_t *, size_t) { return false; }
-void VideoRecorder::close_input(Process &) {}
-int VideoRecorder::wait_exit(Process &) { return -1; }
-void VideoRecorder::kill_process(Process &) {}
-
-#elif defined(_WIN32)
-
-bool VideoRecorder::spawn(const std::vector<std::string> &args, const std::string &log, bool with_input, Process &p, std::string &error)
-{
-    SECURITY_ATTRIBUTES sa;
-    sa.nLength = sizeof(sa);
-    sa.lpSecurityDescriptor = nullptr;
-    sa.bInheritHandle = TRUE;
-
-    HANDLE in_read = nullptr, in_write = nullptr;
-    if (with_input) {
-        if (!CreatePipe(&in_read, &in_write, &sa, 1 << 20)) {
-            error = "Unable to create a pipe for ffmpeg";
-            return false;
-        }
-        SetHandleInformation(in_write, HANDLE_FLAG_INHERIT, 0);
-    } else {
-        in_read = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-    }
-    HANDLE out = INVALID_HANDLE_VALUE;
-    if (!log.empty()) {
-        out = CreateFileW(dsk_tools::utf8_to_wide(log).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                          &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    }
-    if (out == INVALID_HANDLE_VALUE)
-        out = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-
-    std::wstring cmd;
-    for (size_t i = 0; i < args.size(); i++) {
-        if (i) cmd += L' ';
-        cmd += quote_argument(dsk_tools::utf8_to_wide(args[i]));
-    }
-
-    STARTUPINFOW si;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = in_read;
-    si.hStdOutput = out;
-    si.hStdError = out;
-    PROCESS_INFORMATION pi;
-    ZeroMemory(&pi, sizeof(pi));
-
-    //No console window: the emulator is a windowed program, and a console
-    //program started from it would get one of its own
-    const BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                                   nullptr, nullptr, &si, &pi);
-    if (in_read) CloseHandle(in_read);
-    if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
-    if (!ok) {
-        if (in_write) CloseHandle(in_write);
-        error = "Unable to start " + args[0];
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    p.process = pi.hProcess;
-    p.input = in_write;
-    return true;
-}
-
-bool VideoRecorder::write_input(Process &p, const uint8_t * data, size_t size)
-{
-    if (p.input == nullptr) return false;
-    while (size > 0) {
-        DWORD written = 0;
-        const DWORD part = (DWORD)std::min<size_t>(size, 1u << 24);
-        if (!WriteFile((HANDLE)p.input, data, part, &written, nullptr) || written == 0) return false;
-        data += written;
-        size -= written;
-    }
-    return true;
-}
-
-void VideoRecorder::close_input(Process &p)
-{
-    if (p.input != nullptr) {
-        CloseHandle((HANDLE)p.input);
-        p.input = nullptr;
-    }
-}
-
-int VideoRecorder::wait_exit(Process &p)
-{
-    close_input(p);
-    if (p.process == nullptr) return -1;
-    WaitForSingleObject((HANDLE)p.process, INFINITE);
-    DWORD code = (DWORD)-1;
-    GetExitCodeProcess((HANDLE)p.process, &code);
-    compat_lock_guard lock(m_mutex);
-    CloseHandle((HANDLE)p.process);
-    p.process = nullptr;
-    return (int)code;
-}
-
-//Under the lock
-void VideoRecorder::kill_process(Process &p)
-{
-    if (p.process != nullptr) TerminateProcess((HANDLE)p.process, 1);
-}
-
-#else
-
-bool VideoRecorder::spawn(const std::vector<std::string> &args, const std::string &log, bool with_input, Process &p, std::string &error)
-{
-    //A write into the pipe of an ffmpeg that has quit must fail, not kill
-    //the emulator
-    signal(SIGPIPE, SIG_IGN);
-
-    int fds[2] = {-1, -1};
-    if (with_input && pipe(fds) != 0) {
-        error = "Unable to create a pipe for ffmpeg";
-        return false;
-    }
-    std::vector<char*> argv;
-    for (size_t i = 0; i < args.size(); i++) argv.push_back(const_cast<char*>(args[i].c_str()));
-    argv.push_back(nullptr);
-
-    const pid_t pid = fork();
-    if (pid < 0) {
-        if (with_input) { close(fds[0]); close(fds[1]); }
-        error = "Unable to start " + args[0];
-        return false;
-    }
-    if (pid == 0) {
-        int in = with_input ? fds[0] : open("/dev/null", O_RDONLY);
-        if (in >= 0) dup2(in, 0);
-        int out = log.empty() ? -1 : open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (out < 0) out = open("/dev/null", O_WRONLY);
-        if (out >= 0) { dup2(out, 1); dup2(out, 2); }
-        if (with_input) close(fds[1]);
-        execvp(argv[0], argv.data());
-        _exit(127);
-    }
-    if (with_input) {
-        close(fds[0]);
-        fcntl(fds[1], F_SETFD, FD_CLOEXEC);
-    }
-    p.pid = pid;
-    p.input = with_input ? fds[1] : -1;
-    return true;
-}
-
-bool VideoRecorder::write_input(Process &p, const uint8_t * data, size_t size)
-{
-    if (p.input < 0) return false;
-    while (size > 0) {
-        const ssize_t n = write(p.input, data, size);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        data += n;
-        size -= (size_t)n;
-    }
-    return true;
-}
-
-void VideoRecorder::close_input(Process &p)
-{
-    if (p.input >= 0) {
-        close(p.input);
-        p.input = -1;
-    }
-}
-
-int VideoRecorder::wait_exit(Process &p)
-{
-    close_input(p);
-    if (p.pid <= 0) return -1;
-    //Waited for without reaping: until the pid is let go under the lock it
-    //cannot be reused, and abort() kills nothing else
-    siginfo_t info;
-    memset(&info, 0, sizeof(info));
-    while (waitid(P_PID, (id_t)p.pid, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
-    compat_lock_guard lock(m_mutex);
-    int status = 0;
-    while (waitpid(p.pid, &status, 0) < 0 && errno == EINTR) {}
-    p.pid = -1;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
-//Under the lock
-void VideoRecorder::kill_process(Process &p)
-{
-    if (p.pid > 0) kill(p.pid, SIGKILL);
-}
-
-#endif

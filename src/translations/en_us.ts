@@ -2143,7 +2143,7 @@
 <context>
     <name>HostSerialPort</name>
     <message>
-        <location filename="../emulator/host_serial.cpp" line="+65"/>
+        <location filename="../platform/host_serial.cpp" line="+65"/>
         <location line="+110"/>
         <source>Cannot open the serial port</source>
         <translation type="unfinished"></translation>

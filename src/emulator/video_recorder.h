@@ -34,6 +34,7 @@
 #include <cstdio>
 
 #include "thread_compat.h"
+#include "platform/encoder_process.h"
 
 enum VideoCodec {
     VIDEO_CODEC_ZMBV = 0,
@@ -110,16 +111,6 @@ private:
         uint64_t count;
     };
 
-    struct Process {
-#ifdef _WIN32
-        void * process = nullptr;
-        void * input = nullptr;
-#else
-        int pid = -1;
-        int input = -1;
-#endif
-    };
-
     VideoSettings m_settings;
     uint64_t m_clock_freq = 0;
     std::atomic<int> m_state;
@@ -139,8 +130,7 @@ private:
     FILE * m_audio = nullptr;
     unsigned int m_audio_rate = 0;
     uint64_t m_audio_samples = 0;
-    Process m_process;
-    Process m_mux;                              // The run that adds the sound
+    EncoderProcess m_process;                   // Encoder, then muxer
     bool m_process_started = false;
     bool m_aborted = false;
 
@@ -160,12 +150,4 @@ private:
     void queue_last(uint64_t count);
     std::shared_ptr<std::vector<uint8_t> > make_picture(const uint8_t * rgba, unsigned int w, unsigned int h, bool bottom_up);
     std::string log_tail();
-
-    static bool spawn(const std::vector<std::string> &args, const std::string &log, bool with_input, Process &p, std::string &error);
-    static bool write_input(Process &p, const uint8_t * data, size_t size);
-    static void close_input(Process &p);
-    //Waits for the process; the handle is let go under the lock, abort() may
-    //be killing it from another thread
-    int wait_exit(Process &p);
-    static void kill_process(Process &p);
 };

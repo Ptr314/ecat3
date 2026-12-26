@@ -46,6 +46,39 @@ Devices expose themselves to scripts through `get_device_fields()` / `get_field(
 - CPU tests: `src/tests/*.asm` and the `slow-*` scripts that run them (6502 functional test, zexall, Orion memory test)
 - Debug configurations (`debug = 1` in the `system` section) are hidden from the machine chooser unless `show_debug_versions=1` in the ini, and `src/wasm/package_machines.py` keeps them and their ROMs out of the web build entirely
 
+## Проверка аудиодрайвера
+
+Скопируйте [work-bk-0011m-ay.ecat](../../tests/scripts/work-bk-0011m-ay.ecat) в каталог
+проб. Перед `EXIT` добавьте команды ниже. Запустите из `deploy/` с настройками
+`.ecat.ini`, ключами `--speed 1 --script <путь к копии>` и таймаутом 30 с.
+Сравните оконную сборку и headless с включённым звуком.
+
+~~~text
+LOGDEFS _16,_10
+LOG sound.active
+COMMAND sound.record("tone.wav")
+WAIT _250
+COMMAND sound.sample_rate(_44100)
+LOG sound.sample_rate
+COMMAND sound.record()
+COMMAND sound.sample_rate(_44100)
+WAIT _500
+LOG sound.active
+LOG sound.sample_rate
+COMMAND sound.sample_rate()
+WAIT _500
+LOG sound.active
+LOG sound.sample_rate
+~~~
+
+На работающем выходе `active` трижды равен 1. Во время записи частота остаётся
+22050 Гц, после повторной команды меняется на 44100 Гц, затем возвращается к 22050 Гц.
+Сверьте WAV побайтно между сборками. При `--no-sound` выход закрыт, запись идёт
+на 44100 Гц. Для оценки задержки до записи снимайте `sound.buffered`, `sound.target`,
+`sound.underruns` и `sound.overflows` раз в секунду после прогрева. Сравнивайте
+приращения при непрерывном воспроизведении отдельно от запуска и смены частоты.
+Эти счётчики зависят от нагрузки на хост и в эталоны не входят.
+
 ## Debugging
 
 - **`LOG cpu.history(_40)` answers "how did it get here"** on the 1801 processors: the last 256 executed addresses, oldest first. Combined with `COMMAND cpu.breakpoint(addr)` at the crash address it finds a wild jump in one run; that is how the УК-НЦ plane index bug (176640 halved into a processor address, corrupting one word of a loaded program) was traced

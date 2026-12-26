@@ -32,6 +32,9 @@ std::vector<HostDirEntry> host_dir_list(const std::string &dir);
 // What a path is, without following a link at its end; false if it is not there
 bool host_stat(const std::string &path, HostDirEntry &out);
 
+// Test without opening the file. An image can be open for writing elsewhere.
+bool host_file_present(const std::string &path);
+
 // The full path of an existing one ("" if it is not there), with / separators
 std::string host_absolute(const std::string &path);
 
@@ -39,5 +42,18 @@ std::string host_absolute(const std::string &path);
 // (on Windows _wfsopen with no sharing denied, as the disk images do)
 std::FILE * host_fopen(const std::string &path, const char * mode);
 
+// Remove a file or move it over an existing destination.
+void host_remove_file(const std::string &path);
+bool host_move_file(const std::string &from, const std::string &to);
+
 // A new directory (its parent must be there); false if it could not be made
 bool host_mkdir(const std::string &path);
+
+// Create missing directories along a path, including its last component.
+void host_make_dirs(const std::string &path);
+
+// Refresh the modification time of a file or directory.
+void host_touch(const std::string &path);
+
+// Best effort. Remove a single file, empty directory or link, never its target.
+void host_remove_entry(const std::string &dir, const HostDirEntry &entry);

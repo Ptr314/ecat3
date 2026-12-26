@@ -17,6 +17,8 @@ WriteResult write_file_checked(const std::string &path, const void *data, size_t
 // A pre-sized string on its own is no evidence that all bytes arrived.
 bool read_file_exact(const std::string &path, long long size, std::string &data);
 
+bool file_matches(const std::string &path, const void *data, size_t size);
+
 // Stage beside the destination so replacement needs only one rename.
 // Never truncate a previous snapshot, even on a short write or close error.
 class StagedFile

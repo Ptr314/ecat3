@@ -31,6 +31,7 @@
 #include "emulator/disasm_buffer.h"
 #include "emulator/audio/rate_match.h"
 #include "emulator/devices/common/sound.h"
+#include "platform/audio_driver.h"
 #include "headless/renderer_null.h"
 // Use the full path to the private dsk_tools utilities.
 // With a short quoted include MSVC also searches the including files
@@ -1000,6 +1001,81 @@ bool check_disassembly(const std::string &data_path, std::string &message)
     return true;
 }
 
+// Run this executable as the encoder. Check the input pipe through EOF,
+// then either report an error or let the recorder launch its second pass.
+int test_encoder(const std::vector<std::string> &args)
+{
+    if (std::find(args.begin(), args.end(), "pipe:0") == args.end()) {
+        // The second pass has no pipe. Stay alive until abort(), with a
+        // deadline so a missed termination cannot leave a child behind.
+        if (std::cin.get() != EOF) return 2;
+        std::cerr << "mux ready" << std::endl;
+        compat_event timeout;
+        timeout.wait_ms(15000);
+        return 3;
+    }
+    char pixels[9];
+    std::cin.read(pixels, sizeof(pixels));
+    if (std::cin.gcount() != 8 || std::memcmp(pixels, "RGBARGBA", 8)) return 4;
+    if (fs::u8path(args.back()).filename() == "error.video.mp4") {
+        std::cerr << "encoder error" << std::endl;
+        return 5;
+    }
+    return 0;
+}
+
+bool check_video_process(const std::string &exe)
+{
+    const fs::path dir = fs::temp_directory_path() / fs::u8path("ecat3 видео " + std::to_string(compat_now_ms()));
+    std::error_code ec;
+    if (!fs::create_directory(dir, ec)) return false;
+    const fs::path log = dir / "encoder.log";
+    VideoSettings s;
+    s.ffmpeg = exe;
+    s.log_file = log.generic_u8string();
+    auto record = [&](VideoRecorder &recorder, bool mux) {
+        s.file = (dir / (mux ? "mux.mp4" : "error.mp4")).generic_u8string();
+        std::string error;
+        if (!recorder.start(s, 1000, error)) return false;
+        recorder.set_start(0);
+        const uint8_t pixel[] = {'R', 'G', 'B', 'A'};
+        recorder.set_frame(pixel, 1, 1);
+        if (mux) {
+            const int16_t sample = 0;
+            recorder.add_audio(&sample, 1, 44100);
+        }
+        recorder.stop(20); // Frames at 0 and 20 ms
+        const uint64_t deadline = compat_now_ms() + 10000;
+        bool aborted = false;
+        while (recorder.state() == VideoRecorder::FINISHING && compat_now_ms() < deadline) {
+            if (mux && !aborted && fs::file_size(log, ec) > 0 && !ec) {
+                std::string line;
+                std::ifstream input(log);
+                if (std::getline(input, line) && line == "mux ready") {
+                    recorder.abort();
+                    aborted = true;
+                }
+            }
+            compat_yield();
+        }
+        if (recorder.state() != VideoRecorder::FAILED || recorder.frames() != 2) return false;
+        if (!mux) return recorder.message() == "encoder error";
+        return aborted && recorder.message().find("Left on disk") != std::string::npos
+            && fs::file_size(dir / "mux.audio.wav", ec) == 46;
+    };
+    bool ok;
+    {
+        VideoRecorder recorder;
+        ok = record(recorder, true) && record(recorder, false);
+        if (!ok) {
+            recorder.abort();
+            std::cout << "FAIL encoder: " << recorder.message() << std::endl;
+        }
+    }
+    fs::remove_all(dir, ec);
+    return ok && !ec;
+}
+
 // A torn read at the carry could move a recording ahead by 2^32 cycles.
 // Even on hosts where plain 64-bit accesses happen to be indivisible,
 // concurrent access needs the C++ atomic guarantee.
@@ -1169,6 +1245,31 @@ bool check_instruction_clock(const std::string &work_path, const std::string &da
                     "step5 A5 B5 C5 D5 E2 F5 G5 H5 I5 bus8 ";
 }
 
+// Check the requested period before the host can negotiate a different one.
+// The console targets use the desktop default of 10 ms.
+bool check_audio_period()
+{
+    struct Period { unsigned rate; int ms; unsigned native_frames, sdl_frames; };
+    const Period cases[] = {
+        {22050,   0,  220,  256},  // default
+        {44100,   1,  441,  512},  // out of range on either side
+        {48000, 201,  480,  512},
+        { 8000,   2,   32,   64},  // minimum
+        {32000,   8,  256,  256},  // already a power of two
+        {44100,   8,  352,  512},  // same setting after a rate change
+        {22050, 200, 4410, 8192}
+    };
+    for (const Period &p : cases) {
+#ifdef USE_SDL_AUDIO
+        const unsigned expected = p.sdl_frames;
+#else
+        const unsigned expected = p.native_frames;
+#endif
+        if (AudioDriver::period_samples(p.rate, p.ms) != expected) return false;
+    }
+    return true;
+}
+
 // Video capture takes samples even when playback is closed and muted.
 // Compare constant-level intervals with a reference clocked tick by tick.
 bool check_partial_samples()
@@ -1249,7 +1350,7 @@ bool check_mute_thread(const std::string &work_path, const std::string &data_pat
     return !probe->value && probe->writer == probe->owner && probe->owner != std::this_thread::get_id();
 }
 
-int run_selftest(const std::string &work_path, const std::string &data_path)
+int run_selftest(const std::string &work_path, const std::string &data_path, const std::string &exe)
 {
     std::vector<std::string> files;
     std::error_code ec;
@@ -1328,9 +1429,17 @@ int run_selftest(const std::string &work_path, const std::string &data_path)
     if (!instruction_ok) failed++;
     std::cout << "instruction clock: " << (instruction_ok ? "ok" : "FAILED") << std::endl;
 
+    const bool process_ok = check_video_process(exe);
+    if (!process_ok) failed++;
+    std::cout << "video encoder process: " << (process_ok ? "ok" : "FAILED") << std::endl;
+
     const bool repaint_ok = check_late_repaint(work_path, data_path);
     if (!repaint_ok) failed++;
     std::cout << "repaint after video stop: " << (repaint_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool period_ok = check_audio_period();
+    if (!period_ok) failed++;
+    std::cout << "audio device period: " << (period_ok ? "ok" : "FAILED") << std::endl;
 
     const bool samples_ok = check_partial_samples();
     if (!samples_ok) failed++;
@@ -1353,6 +1462,10 @@ int run_selftest(const std::string &work_path, const std::string &data_path)
 int main(int argc, char *argv[])
 {
     const auto args = utf8_arguments(argc, argv);
+    if (args.size() > 2 && args[1] == "-hide_banner" && args[2] == "-nostdin")
+        return test_encoder(args);
+    const auto program = fs::u8path(args[0]);
+    const auto exe = program.has_parent_path() ? fs::absolute(program).u8string() : args[0];
     if (args.size() == 3 && args[1] == "--workdir")
     {
         std::error_code ec;
@@ -1371,5 +1484,5 @@ int main(int argc, char *argv[])
     }
 
     const std::string root = fs::current_path().generic_u8string();
-    return run_selftest(root + "/computers/", root + "/data/");
+    return run_selftest(root + "/computers/", root + "/data/", exe);
 }

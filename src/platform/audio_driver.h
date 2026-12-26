@@ -6,17 +6,27 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 
 typedef void (*AudioCallback)(void* userdata, uint8_t* stream, int len);
 
 class AudioDriver {
 public:
+    // Opens a stopped device. Start it once the caller has sized its buffer
+    // for the actual sample rate and period.
+    static std::unique_ptr<AudioDriver> create(unsigned int rate, int channels, int period_ms,
+                                               AudioCallback callback, void* userdata);
+    static unsigned int period_samples(unsigned int rate, int period_ms);
+    static bool can_reopen();
+
     virtual ~AudioDriver() {}
-    virtual bool open(int sampleRate, int channels, int bufferSamples,
-                      AudioCallback callback, void* userdata) = 0;
     virtual int  getObtainedSampleRate() const = 0;
     virtual int  getObtainedBufferSamples() const = 0;
     virtual void start() = 0;
     virtual void stop() = 0;
     virtual void close() = 0;
+
+protected:
+    virtual bool open(int sampleRate, int channels, int bufferSamples,
+                      AudioCallback callback, void* userdata) = 0;
 };

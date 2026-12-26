@@ -9,7 +9,7 @@
 #include <ctime>
 
 #include "azbk_sdcard.h"
-#include "emulator/host_dir.h"
+#include "platform/host_dir.h"
 #include "emulator/state.h"
 #include "emulator/utils.h"
 #include "dsk_tools/core.h"

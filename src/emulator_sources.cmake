@@ -4,17 +4,18 @@
 # hand-kept copies this replaced let a file reach the desktop and break the web
 # build only.
 #
-# Defines ECAT_CORE_SOURCES, absolute paths. Reads EXTERNAL_Z80 (unset = the
-# built-in Z80 core). A source that needs a library of one build only (Qt, SDL)
-# compiles to nothing without it, like audio_driver_sdl.cpp without
-# USE_SDL_AUDIO.
+# Defines ECAT_CORE_SOURCES, absolute paths. With EXTERNAL_Z80 and USE_SDL_AUDIO
+# unset the browser gets the built-in Z80 and miniaudio.
 
 set(ECAT_CORE_SOURCES
     emulator/config.cpp emulator/config.h
     emulator/config_ext.cpp emulator/config_ext.h
+    platform/encoder_process.cpp platform/encoder_process.h
+    platform/host_dir.cpp platform/host_dir.h
+    platform/host_serial.cpp platform/host_serial.h
+    platform/host_system.cpp platform/host_system.h
     platform/checked_file.cpp platform/checked_file.h
     emulator/cache.cpp emulator/cache.h
-    emulator/host_dir.cpp emulator/host_dir.h
     emulator/video_recorder.cpp emulator/video_recorder.h
     emulator/config_fields.cpp emulator/config_fields.h
     emulator/state.cpp emulator/state.h
@@ -87,7 +88,6 @@ set(ECAT_CORE_SOURCES
     emulator/devices/common/k1801vp1_033.h emulator/devices/common/k1801vp1_033.cpp
     emulator/devices/common/printer.h emulator/devices/common/printer.cpp
     emulator/devices/common/virq_line.h
-    emulator/host_serial.h emulator/host_serial.cpp
     emulator/devices/common/serial_line.h emulator/devices/common/serial_line.cpp
     emulator/devices/common/clock_feed.h emulator/devices/common/i8253_clock.cpp
     emulator/devices/common/i8279.h emulator/devices/common/i8279.cpp
@@ -176,10 +176,8 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/bk_timer.h emulator/devices/specific/bk_timer.cpp
     emulator/devices/specific/bk_fdc.h emulator/devices/specific/bk_fdc.cpp
 
-    emulator/audio/audio_driver.h
     emulator/audio/rate_match.h
-    emulator/audio/audio_driver_miniaudio.h emulator/audio/audio_driver_miniaudio.cpp
-    emulator/audio/audio_driver_sdl.h emulator/audio/audio_driver_sdl.cpp
+    platform/audio_driver.h platform/audio_driver.cpp
 
     libs/crc16.h libs/crc16.cpp
     libs/lodepng/lodepng.cpp libs/lodepng/lodepng.h
@@ -188,10 +186,18 @@ set(ECAT_CORE_SOURCES
     libs/zip_reader.h libs/zip_reader.cpp
     libs/zip_writer.h libs/zip_writer.cpp
     libs/audio_filters.h
-    libs/miniaudio/miniaudio.c
 
     libs/ini_wrapper.h libs/ini_wrapper.cpp
 )
+
+if(USE_SDL_AUDIO)
+    list(APPEND ECAT_CORE_SOURCES platform/audio_driver_sdl.h platform/audio_driver_sdl.cpp)
+else()
+    list(APPEND ECAT_CORE_SOURCES
+        platform/audio_driver_miniaudio.h platform/audio_driver_miniaudio.cpp
+        libs/miniaudio/miniaudio.c
+    )
+endif()
 
 if(EXTERNAL_Z80)
     list(APPEND ECAT_CORE_SOURCES libs/z80.hpp)
@@ -211,7 +217,7 @@ list(TRANSFORM ECAT_CORE_SOURCES PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
 # left out fails to compile
 set_property(SOURCE
         ${CMAKE_CURRENT_LIST_DIR}/libs/miniaudio/miniaudio.c
-        ${CMAKE_CURRENT_LIST_DIR}/emulator/audio/audio_driver_miniaudio.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/platform/audio_driver_miniaudio.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS
         MA_NO_DECODING MA_NO_ENCODING MA_NO_WAV MA_NO_FLAC MA_NO_MP3
         MA_NO_GENERATION MA_NO_NODE_GRAPH MA_NO_ENGINE MA_NO_RESOURCE_MANAGER

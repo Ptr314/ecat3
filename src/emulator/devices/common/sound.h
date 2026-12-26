@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 #include <vector>
 
 #include "emulator/thread_compat.h"
@@ -107,7 +108,6 @@ private:
     bool m_initialized;
     uint64_t m_clock_freq;
     unsigned int m_counter;
-    unsigned int m_samples_per_buffer;
     unsigned int m_sample_rate;
     // The rate of the configuration (sample_rate, 22050 when it says nothing)
     // and the one the window forces on every machine ([Sound] rate of the ini,
@@ -115,12 +115,11 @@ private:
     unsigned int m_config_rate = 22050;
     unsigned int m_forced_rate = 0;
     // [Sound] period of the ini, ms: the period of the device at any rate
-    int m_period_ms = 10;
-    unsigned int period_samples(unsigned int rate) const;
+    int m_period_ms = 0;
     // The rate a sample path without an audio device is set up at: a WAV of
     // record under --no-sound, the sound of a video
     unsigned int capture_rate() const { return m_forced_rate ? m_forced_rate : 44100; }
-    AudioDriver * m_audio_driver;
+    std::unique_ptr<AudioDriver> m_audio_driver;
     uint64_t m_counts_per_sample;
 
     // Data buffer

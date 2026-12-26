@@ -8,20 +8,12 @@
 // where it finds emulator/utils.h. Pull in the real one explicitly.
 #include "libs/dsk_tools/src/utils.h"
 #include "host_helpers.h"
+#include "platform/host_dir.h"
+#include "platform/host_system.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
-
-#ifdef _WIN32
-    #ifndef NOMINMAX
-        #define NOMINMAX
-    #endif
-    #include <windows.h>
-#else
-    #include <pthread.h>
-    #include <sched.h>
-#endif
 
 #include "globals.h"
 
@@ -110,7 +102,6 @@
 #include "emulator/devices/specific/azbk_sound.h"
 #include "emulator/devices/specific/azbk_disk.h"
 #include "emulator/devices/specific/azbk_sdcard.h"
-#include "emulator/host_dir.h"
 #include "emulator/devices/common/hdd_unit.h"
 #include "emulator/devices/specific/a16m.h"
 #include "emulator/devices/specific/uknc_timer.h"
@@ -1216,7 +1207,7 @@ void Emulator::run()
             }
             CallsGuard calls_guard(this);
 
-            setThreadPriority(true);
+            host_raise_thread_priority();
 
             //One domain per processor, master first. load_devices_config() has
             //already put them in that order
@@ -1421,14 +1412,7 @@ void Emulator::run()
 #else
         renderThread = std::thread([this]() {
 #endif
-#ifdef _WIN32
-            //The default timer of Windows ticks every 15.6 ms, and a sleep ends
-            //on a tick: 20 ms became 31, and the screen ran at 31 frames a
-            //second instead of 50 (measured). A 1 ms period for as long as the
-            //render thread lives - the emulation thread spins anyway, so the
-            //power this costs is already being spent
-            timeBeginPeriod(1);
-#endif
+            HostTimerResolution timer_resolution;
             //A display that reports the end of its frames (frame_complete():
             //the БК, the УК-НЦ, the Агат, the ВГ75 machines) is shown as soon
             //as a frame is whole. A free 50 Hz tick against the machine's own
@@ -1521,9 +1505,6 @@ void Emulator::run()
                 if (wait_us <= 0) continue;
                 m_frame_event.wait_ms(static_cast<unsigned int>((wait_us + 999) / 1000));
             }
-#ifdef _WIN32
-            timeEndPeriod(1);
-#endif
         });
     }
 }
@@ -1859,8 +1840,6 @@ void Emulator::timer_proc(uint64_t time_ticks)
 {
     //TODO: Other timer stuff?
 
-    // SDL_Event ev;
-
     if (!busy && !domains.empty())
     {
         busy = true;
@@ -1869,11 +1848,6 @@ void Emulator::timer_proc(uint64_t time_ticks)
         //position has already been rebased by the "-= target" at the end of
         //the previous pass, so the machine is as consistent as it ever gets
         store_state();
-
-        // while (SDL_PollEvent(&ev))
-        // {
-        //     qDebug() << ev.type;
-        // }
 
         //The slice arrives in the master's cycles; every domain is carried in
         //the common normalised time instead, so that processors of different
@@ -2790,32 +2764,6 @@ int Emulator::get_filtering()
 {
     return screen_filtering;
 }
-
-void Emulator::setThreadPriority(bool timeCritical) {
-#ifdef _WIN32
-    HANDLE thread = GetCurrentThread();
-    if (timeCritical) {
-        SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
-    } else {
-        SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST);
-    }
-#else
-    pthread_t thread = pthread_self();
-    struct sched_param param;
-    int policy;
-
-    pthread_getschedparam(thread, &policy, &param);
-
-    if (timeCritical) {
-        param.sched_priority = sched_get_priority_max(SCHED_FIFO);
-        pthread_setschedparam(thread, SCHED_FIFO, &param);
-    } else {
-        param.sched_priority = sched_get_priority_max(SCHED_OTHER) - 1;
-        pthread_setschedparam(thread, SCHED_OTHER, &param);
-    }
-#endif
-}
-
 
 void Emulator::register_devices()
 {

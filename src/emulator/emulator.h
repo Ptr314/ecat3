@@ -16,10 +16,6 @@
 
 #include "thread_compat.h"
 
-#ifdef RENDERER_SDL2
-    #include <SDL.h>
-#endif
-
 #include "core.h"
 #include "config_ext.h"
 #include "emulator/devices/common/keyboard.h"
@@ -144,7 +140,6 @@ private:
     std::thread emulationThread;
     std::thread renderThread;
 #endif
-    void setThreadPriority(bool timeCritical);
     std::atomic<bool> m_ready;
 
     std::unique_ptr<ScriptEngine> script;

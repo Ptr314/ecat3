@@ -12,33 +12,10 @@
 #include <sstream>
 #include <stdexcept>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/stat.h>
-#endif
-
 #include "utils.h"
 #include "dsk_tools/core.h"
-
-// Есть ли такой файл. Не открывая его: dsk_tools::file_exists() открывает
-// поток на чтение, а на Windows такое открытие не разделяет файл с тем, кто
-// держит его открытым на запись. Образ винчестера, открытый одним
-// процессом, другой тогда «не находил» - так падал параллельный прогон тестов
-static bool file_present(const std::string &path)
-{
-#ifdef _WIN32
-    const int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
-    if (n <= 0) return false;
-    std::wstring w((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
-    const DWORD attr = GetFileAttributesW(w.c_str());
-    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
-#else
-    struct stat st;
-    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-#endif
-}
+#include "platform/host_dir.h"
+#include "platform/host_system.h"
 
 std::vector<std::string> split_string(const std::string &s, char delimiter, bool skip_empty)
 {
@@ -320,12 +297,7 @@ bool is_absolute_path(const std::string &path)
 
 std::string default_user_ext_path(const std::string &root)
 {
-#ifdef _WIN32
-    std::string base = root;
-#else
-    const char * home = getenv("HOME");
-    std::string base = home != nullptr ? std::string(home) : root;
-#endif
+    std::string base = host_user_directory(root);
     if (!base.empty() && base[base.size() - 1] != '/' && base[base.size() - 1] != '\\') base += "/";
     return base + "ecat-exts/";
 }
@@ -351,12 +323,12 @@ std::string find_file_location(SystemData * sd, const std::string &file_name)
         // Inline data of a configuration is unpacked into the cache and
         // referenced by its full name
         if (is_absolute_path(file_name))
-            return file_present(file_name) ? file_name : "";
+            return host_file_present(file_name) ? file_name : "";
 
         if (sd->state_files_only)
         {
             file = sd->ext_path + file_name;
-            return file_present(file) ? file : "";
+            return host_file_present(file) ? file : "";
         }
 
         // A script sets script_path while running, so files referenced by
@@ -364,7 +336,7 @@ std::string find_file_location(SystemData * sd, const std::string &file_name)
         if (!sd->script_path.empty())
         {
             file = sd->script_path + file_name;
-            if (file_present(file)) return file;
+            if (host_file_present(file)) return file;
         }
 
         // A configuration extension brings its own files, which take
@@ -372,23 +344,23 @@ std::string find_file_location(SystemData * sd, const std::string &file_name)
         if (!sd->ext_path.empty())
         {
             file = sd->ext_path + file_name;
-            if (file_present(file)) return file;
+            if (host_file_present(file)) return file;
         }
 
         file = system_path + file_name;
-        if (file_present(file)) return file;
+        if (host_file_present(file)) return file;
 
         file = system_path + "files/" + file_name;
-        if (file_present(file)) return file;
+        if (host_file_present(file)) return file;
 
         file = software_path + file_name;
-        if (file_present(file)) return file;
+        if (host_file_present(file)) return file;
 
         file = software_path + dir + "/" + file_name;
-        if (file_present(file)) return file;
+        if (host_file_present(file)) return file;
 
         file = data_path + file_name;
-        if (file_present(file)) return file;
+        if (host_file_present(file)) return file;
     }
     return "";
 }
@@ -439,12 +411,7 @@ void use_host_lock_keys(bool on)
 
 bool checkCapsLock()
 {
-    if (!g_host_lock_keys) return false;
-#ifdef _WIN32
-    return GetKeyState(VK_CAPITAL) == 1;
-#else
-    return false;
-#endif
+    return g_host_lock_keys && host_caps_lock();
 }
 
 

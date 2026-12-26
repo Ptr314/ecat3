@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -273,6 +274,67 @@ mapper:@memory[$F000-$F000] = port
                 self.put("computers/bad.cfg", self.config + "probe : page-mapper {\n"
                          + params + "\n}\nsmall : ram { size = _32k }\n")
                 self.cli("--script", "bad.ecat", error=error)
+
+    def test_cache_lifetime(self):
+        cache = self.root / "ecat3-cache"
+        self.put("computers/test.cfg", self.config)
+        with zipfile.ZipFile(self.machines / "probe.ext.zip", "w") as archive:
+            archive.writestr("probe.ext", """@extends test.cfg
+@version cache
+probe : rom {
+    size = 1
+    image = byte.bin {base64: Wg==}
+}
+""")
+
+        def load():
+            log = self.script("LOG probe.value(0)", "probe.ext.zip")
+            self.assertIn("[probe.value] 90", log)
+
+        load()
+        # Reusing identical data must refresh both the directory and the file.
+        unpacked, = (cache / "ext").iterdir()
+        inline, = (cache / "inline").iterdir()
+        now = time.time()
+        for path in (unpacked, inline):
+            os.utime(path, (now, now - 29 * 86400))
+        load()
+        for path in (unpacked, inline):
+            self.assertGreater(path.stat().st_mtime, now - 86400)
+
+        self.put(cache / "launch/старое/sub/file", b"old")
+        self.put(cache / "launch/new/file", b"keep")
+        expired = (unpacked, inline, cache / "launch/старое")
+        for path in expired:
+            os.utime(path, (now, now - 31 * 86400))
+        self.script("LOG cpu.pc")
+        for path in expired:
+            self.assertFalse(path.exists(), path)
+        self.assertEqual((cache / "launch/new/file").read_bytes(), b"keep")
+
+    def test_cache_directory_link(self):
+        old = self.root / "ecat3-cache/ext/old"
+        old.mkdir(parents=True)
+        self.put("outside/file", b"keep")
+        try:
+            (old / "link").symlink_to(self.root / "outside", target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            # Windows often allows junctions without the symlink privilege.
+            if os.name != "nt" or subprocess.run(
+                    ["cmd", "/d", "/c", "mklink", "/j", r"ecat3-cache\ext\old\link", "outside"],
+                    cwd=self.root, capture_output=True).returncode:
+                self.skipTest(f"Cannot create a directory link: {exc}")
+        self.assertEqual((old / "link/file").read_bytes(), b"keep")
+        os.utime(old, (1_000_000_000, 1_000_000_000))
+        self.script("LOG cpu.pc")
+        self.assertFalse(old.exists())
+        self.assertEqual((self.root / "outside/file").read_bytes(), b"keep")
+
+    def test_host_serial_unavailable(self):
+        self.config += "line : dl11 {\n    port = ecat_missing_port\n}\n"
+        log = self.script("LOG line.port\nLOG line.connected\nCOMMAND line.disconnect()")
+        self.assertIn("[line.port] ecat_missing_port", log)
+        self.assertIn("[line.connected] 0", log)
 
     def test_state_archive(self):
         # A RAM device starts at 5A after reset. Missing bytes after a '*'

@@ -14,10 +14,6 @@
 #include <string>
 #include <vector>
 
-#ifdef RENDERER_SDL2
-    #include <SDL.h>
-#endif
-
 #include "config.h"
 #include "state.h"
 #include "emulator/result.h"

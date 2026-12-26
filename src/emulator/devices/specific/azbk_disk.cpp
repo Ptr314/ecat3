@@ -13,7 +13,6 @@
 #include "azbk.h"
 #include "azbk_vga.h"
 #include "emulator/devices/common/hdd_unit.h"
-#include "emulator/host_dir.h"
 #include "emulator/utils.h"
 #include "dsk_tools/core.h"
 

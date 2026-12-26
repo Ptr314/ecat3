@@ -16,6 +16,7 @@
 #include "libs/zip_reader.h"
 
 #include "emulator/cache.h"
+#include "platform/host_dir.h"
 #include "emulator/config.h"
 #include "emulator/config_ext.h"
 #include "emulator/script/script_parser.h"
@@ -130,9 +131,9 @@ emulator::Result unpack_program(const std::string &file, const std::string &cach
     //finds the program of an older one
     const uint32_t crc = lodepng_crc32(reinterpret_cast<const unsigned char *>(archive.data()), archive.size());
     const std::string dir = cache_path + "launch/" + stem(file) + "-" + hex8(crc) + "/";
-    cache_make_dirs(dir);
+    host_make_dirs(dir);
     //Used now: the cache cleanup goes by the time of this directory
-    cache_touch(dir);
+    host_touch(dir);
     program = dir + base_name(entry.name);
     if (!cache_write(program, bytes.data(), bytes.size()))
         return launch_error(emulator::ErrorCode::FileError, QT_TRANSLATE_NOOP("Script", "Error writing file"), program);
@@ -378,6 +379,6 @@ std::string platform_script_text(const std::string &platform, const std::string 
 std::string platform_script_name(const std::string &cache_path)
 {
     const std::string dir = cache_path + "launch/";
-    cache_make_dirs(dir);
+    host_make_dirs(dir);
     return dir + "platform.ecat";
 }

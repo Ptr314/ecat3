@@ -4,6 +4,8 @@
 // Description: Directories and files of the host by UTF-8 names
 
 #include "host_dir.h"
+#include "checked_file.h"
+#include "dsk_tools/core.h"
 
 #ifdef _WIN32
     #ifndef NOMINMAX
@@ -14,11 +16,12 @@
     #endif
     #include <windows.h>
     #include <share.h>
-    #include "libs/dsk_tools/src/utils.h"
 #else
     #include <cstdlib>
     #include <dirent.h>
     #include <sys/stat.h>
+    #include <unistd.h>
+    #include <utime.h>
 #endif
 
 namespace {
@@ -168,7 +171,7 @@ bool host_stat(const std::string &path, HostDirEntry &out)
     if (lstat(without_separator(path).c_str(), &st) != 0) return false;
     out = HostDirEntry();
     out.link = S_ISLNK(st.st_mode);
-    //What a link points to decides whether the cache removes it as a directory
+    // Report a directory link as both a directory and a link.
     struct stat target;
     const bool dir = out.link ? (stat(path.c_str(), &target) == 0 && S_ISDIR(target.st_mode)) : S_ISDIR(st.st_mode);
     out.dir = dir;
@@ -197,3 +200,74 @@ std::string host_absolute(const std::string &path)
 }
 
 #endif
+
+bool host_file_present(const std::string &path)
+{
+#ifdef _WIN32
+    const DWORD attr = GetFileAttributesW(dsk_tools::utf8_to_wide(path).c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+void host_remove_file(const std::string &path)
+{
+#ifdef _WIN32
+    DeleteFileW(dsk_tools::utf8_to_wide(path).c_str());
+#else
+    unlink(path.c_str());
+#endif
+}
+
+bool host_move_file(const std::string &from, const std::string &to)
+{
+#ifdef _WIN32
+    return MoveFileExW(dsk_tools::utf8_to_wide(from).c_str(), dsk_tools::utf8_to_wide(to).c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0;
+#else
+    return std::rename(from.c_str(), to.c_str()) == 0;
+#endif
+}
+
+void host_remove_entry(const std::string &dir, const HostDirEntry &entry)
+{
+    const std::string path = with_separator(dir) + entry.name;
+#ifdef _WIN32
+    // Directory symlinks and junctions also require RemoveDirectoryW.
+    if (entry.dir) remove_empty_directory(path);
+#else
+    if (entry.dir && !entry.link) remove_empty_directory(path);
+#endif
+    else host_remove_file(path);
+}
+
+void host_touch(const std::string &path)
+{
+#ifdef _WIN32
+    const std::string p = without_separator(path);
+    HANDLE h = CreateFileW(dsk_tools::utf8_to_wide(p).c_str(), FILE_WRITE_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    SetFileTime(h, nullptr, nullptr, &now);
+    CloseHandle(h);
+#else
+    utime(path.c_str(), nullptr);
+#endif
+}
+
+void host_make_dirs(const std::string &path)
+{
+    for (size_t i = 1; i <= path.size(); i++)
+        if (i == path.size() || path[i] == '/' || path[i] == '\\')
+        {
+            const std::string dir = path.substr(0, i);
+            // Skip drive letters. Keep the helper's 0755 mode on POSIX.
+            if (dir.size() == 2 && dir[1] == ':') continue;
+            dsk_tools::utf8_mkdir(dir);
+        }
+}

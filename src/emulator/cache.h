@@ -12,9 +12,6 @@
 // removed. The cache is shared by every running emulator (a parallel test run
 // loads one archive in several processes at once), which is why it goes by
 // age and not by "mine, now that I exit".
-//
-// Plain system calls rather than <filesystem>: the core builds as C++11 on the
-// old toolchains too.
 
 #pragma once
 
@@ -22,17 +19,10 @@
 #include <cstdint>
 #include <string>
 
-//Sets the modification time of a file or a directory to now. A cached entry
-//that is used again is touched, so that the cleanup keeps it
-void cache_touch(const std::string &path);
-
 //Removes from cache_path's ext/, inline/ and launch/ every entry not touched
 //for max_age_days. Quietly: an entry another process holds open stays for the
 //next time, and nothing goes to stderr
 void cache_cleanup(const std::string &cache_path, unsigned int max_age_days);
-
-//Creates every directory along the path that is not there yet
-void cache_make_dirs(const std::string &path);
 
 //Writes a file of the cache. The cache is shared by every running emulator: a
 //parallel test run loads the same archive several times at once. A file that

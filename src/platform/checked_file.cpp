@@ -6,6 +6,7 @@
 #include "checked_file.h"
 
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include "dsk_tools/core.h"
 #include "libs/dsk_tools/src/utils.h"
@@ -59,6 +60,15 @@ bool read_file_exact(const std::string &path, long long size, std::string &data)
     if (file.good()) return true;
     data.clear();
     return false;
+}
+
+bool file_matches(const std::string &path, const void *data, size_t size)
+{
+    const long long length = dsk_tools::utf8_file_size(path);
+    std::string old;
+    return length >= 0 && static_cast<unsigned long long>(length) == size
+        && read_file_exact(path, length, old)
+        && (!size || std::memcmp(old.data(), data, size) == 0);
 }
 
 StagedFile::~StagedFile()

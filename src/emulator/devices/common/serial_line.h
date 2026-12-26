@@ -10,7 +10,7 @@
 #include <string>
 
 #include "emulator/core.h"
-#include "emulator/host_serial.h"
+#include "platform/host_serial.h"
 
 class StateWriter;
 class StateReader;
