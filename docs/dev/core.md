@@ -114,6 +114,29 @@ Two properties of that loop are deliberate and easy to "fix" into a regression:
 - **A bus master stops the CPU with `cpu->hold(cycles)`**: `CPU::hold()` (`core.h`) banks cycles that `execute()` hands straight back to `Emulator::timer_proc()` instead of running an instruction, so emulated time and every clocked device move on while the processor stands still — HOLD/HLDA, and no change to the emulation loop. `i8275` is the only user: it charges four system clocks per ВТ57 cycle, 2340 of them a frame, which is the 26% of a Радио-86РК the screen refresh really costs. `cpu.hold` reports the running total to scripts. Not to be confused with the wd1793 trick below, which does not spend emulated time at all.
 - **Wait states are modelled by running the device forward, not by stalling the CPU**: `wd1793` `sync = <address mask>` marks a data-register copy whose access (Irisha KNGMD port 37) advances the controller state machine until DRQ/INTRQ before returning. Use the same trick for any device whose READY line holds the CPU.
 
+### Параметры развёртки
+
+[RasterDisplay](../../src/emulator/devices/common/raster_display.cpp) вычисляет
+длительность кадра в тактах своего домена. Поле `frame_rate` даёт номинальную
+частоту. Для точной частоты берите отношение частоты домена к `frame_clocks`
+с учётом числа полей. В снимке остаются позиция луча, длина текущей строки
+и накопленный остаток деления.
+
+| Режим | От чего зависит момент события |
+|---|---|
+| `625/50` | На Агате остаток деления тактов кадра распределяется по 625 строкам двух полей (313 и 312). |
+| `vp1-037` | На БК строка длится 64 мкс. Конец синхроимпульса приходится на 68-й из 384 тактов, с округлением вверх до такта процессора и задержкой ещё на один такт. |
+| `pk11` | Строка 0 уже начата при запуске. Событие 2 завершает DMA на границе 512 тактов. |
+| `uknc` | Строка занимает 400 тактов ПП при 6,25 МГц. Контроллер выбирает дескриптор по ходу строки, в том числе при пересечении нескольких строк за команду. |
+| `apple-pal`, `apple-ntsc` | Вариант задаёт `standard` в конфигурации. Строка занимает 65 тактов, выборка на последнем. |
+| `oric` | Выборка на последнем из 64 тактов. В начале кадра ULA выбирает 312 или 264 строки по биту режима. |
+
+Независимый выбор стандарта есть у `apple2-video`. В остальных случаях
+длительность строки, начальная фаза и обработчики событий связаны со схемой
+контроллера. При переносе параметров в конфигурацию одной частоты недостаточно.
+Проверяйте также положение границы палитры на БК, DMA ПК-11/16, дескрипторы
+УК-НЦ и продолжение кадра из снимка.
+
 ## Functional bus observation
 
 The 1801 wrapper optionally resolves `bus_observer` to a `BusObserver` at
@@ -320,6 +343,25 @@ and register writes update EF themselves. Always finish a pending cycle even
 if the last trace entry was consumed at SYNC. See `pk11-reg-mmu-word`.
 
 ## Devices
+
+**Подключение AY**. [AY8910](../../src/emulator/devices/common/ay8910.cpp)
+моделирует регистры, генераторы, порты и циклы BDIR/BC1. В Правце-8Д эти
+линии ведёт VIA (`bus = pins`). У `port` строб `access` общий для слова
+и байта. На БК слово 000370 и следующий байт 370 по адресу 177714 дают
+одинаковый уровень `value`, хотя первое обращение выбирает регистр 7,
+а второе пишет в него 7. Инверсия и срезы линий в конфигурации эту
+разницу не передают.
+
+[AYBoard](../../src/emulator/devices/specific/ay_board.cpp) получает ширину
+обращения от маппера. Он декодирует порт БК, в том числе выбор TurboSound
+и GryphonSound, и порт модуля УК-НЦ. В режиме `direct` младший байт слова
+выбирает регистр, старший пишет данные. Фабрика сохраняет по одному объекту
+`ay8910` на микросхему, поэтому порядок тактирования, ссылки `mix` и имена
+секций снимка остаются прежними. У пары на БК обе секции сохраняют
+`selected` независимо от номера регистра. Разъём восстанавливается до
+загрузки регистров, микшер пересчитывает состав после неё.
+[Тест](../../tests/check_headless.py) `test_bk_ay_state` снимает состояние
+между выбором регистра второй AY и первой записью в него.
 
 The optional `fdd` setting `strict_mfm = 1` uses full cylinders and a
 uniform sector grid on DSK import. Only the PK-11 profile enables it.

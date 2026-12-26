@@ -413,6 +413,48 @@ probe : rom {
         log = self.script("LOG kcgd.value16(0,_511)", "words.ecats.zip")
         self.assertEqual(tuple(map(int, log.split(":")[1].split())), words)
 
+    def test_bk_ay_state(self):
+        shutil.copytree(DEPLOY / "computers" / "bk", self.machines / "bk")
+        shutil.copy(DEPLOY / "data" / "koi8.chr", self.root / "data")
+        # Save between the address and data cycles of the second chip.
+        self.script("""COMMAND sound-card.plug(ts-ay1)
+COMMAND mapper.set16(177714,177775)
+COMMAND mapper.set(177714,376)
+COMMAND mapper.set16(177714,1)
+COMMAND mapper.set16(177714,177773)
+SAVESTATE "ay.ecats.zip"
+""", "bk/BK-0011M.cfg")
+        # An odd byte must not bring the second chip into the mix.
+        log = self.script("""LOG sound-card.device
+LOG ts-ay1.selected
+LOG ts-ay2.selected
+LOG ts-ay1.register
+LOG ts-ay2.register
+LOG sound.mixed
+COMMAND mapper.set(177715,0)
+LOG sound.mixed
+COMMAND mapper.set(177714,252)
+LOG ts-ay1.regs(2,4)
+LOG ts-ay2.regs(2,4)
+LOG sound.mixed
+RESET
+LOG ts-ay1.selected
+LOG ts-ay2.selected
+LOG sound.mixed""", "ay.ecats.zip")
+        self.assertEqual(log.strip(), """[sound-card.device] ts-ay1
+[ts-ay1.selected] 0
+[ts-ay2.selected] 1
+[ts-ay1.register] 2
+[ts-ay2.register] 4
+[sound.mixed] ts-ay1
+[sound.mixed] ts-ay1
+[ts-ay1.regs] 2: 1 0 0
+[ts-ay2.regs] 2: 0 0 85
+[sound.mixed] ts-ay1 ts-ay2
+[ts-ay1.selected] 1
+[ts-ay2.selected] 0
+[sound.mixed] ts-ay1""")
+
     def test_argo_tape_state(self):
         shutil.copytree(DEPLOY / "computers" / "unior", self.machines / "unior")
         shutil.copy(DEPLOY / "software" / "unior" / "argo.a.bt", self.machines / "unior")

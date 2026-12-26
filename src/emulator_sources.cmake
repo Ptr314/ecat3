@@ -131,6 +131,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/azbk.h emulator/devices/specific/azbk.cpp
     emulator/devices/specific/azbk_vga.h emulator/devices/specific/azbk_vga.cpp
     emulator/devices/specific/azbk_blitter.h emulator/devices/specific/azbk_blitter.cpp
+    emulator/devices/specific/ay_board.cpp
     emulator/devices/specific/azbk_display.h emulator/devices/specific/azbk_display.cpp
     emulator/devices/specific/azbk_sound.h emulator/devices/specific/azbk_sound.cpp
     emulator/devices/specific/azbk_disk.h emulator/devices/specific/azbk_disk.cpp
