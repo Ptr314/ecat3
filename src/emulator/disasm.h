@@ -72,6 +72,12 @@ public:
     virtual emulator::Result load_file(const std::string &file_name);
     virtual unsigned int decode(CommandBytes bytes, unsigned int PC, unsigned int max_len, DisasmLine * out);
 
+    // A window keeps a private decoder. Capture any CPU state that affects
+    // labels and targets on the emulation thread before refreshing its lines.
+    virtual bool has_context() const { return false; }
+    virtual bool capture_context() { return false; }  // true if the listing is stale
+    virtual std::string format_address(unsigned int address, int base, int digits) const;
+
     //The text only
     unsigned int disassemle(CommandBytes bytes, unsigned int PC, unsigned int max_len, std::string * output);
 

@@ -23,8 +23,8 @@ enum {
     M_START = 7     // 160
 };
 
-static const int N = A16M::SRC_NONE;   // сегмент платой не занят
-static const int R = A16M::SRC_ROM;    // ПЗУ платы
+static const int N = BKMemory::NONE;   // сегмент платой не занят
+static const int R = BKMemory::ROM;    // ПЗУ платы
 
 // Что стоит в сегментах 100000..170000 в каждом режиме: сегмент ОЗУ платы,
 // ее ПЗУ или ничего. Таблица режимов из описания А16М (A16TECH.TXT Новака),
@@ -109,7 +109,7 @@ int A16M::read_source(unsigned int offset) const
     const unsigned int m = mode_index();
     if (offset >= OFF_HIGH) return (m == M_START) ? R : N;
     if (m == M_HLT11 && offset >= 070000) return N;
-    return SEGMENTS[m][offset >> 12];
+    return SEGMENTS[m][offset / BKMemory::SEGMENT_BYTES];
 }
 
 // Куда ложится запись: сегмент ОЗУ или N. В Hlt11 сегмент 3 принимает запись
@@ -119,7 +119,7 @@ int A16M::write_source(unsigned int offset) const
 {
     const unsigned int m = mode_index();
     if (offset >= OFF_HIGH) return (m == M_HLT11) ? 3 : N;
-    const int src = SEGMENTS[m][offset >> 12];
+    const int src = SEGMENTS[m][offset / BKMemory::SEGMENT_BYTES];
     if (src == R) return N;
     if ((m == M_BASIC || m == M_RAMZZ) && offset < 010000) return N;
     return src;
@@ -144,7 +144,7 @@ bool A16M::base_disabled(unsigned int segment) const
 // занимает: nullptr, когда ее отключает сигнал платы или там ничего нет
 AddressableDevice * A16M::machine_device(unsigned int offset)
 {
-    const unsigned int segment = (offset >= OFF_HIGH) ? 7 : offset >> 12;
+    const unsigned int segment = (offset >= OFF_HIGH) ? 7 : offset / BKMemory::SEGMENT_BYTES;
     if (m_mapper == nullptr || base_disabled(segment)) return nullptr;
     unsigned int on_device;
     return m_mapper->peek_owner_below(this, 0100000 + offset, on_device);
@@ -173,7 +173,7 @@ unsigned int A16M::route(unsigned int address, unsigned int mode)
         return (m == M_START) ? ROUTE_OR : ROUTE_PASS;
     }
 
-    const unsigned int segment = address >> 12;
+    const unsigned int segment = address / BKMemory::SEGMENT_BYTES;
     // ПЗУ БЕЙСИКа БК0010-01 занимает 120000-177377 поверх всего, что плата
     // там ставит
     const bool basic = m_basic && !m_bk11 && segment >= 2;
@@ -198,9 +198,8 @@ unsigned int A16M::read_byte(unsigned int offset, bool direct)
 {
     const int src = read_source(offset);
     if (src == N) return _FFFF;
-    const unsigned int in_segment = offset & 07777;
-    if (src == R) return m_rom_buf[in_segment];
-    const unsigned int a = (src << 12) + in_segment;
+    if (src == R) return m_rom_buf[BKMemory::address(0, offset)];
+    const unsigned int a = BKMemory::address(src, offset);
     if (m_ram_buf != nullptr) return m_ram_buf[a];
     return direct ? m_ram->get_direct(a) : m_ram->get_value(a);
 }
@@ -209,7 +208,7 @@ void A16M::write_byte(unsigned int offset, unsigned int value)
 {
     const int src = write_source(offset);
     if (src == N) return;
-    const unsigned int a = (src << 12) + (offset & 07777);
+    const unsigned int a = BKMemory::address(src, offset);
     if (m_ram_buf != nullptr) m_ram_buf[a] = (uint8_t)value;
     else m_ram->set_value(a, value);
 }
@@ -249,10 +248,9 @@ unsigned int A16M::get_value_word(unsigned int address)
 {
     const int src = read_source(address);
     if (src == N) return _FFFF;
-    const unsigned int in_segment = address & 07776;
     const uint8_t * p;
-    if (src == R) p = m_rom_buf + in_segment;
-    else if (m_ram_buf != nullptr) p = m_ram_buf + (src << 12) + in_segment;
+    if (src == R) p = m_rom_buf + BKMemory::address(0, address & ~1u);
+    else if (m_ram_buf != nullptr) p = m_ram_buf + BKMemory::address(src, address & ~1u);
     else return read_byte(address, false) | (read_byte(address + 1, false) << 8);
     return p[0] | (p[1] << 8);
 }
@@ -275,7 +273,7 @@ void A16M::set_value_word(unsigned int address, unsigned int value, bool force)
     (void)force;
     const int src = write_source(address);
     if (src != N) {
-        const unsigned int a = (src << 12) + (address & 07776);
+        const unsigned int a = BKMemory::address(src, address & ~1u);
         if (m_ram_buf != nullptr) {
             m_ram_buf[a] = (uint8_t)value;
             m_ram_buf[a + 1] = (uint8_t)(value >> 8);

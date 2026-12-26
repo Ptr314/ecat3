@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Three stopped processors sharing RAM for debugger listing tests.
+// Description: Stopped processors sharing RAM for debugger listing tests.
 @extends ../../tests/files/cpu-static.cfg
 @version disassembly
 
@@ -14,4 +14,24 @@ c02 : 65c02 {
     clock = _7700000
     mapper = mapper
     stopped = 1
+}
+
+vm3 : 1801vm3 {
+    clock = _7700000
+    mapper = wide-map
+    stopped = 1
+}
+x86 : i8086 {
+    clock = _7700000
+    mapper = wide-map
+    stopped = 1
+}
+upper : ram {
+    size = _64k
+    fill = 0
+}
+wide-map : memory-mapper {
+    address_bits = _20
+    @memory[$00000-$0FFFF] = ram
+    @memory[$10000-$1FFFF] = upper
 }

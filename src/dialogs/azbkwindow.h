@@ -57,6 +57,7 @@ private:
         bool start;
         bool smk_flag;
         State();
+        unsigned int window_address(unsigned int a) const;
         bool operator==(const State &o) const;
     };
 
@@ -81,7 +82,7 @@ private:
 
     QString page_number(unsigned int page) const;
     QString describe_page(unsigned int page) const;
-    QString az_text(unsigned int page, unsigned int offset) const;
+    QString az_text(unsigned int a) const;
     QString seen_at(unsigned int page) const;
     QString read_text(unsigned int n) const;
     QString write_text(unsigned int n) const;

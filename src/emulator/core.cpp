@@ -2183,6 +2183,12 @@ bool CPU::decode_at(unsigned int address, DisasmLine &line)
     return line.length > 0;
 }
 
+unsigned int CPU::debug_space() const
+{
+    const unsigned int size = mm ? mm->get_size() : 0;
+    return size ? size : 0x10000;
+}
+
 unsigned int CPU::peek_mem(unsigned int address)
 {
     return mm->get_direct(address) & 0xFF;

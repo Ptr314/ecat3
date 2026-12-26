@@ -1052,6 +1052,11 @@ public:
     virtual unsigned int read_mem(unsigned int address) = 0;
     virtual void write_mem(unsigned int address, unsigned int data) = 0;
 
+    // Listing and dump use the CPU's addresses. A physical mapper cannot
+    // identify the owner of a virtual address without translation.
+    virtual unsigned int debug_space() const;
+    virtual MemoryMapper * direct_mapper() const { return mm; }
+
     //A byte of this processor's address space as the debugger sees it: no bus
     //cycle, so no strobe, no register cleared by the read, no cancelinit and
     //no timeout left for the instruction being executed. read_mem() is the

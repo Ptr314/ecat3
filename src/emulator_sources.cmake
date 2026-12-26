@@ -127,6 +127,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/uknc_graphics.h emulator/devices/specific/uknc_graphics.cpp
     emulator/devices/specific/uknc_hdd.h emulator/devices/specific/uknc_hdd.cpp
     emulator/devices/specific/uknc_ram_timing.h emulator/devices/specific/uknc_ram_timing.cpp
+    emulator/devices/specific/bk_memory.h
     emulator/devices/specific/smk512.h emulator/devices/specific/smk512.cpp
     emulator/devices/specific/azbk.h emulator/devices/specific/azbk.cpp
     emulator/devices/specific/azbk_vga.h emulator/devices/specific/azbk_vga.cpp

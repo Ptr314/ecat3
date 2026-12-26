@@ -6,6 +6,7 @@
 #pragma once
 
 #include "emulator/core.h"
+#include "bk_memory.h"
 
 // Память дискового контроллера А16М (АльтПро): 16 КБ ОЗУ четырьмя сегментами
 // по 4 КБ и ПЗУ драйвера 4 КБ в окне 100000-177777 БК0010-01 и БК0011М. Сам
@@ -56,7 +57,6 @@ private:
     unsigned int mode_index() const { return (m_value >> 4) & 7; }
     void set_register(unsigned int value);
     void write_177130(unsigned int value);
-    int read_source(unsigned int offset) const;
     int write_source(unsigned int offset) const;
     bool base_disabled(unsigned int segment) const;
     AddressableDevice * machine_device(unsigned int offset);
@@ -64,12 +64,8 @@ private:
     void write_byte(unsigned int offset, unsigned int value);
 
 public:
-    // Что плата показывает на чтение по смещению в окне 100000-177777 в
-    // текущем режиме: сегмент 4 КБ ее ОЗУ (0-3), ее ПЗУ или ничего. По ним
-    // отладочное окно экрана БК пишет, где видна память платы
-    static const int SRC_NONE = -1;
-    static const int SRC_ROM = 8;
-    int layout_source(unsigned int offset) const { return read_source(offset); }
+    // Physical RAM segment, BKMemory::ROM or BKMemory::NONE.
+    int read_source(unsigned int offset) const;
     Memory * board_ram() const { return m_ram; }
 
     A16M(InterfaceManager *im, EmulatorConfigDevice *cd);

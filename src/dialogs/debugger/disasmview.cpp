@@ -43,7 +43,8 @@ DisasmView::DisasmView(Emulator * e, CPU * cpu, QWidget *parent):
 
     emulator::Result res = emulator::Result::ok();
     m_disasm = cpu->create_disasm(e->data_path, res);
-    m_space = code_space(cpu);
+    if (m_disasm->has_context()) e->invoke([&]() { m_disasm->capture_context(); });
+    m_space = cpu->debug_space();
     m_base = view_base(cpu);
     m_addr_digits = addr_digits(m_space - 1, m_base);
     m_word_code = (m_disasm->unit_bytes() == 2 && m_base == 8);
@@ -86,7 +87,7 @@ int DisasmView::x_text() const    { return x_bytes() + m_cw * (bytes_chars() + 1
 
 QString DisasmView::format_address(unsigned int address) const
 {
-    return code_address(cpu, address, m_base, m_addr_digits);
+    return QString::fromStdString(m_disasm->format_address(address, m_base, m_addr_digits));
 }
 
 QString DisasmView::describe(unsigned int address) const
@@ -265,7 +266,7 @@ void DisasmView::show_pc()
     close_edit();
     const unsigned int pc = cpu->get_pc();
     update_anchors();
-    keep_place([&]() { m_buf->refresh(); });
+    keep_place([&]() { refresh_listing(); });
     int i = m_buf->find(pc);
     if (i < 0) {
         m_buf->reset(pc, rows() + 1);
@@ -317,9 +318,19 @@ bool DisasmView::cursor_line(DisasmLine &line) const
     return true;
 }
 
+bool DisasmView::refresh_listing()
+{
+    bool changed = false;
+    if (m_disasm->has_context()) e->invoke([&]() { changed = m_disasm->capture_context(); });
+    if (!changed) return m_buf->refresh();
+    // The same instruction bytes can now branch to a different address.
+    if (m_buf->size()) m_buf->reset(m_buf->at(0).address, m_buf->size());
+    return true;
+}
+
 void DisasmView::refresh_memory()
 {
-    keep_place([&]() { m_buf->refresh(); });
+    keep_place([&]() { refresh_listing(); });
     fill();
     viewport()->update();
 }
@@ -328,7 +339,7 @@ void DisasmView::follow_memory()
 {
     if (m_edit_line >= 0) return;
     bool changed = false;
-    keep_place([&]() { changed = m_buf->refresh(); });
+    keep_place([&]() { changed = refresh_listing(); });
     if (changed) fill();
     repaint_changed();
 }
@@ -339,7 +350,7 @@ QString DisasmView::row_key(int row, unsigned int pc) const
     if (i >= (int)m_buf->size()) return QString();
     const DisasmBuffer::Line &l = m_buf->at(i);
     const int cursor = (i == m_cursor) ? (hasFocus() ? 2 : 1) : 0;
-    return QString::number(l.address) + ' ' + bytes_text(l) + ' ' + QString::fromStdString(l.d.text) + ' '
+    return format_address(l.address) + ' ' + bytes_text(l) + ' ' + QString::fromStdString(l.d.text) + ' '
            + QString::number(l.d.valid ? 1 : 0) + QString::number(l.d.flow) + QString::number(l.address == pc ? 1 : 0)
            + QString::number(cpu->has_breakpoint(l.address) ? 1 : 0) + QString::number(cursor);
 }

@@ -18,31 +18,12 @@
 #include "dialogs/numfmt.h"
 #include "dialogs/debugger/memorywindow.h"
 #include "dialogs/debugger/memoryview.h"
-#include "emulator/devices/specific/smk512.h"
 
 static const unsigned int WINDOW = 0100000;     //the board's window, 0100000-0177777
-static const unsigned int PAGE_SIZE = 0100000;  //32 KB
-static const unsigned int HIGH = 077000;        //0177000: the top of segment 7
+static const unsigned int PAGE_SIZE = SMK512::SEGMENTS_PER_PAGE * BKMemory::SEGMENT_BYTES;
 
 //The modes in the order of their codes, bits 4-6 of the register
 static const char * const MODE_NAMES[8] = { "Hlt11", "All", "RAM11", "Std10", "Hlt10", "RAM10", "Std11", "SYS" };
-
-//The register bits of a page: 10, 2, 3 and 0, see SMK512::base_of()
-static unsigned int page_bits(unsigned int page)
-{
-    unsigned int v = 0;
-    if (page & 1) v |= 02000;
-    if (page & 2) v |= 4;
-    if (page & 4) v |= 010;
-    if (page & 8) v |= 1;
-    return v;
-}
-
-//The byte of the board's memory a segment of the window shows
-static unsigned int board_address(unsigned int value, int src, unsigned int offset)
-{
-    return ((SMK512::page_of(value) * 8 + (unsigned int)src) << 12) + (offset & 07777);
-}
 
 SMKWindow::SMKWindow(QWidget *parent, Emulator * e, SMK512 * d):
     GenericDbgWnd(parent),
@@ -51,8 +32,7 @@ SMKWindow::SMKWindow(QWidget *parent, Emulator * e, SMK512 * d):
     m_panel(nullptr),
     m_latched(0),
     m_read_off(false),
-    m_sel_mode(7),
-    m_sel_page(0)
+    m_selected{7, 0}
 {
     m_cpu = dynamic_cast<CPU*>(e->dm->get_device_by_name("cpu", false));
     m_base = view_base(d);
@@ -71,14 +51,16 @@ SMKWindow::SMKWindow(QWidget *parent, Emulator * e, SMK512 * d):
     QFormLayout * form = new QFormLayout();
 
     m_view = new QComboBox(left);
+    m_view->setObjectName("view");
     m_view->addItem(tr("Window now"));
     m_view->addItem(tr("Window in a mode"));
     m_view->addItem(tr("Page of the board"));
     form->addRow(tr("View:"), m_view);
 
     m_mode = new QComboBox(left);
+    m_mode->setObjectName("mode");
     for (unsigned int m = 0; m < 8; m++)
-        m_mode->addItem(fmt_num(m << 4, m_base, 3) + " " + MODE_NAMES[m], m << 4);
+        m_mode->addItem(fmt_num(m << SMK512::MODE_SHIFT, m_base, 3) + " " + MODE_NAMES[m]);
     form->addRow(tr("Mode:"), m_mode);
 
     m_page = new QSpinBox(left);
@@ -113,7 +95,6 @@ SMKWindow::SMKWindow(QWidget *parent, Emulator * e, SMK512 * d):
     connect(m_save_timer, &QTimer::timeout, this, &SMKWindow::write_choice);
     load_choice();
     read_board();
-    show_selection();
     show_register();
     rebuild();
 
@@ -122,12 +103,13 @@ SMKWindow::SMKWindow(QWidget *parent, Emulator * e, SMK512 * d):
         rebuild();
     });
     connect(m_mode, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, [this](int index) {
-        m_sel_mode = index;
+        if (index < 0) return;
+        m_selected.mode = index;
         save_choice();
         rebuild();
     });
     connect(m_page, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged), this, [this](int page) {
-        m_sel_page = page;
+        m_selected.page = page;
         save_choice();
         rebuild();
     });
@@ -146,40 +128,39 @@ SMKWindow::~SMKWindow()
     if (m_save_timer->isActive()) write_choice();
 }
 
-//The register the selectors make: mode and page
-unsigned int SMKWindow::selected_value() const
+// What the processor reads at an offset of the board window.
+QString SMKWindow::describe(unsigned int mode, unsigned int offset, int src) const
 {
-    return m_mode->currentData().toUInt() | page_bits((unsigned int)m_page->value());
-}
-
-//What the processor reads at an offset of the window with the register set so
-QString SMKWindow::describe(unsigned int value, unsigned int offset) const
-{
-    const int src = SMK512::layout_source(value, offset);
-    if (src == SMK512::SRC_ROM) return tr("ROM of the board");
-    if (src == SMK512::SRC_NONE) {
+    if (src == BKMemory::ROM) return tr("ROM of the board");
+    if (src == BKMemory::NONE) {
         //Above 0177000 the machine answers with its registers, each at its own
         //address; a segment is shown by the device the board leaves it to
-        if (offset >= HIGH)
-            return d->machine_disabled(value, 7) ? tr("no answer") : tr("registers of the machine");
-        AddressableDevice * owner = d->machine_device(value, offset);
+        if (offset >= SMK512::OFF_HIGH)
+            return d->machine_disabled(mode, 7) ? tr("no answer") : tr("registers of the machine");
+        AddressableDevice * owner = d->machine_device(mode, offset);
         return (owner == nullptr) ? tr("no answer") : tr("machine: %1").arg(QString::fromStdString(owner->name));
     }
-    return tr("page %1, segment %2").arg(SMK512::page_of(value), 0, m_base).arg(src);
+    return segment_text(src);
 }
 
-//The cell of the board's memory behind an offset of the window, for the status line
-QString SMKWindow::board_text(unsigned int value, unsigned int offset) const
+QString SMKWindow::segment_text(unsigned int src) const
 {
-    const int src = SMK512::layout_source(value, offset);
-    if (src == SMK512::SRC_ROM) {
-        const unsigned int a = offset & 07777;
-        return QString::fromStdString(d->board_rom()->name) + " + " + fmt_num(a, m_base, addr_digits(a, m_base));
-    }
-    if (src == SMK512::SRC_NONE) return describe(value, offset);
-    const unsigned int a = board_address(value, src, offset);
-    return QString::fromStdString(d->board_ram()->name) + " + " + fmt_num(a, m_base, addr_digits(a, m_base))
-           + " (" + describe(value, offset) + ")";
+    return tr("page %1, segment %2").arg(src / SMK512::SEGMENTS_PER_PAGE, 0, m_base)
+                                    .arg(src % SMK512::SEGMENTS_PER_PAGE);
+}
+
+QString SMKWindow::cell_text(int src, unsigned int at) const
+{
+    Memory * memory = src == BKMemory::ROM ? d->board_rom() : d->board_ram();
+    QString text = QString::fromStdString(memory->name) + " + " + fmt_num(at, m_base, addr_digits(at, m_base));
+    if (src >= 0) text += " (" + segment_text(src) + ")";
+    return text;
+}
+
+QString SMKWindow::board_text(unsigned int mode, unsigned int offset, int src) const
+{
+    if (src == BKMemory::NONE) return describe(mode, offset, src);
+    return cell_text(src, BKMemory::address(src == BKMemory::ROM ? 0 : src, offset));
 }
 
 //What the processor sees: the board, the memory of the machine and its registers
@@ -203,8 +184,8 @@ MemorySource SMKWindow::source_now()
     MemoryMapper * mm = m_cpu->mm;
     const int base = m_base;
     s.owner = [this, mm, base](unsigned int a) -> QString {
-        const unsigned int value = m_latched;
-        if (SMK512::layout_source(value, a) != SMK512::SRC_NONE || mm == nullptr) return board_text(value, a);
+        const int src = m_current.source(a, MODE_R);
+        if (src != BKMemory::NONE || mm == nullptr) return board_text(m_current.mode, a, src);
         unsigned int offset = 0;
         AddressableDevice * owner = mm->peek_owner(WINDOW + a, offset);
         if (owner == nullptr) return tr("nothing");
@@ -216,7 +197,7 @@ MemorySource SMKWindow::source_now()
 //The board's part of the window in another mode and page. The memory of the
 //machine under the board is not reached there: the mapper answers for the mode
 //set now, so those cells read FF
-MemorySource SMKWindow::source_mode(unsigned int value)
+MemorySource SMKWindow::source_mode(SMK512::Layout layout)
 {
     MemorySource s;
     s.title = QString::fromStdString(d->name);
@@ -225,23 +206,21 @@ MemorySource SMKWindow::source_mode(unsigned int value)
     s.origin = WINDOW;
     Memory * ram = d->board_ram();
     Memory * rom = d->board_rom();
-    s.read = [value, ram, rom](unsigned int a) -> unsigned int {
-        const int src = SMK512::layout_source(value, a);
-        if (src == SMK512::SRC_NONE) return 0xFF;
-        if (src == SMK512::SRC_ROM) return rom->get_direct(a & 07777) & 0xFF;
-        return ram->get_direct(board_address(value, src, a)) & 0xFF;
+    s.read = [layout, ram, rom](unsigned int a) -> unsigned int {
+        const int src = layout.source(a, MODE_R);
+        if (src == BKMemory::NONE) return 0xFF;
+        if (src == BKMemory::ROM) return rom->get_direct(BKMemory::address(0, a)) & 0xFF;
+        return ram->get_direct(BKMemory::address(src, a)) & 0xFF;
     };
-    //Only the board's RAM is edited, at the cell the dump shows
-    s.writable = [value](unsigned int a) {
-        const int src = SMK512::layout_source(value, a);
-        return src != SMK512::SRC_NONE && src != SMK512::SRC_ROM;
+    // Edit the displayed cell, even if a bus write would select a different segment.
+    s.writable = [layout](unsigned int a) { return layout.source(a, MODE_R) >= 0; };
+    s.write = [layout, ram](unsigned int a, unsigned int v) {
+        const int src = layout.source(a, MODE_R);
+        if (src >= 0) ram->set_value(BKMemory::address(src, a), v & 0xFF, true);
     };
-    s.write = [value, ram](unsigned int a, unsigned int v) {
-        const int src = SMK512::layout_source(value, a);
-        if (src != SMK512::SRC_NONE && src != SMK512::SRC_ROM)
-            ram->set_value(board_address(value, src, a), v & 0xFF, true);
+    s.owner = [this, layout](unsigned int a) {
+        return board_text(layout.mode, a, layout.source(a, MODE_R));
     };
-    s.owner = [this, value](unsigned int a) -> QString { return board_text(value, a); };
     return s;
 }
 
@@ -257,11 +236,9 @@ MemorySource SMKWindow::source_page(unsigned int page)
     s.read = [ram, from](unsigned int a) { return ram->get_direct(from + a) & 0xFF; };
     s.writable = [](unsigned int) { return true; };
     s.write = [ram, from](unsigned int a, unsigned int v) { ram->set_value(from + a, v & 0xFF, true); };
-    const int base = m_base;
-    const QString name = QString::fromStdString(ram->name);
-    s.owner = [name, from, base, page](unsigned int a) -> QString {
-        return name + " + " + fmt_num(from + a, base, addr_digits(from + a, base)) + " ("
-               + tr("page %1, segment %2").arg(page, 0, base).arg(a >> 12) + ")";
+    s.owner = [this, from](unsigned int a) {
+        const unsigned int at = from + a;
+        return cell_text(at / BKMemory::SEGMENT_BYTES, at);
     };
     return s;
 }
@@ -271,12 +248,15 @@ void SMKWindow::read_board()
 {
     SMK512 * smk = d;
     unsigned int value = 0;
+    SMK512::Layout layout{};
     bool off = false;
-    e->invoke([smk, &value, &off]() {
+    e->invoke([smk, &value, &layout, &off]() {
         value = smk->latched();
+        layout = smk->layout();
         off = smk->read_off();
     });
     m_latched = value;
+    m_current = layout;
     m_read_off = off;
 }
 
@@ -288,15 +268,15 @@ void SMKWindow::show_register()
 }
 
 //The selectors follow the board in the view of the window now
-void SMKWindow::show_selection()
+void SMKWindow::show_selection(const SMK512::Layout &layout)
 {
     const bool now = m_view->currentIndex() == VIEW_NOW;
     m_mode->setEnabled(m_view->currentIndex() == VIEW_MODE);
     m_page->setEnabled(!now);
     m_mode->blockSignals(true);
     m_page->blockSignals(true);
-    m_mode->setCurrentIndex(now ? (int)((m_latched >> 4) & 7) : m_sel_mode);
-    m_page->setValue(now ? (int)SMK512::page_of(m_latched) : m_sel_page);
+    m_mode->setCurrentIndex(layout.mode);
+    m_page->setValue(layout.page);
     m_mode->blockSignals(false);
     m_page->blockSignals(false);
 }
@@ -311,8 +291,8 @@ static int setup_int(Emulator * e, const char * key, int def, int max)
 
 void SMKWindow::load_choice()
 {
-    m_sel_mode = setup_int(e, "mode", 7, 7);
-    m_sel_page = setup_int(e, "page", 0, 15);
+    m_selected.mode = setup_int(e, "mode", 7, 7);
+    m_selected.page = setup_int(e, "page", 0, 15);
     m_view->blockSignals(true);
     m_view->setCurrentIndex(setup_int(e, "view", VIEW_NOW, VIEW_PAGE));
     m_view->blockSignals(false);
@@ -328,33 +308,33 @@ void SMKWindow::save_choice()
 void SMKWindow::write_choice()
 {
     e->write_setup("SMK512", "view", std::to_string(m_view->currentIndex()));
-    e->write_setup("SMK512", "mode", std::to_string(m_sel_mode));
-    e->write_setup("SMK512", "page", std::to_string(m_sel_page));
+    e->write_setup("SMK512", "mode", std::to_string(m_selected.mode));
+    e->write_setup("SMK512", "page", std::to_string(m_selected.page));
 }
 
 //The list of segments for the selection
 void SMKWindow::show_layout()
 {
-    show_selection();
     const int view = m_view->currentIndex();
-    const unsigned int value = (view == VIEW_NOW) ? m_latched : selected_value();
+    const SMK512::Layout &layout = (view == VIEW_NOW) ? m_current : m_selected;
+    show_selection(layout);
 
     m_layout->clear();
     if (view == VIEW_PAGE) {
-        const unsigned int page = (unsigned int)m_page->value();
-        for (unsigned int s = 0; s < 8; s++) {
-            const unsigned int a = page * PAGE_SIZE + (s << 12);
+        for (unsigned int s = 0; s < SMK512::SEGMENTS_PER_PAGE; s++) {
+            const unsigned int offset = s * BKMemory::SEGMENT_BYTES;
+            const unsigned int a = layout.page * PAGE_SIZE + offset;
             QTreeWidgetItem * item = new QTreeWidgetItem(m_layout);
-            item->setText(0, fmt_num(s << 12, m_base, addr_digits(0, m_base)));
+            item->setText(0, fmt_num(offset, m_base, addr_digits(0, m_base)));
             item->setText(1, QString::fromStdString(d->board_ram()->name) + " + " + fmt_num(a, m_base, addr_digits(a, m_base)));
-            item->setData(0, Qt::UserRole, s << 12);
+            item->setData(0, Qt::UserRole, offset);
         }
     } else {
-        for (unsigned int s = 0; s < 9; s++) {
-            const unsigned int offset = (s < 8) ? (s << 12) : HIGH;
+        for (unsigned int s = 0; s <= SMK512::SEGMENTS_PER_PAGE; s++) {
+            const unsigned int offset = (s < SMK512::SEGMENTS_PER_PAGE) ? s * BKMemory::SEGMENT_BYTES : SMK512::OFF_HIGH;
             QTreeWidgetItem * item = new QTreeWidgetItem(m_layout);
             item->setText(0, fmt_num(WINDOW + offset, m_base, addr_digits(0, m_base)));
-            item->setText(1, describe(value, offset));
+            item->setText(1, describe(layout.mode, offset, layout.source(offset, MODE_R)));
             item->setData(0, Qt::UserRole, offset);
         }
     }
@@ -375,8 +355,8 @@ void SMKWindow::rebuild()
     }
     MemorySource src;
     if (view == VIEW_NOW) src = source_now();
-    else if (view == VIEW_MODE) src = source_mode(selected_value());
-    else src = source_page((unsigned int)m_page->value());
+    else if (view == VIEW_MODE) src = source_mode(m_selected);
+    else src = source_page(m_selected.page);
     m_panel = new MemoryPanel(e, src, this);
     m_dump_box->addWidget(m_panel);
     connect(m_panel->view(), &MemoryView::memory_changed, this, [this]() { emit data_changed(this); });

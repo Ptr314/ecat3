@@ -6,22 +6,31 @@
 #include <QAction>
 #include <QApplication>
 #include <QByteArrayView>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QTemporaryDir>
 #include <QFileInfo>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QPointer>
+#include <QSpinBox>
 #include <QTimer>
+#include <QTreeWidget>
 #include <functional>
 #include <future>
 #include <iostream>
 #include <thread>
 #include "mainwindow.h"
 #include "dialogs/genericdbgwnd.h"
+#include "dialogs/numfmt.h"
+#include "dialogs/debugger/disasmview.h"
+#include "dialogs/debugger/memoryview.h"
 #include "dialogs/i8255window.h"
+#include "dialogs/azbkwindow.h"
+#include "dialogs/smkwindow.h"
 #include "emulator/emulator.h"
 
 static bool load(MainWindow &window, const QString &name)
@@ -210,6 +219,66 @@ static bool diagnostic_windows(MainWindow &window, const QString &fixture, const
     return ok && !reg && load(window, next) && !ppi && !port && !addr;
 }
 
+// The same stopped processors as cpu-disasm.ecat, through the actual Qt views.
+static bool debugger_views(MainWindow &window)
+{
+    if (!load(window, "../tests/files/cpu-disasm.ext")) return false;
+    auto &e = *window.e;
+    auto cpu = [&](const char *name) { return dynamic_cast<CPU*>(e.dm->get_device_by_name(name)); };
+    auto vm = cpu("vm3"), x86 = cpu("x86");
+    if (!vm || !x86 || !vm->mm || view_base(cpu("i80")) != 16 || view_base(cpu("cpu")) != 8)
+        return false;
+    const auto physical = memory_of_device(vm->mm), logical = memory_of_cpu(vm);
+    const auto linear = memory_of_cpu(x86);
+    e.invoke([&] {
+        e.debug_pause();
+        physical.write(01000, 0240);
+        physical.write(0x10000 + 01000, 1);
+        physical.write(0x10000 + 01001, 1);
+        vm->set_context_value("KPAR0", 02000);
+        vm->set_context_value("KPDR0", 077406);
+        vm->set_context_value("SR0", 1);
+        x86->set_context_value("CS", 0x1000);
+        linear.write(0x10002, 0xEB);
+        linear.write(0x10003, 0xFA);
+        linear.write(2, 0xEB);
+        linear.write(3, 0xEA);
+    });
+    auto jump = [](DisasmView &view, unsigned from, const char *label, unsigned target) {
+        view.go_to(from);
+        const auto text = view.format_address(view.cursor_address());
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(&view, &enter);
+        std::cout << text.toStdString() << " -> " << view.format_address(view.cursor_address()).toStdString()
+                  << std::endl;
+        return text == label && view.cursor_address() == target;
+    };
+    DisasmView pdp(&e, vm, nullptr), intel(&e, x86, nullptr);
+    MemoryView words(&e, logical, nullptr), bytes(&e, linear, nullptr);
+    words.go_to(01000);
+    bool ok = pdp.space() == 65536 && logical.size == pdp.space() && physical.size == 0x100000 &&
+              !logical.owner && physical.owner && words.word() && words.base() == 8 &&
+              logical.read(words.cursor()) == 1 && logical.writable(01000) && physical.read(01000) == 0240;
+    ok &= jump(pdp, 01000, "001000", 01004);
+    e.invoke([&] { logical.write(01000, 2); });
+    ok &= physical.read(0x10000 + 01000) == 2 && physical.read(01000) == 0240;
+
+    ok &= intel.space() == 0x100000 && linear.size == intel.space() && linear.owner &&
+          !bytes.word() && bytes.base() == 16 && intel.format_address(0x234) == "00234    ";
+    ok &= jump(intel, 0x10002, "1000:0002", 0x1FFFE);
+    bytes.go_to(intel.cursor_address());
+    ok &= bytes.cursor() == 0x1FFFE && linear.owner(bytes.cursor()).startsWith("upper + ");
+    // The same bytes have a different target after a CS change.
+    intel.go_to(0x10002);
+    e.invoke([&] { x86->set_context_value("CS", 0x0FFF); });
+    intel.follow_memory();
+    ok &= jump(intel, 0x10002, "0FFF:0012", 0x0FFFE);
+    e.invoke([&] { x86->set_context_value("CS", 0xFFFF); });
+    intel.show_pc();
+    ok &= jump(intel, 2, "FFFF:0012", 0x0FFEE);
+    return ok;
+}
+
 // Exercise the real window actions on disposable, machine-independent media.
 // A command-line script disables autosave and cannot cover these paths.
 static bool autosave(MainWindow &window, const QString &fixture)
@@ -289,6 +358,63 @@ static bool autosave(MainWindow &window, const QString &fixture)
     return true;
 }
 
+// Inspect and edit the preview without reprogramming the running board.
+static bool board_views(MainWindow &window)
+{
+    if (!load(window, "computers/bk/BK-0011M-smk512.ext")) return false;
+    {
+        Emulator &e = *window.e;
+        e.invoke([&] { e.debug_pause(); });
+        auto smk = dynamic_cast<SMK512*>(e.dm->get_device_by_name("smk"));
+        if (!smk) return false;
+        const unsigned int latched = smk->latched();
+        SMKWindow panel(&window, &e, smk);
+        auto view = panel.findChild<QComboBox*>("view");
+        auto mode = panel.findChild<QComboBox*>("mode");
+        auto page = panel.findChild<QSpinBox*>();
+        if (!view || !mode || !page) return false;
+        view->setCurrentIndex(1);
+        mode->setCurrentIndex(1);  // All maps segment 3 under the machine registers.
+        page->setValue(13);
+        auto dump = panel.findChild<MemoryView*>();
+        if (!dump || !dump->source().writable(077007)) return false;
+        const unsigned int at = 13 * 32768 + 037007;
+        const unsigned int byte = smk->board_ram()->get_direct(at) ^ 0xFF;
+        const auto cells = dump->source();
+        e.invoke([&] { cells.write(077007, byte); });
+        if (dump->source().read(077007) != byte || smk->board_ram()->get_direct(at) != byte) return false;
+        mode->setCurrentIndex(7);  // SYS replaces that cell with ROM.
+        dump = panel.findChild<MemoryView*>();
+        if (!dump || dump->source().writable(077007) || smk->latched() != latched) return false;
+    }
+
+    if (!load(window, "computers/bk/BK-0011M-azbk.ext")) return false;
+    Emulator &e = *window.e;
+    e.invoke([&] { e.debug_pause(); });
+    auto az = dynamic_cast<AZBK*>(e.dm->get_device_by_name("azbk"));
+    if (!az) return false;
+    AZBKWindow panel(&window, &e, az);
+    auto view = panel.findChild<QComboBox*>();
+    auto page = panel.findChild<QSpinBox*>();
+    auto table = panel.findChild<QTreeWidget*>();
+    if (!view || !page || !table) return false;
+    view->setCurrentIndex(1);
+    auto dump = panel.findChild<MemoryView*>();
+    if (!dump || dump->source().writable(0177000) || dump->source().read(0177000) != 0xFF) return false;
+    const unsigned int bank = az->window_page(15);
+    const unsigned int gen = az->page_generation(bank);
+    const auto cells = dump->source();
+    e.invoke([&] { cells.write(0176777, 0x59); });
+    if (az->page_generation(bank) != gen + 1 || az->board_ram()->get_direct(bank * 4096 + 06777) != 0x59)
+        return false;
+
+    view->setCurrentIndex(2);
+    page->setValue(076);
+    return table->topLevelItemCount() >= 2 &&
+           table->topLevelItem(0)->text(1) == AZBKWindow::tr("screenshot header") &&
+           table->topLevelItem(1)->text(1) == AZBKWindow::tr("BIOS variables");
+}
+
 int main(int argc, char **argv)
 {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -304,7 +430,8 @@ int main(int argc, char **argv)
     MainWindow window;
     const auto machine = app.arguments().at(1), fixture = app.arguments().at(2);
     const bool ok = exercise(window, machine, reference) && autosave(window, fixture) &&
-                    diagnostic_windows(window, fixture, machine);
+                    diagnostic_windows(window, fixture, machine) && debugger_views(window) &&
+                    board_views(window);
     if (window.e) window.e->stop_emulation();
     return ok ? 0 : 1;
 }

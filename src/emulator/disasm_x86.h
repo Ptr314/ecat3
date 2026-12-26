@@ -24,6 +24,14 @@ public:
     virtual emulator::Result load_file(const std::string &file_name) override;
     virtual unsigned int decode(CommandBytes bytes, unsigned int PC, unsigned int max_len, DisasmLine * out) override;
 
+    bool has_context() const override { return m_cs != nullptr; }
+    bool capture_context() override;
+    std::string format_address(unsigned int address, int base, int digits) const override;
+
 private:
     const uint16_t * m_cs;
+    uint16_t m_snapshot = 0;
+    bool m_captured = false;
+    unsigned int cs() const { return m_captured ? m_snapshot : (m_cs ? *m_cs : 0); }
+    bool code_offset(unsigned int address, unsigned int &ip) const;
 };

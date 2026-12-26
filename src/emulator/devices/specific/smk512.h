@@ -6,6 +6,7 @@
 #pragma once
 
 #include "emulator/core.h"
+#include "bk_memory.h"
 
 // Плата СМК-512 (АльтПро), как ее делает ПЛИС-реплика: 512 КБ ОЗУ и ПЗУ BIOS
 // 4 КБ в окне 100000-177777 БК0010-01 и БК0011М. Контроллер дисковода и
@@ -31,6 +32,21 @@
 //   machine - bk10 или bk11: какую память машины отключают сигналы платы
 class SMK512: public AddressableDevice
 {
+public:
+    static const unsigned int OFF_HIGH = 077000;
+    static const unsigned int MODE_SHIFT = 4;
+    static const unsigned int SEGMENTS_PER_PAGE = 8;
+
+    // Decoded 177130. Both bus cycles and inspection use this mapping.
+    struct Layout {
+        unsigned int mode, page;   // mode 0..7, page 0..15
+        // ROM inhibits a bus write, NONE leaves it to the underlying machine.
+        int source(unsigned int offset, unsigned int access) const;
+
+    private:
+        int segment(int src) const { return src < 0 ? src : (int)(page * SEGMENTS_PER_PAGE) + src; }
+    };
+
 private:
     Memory * m_ram = nullptr;
     Memory * m_rom = nullptr;
@@ -46,38 +62,25 @@ private:
     MemoryMapper * m_mapper = nullptr;
 
     unsigned int m_value = 0160;    // защелкнутые режим и страница
-    unsigned int m_base = 0;        // первый сегмент 4 КБ страницы, из m_value
+    Layout m_layout = decode(m_value);
     bool m_strobe = false;          // предыдущая запись в 177130 была стробом 0110
     bool m_rd_off = false;          // чтение 177130/177132 запрещено разрядом 2
 
-    unsigned int mode_index() const { return (m_value >> 4) & 7; }
-    unsigned int page_base() const { return m_base; }
-    static unsigned int base_of(unsigned int value);
+    static Layout decode(unsigned int value);
     void set_register(unsigned int value);
-    int write_source(unsigned int offset) const { return layout_write_source(m_value, offset); }
-    int source(unsigned int offset) const { return layout_source(m_value, offset); }
-    bool base_disabled(unsigned int segment) const { return machine_disabled(m_value, segment); }
+    bool base_disabled(unsigned int segment) const { return machine_disabled(m_layout.mode, segment); }
     void write_177130(unsigned int value);
     unsigned int read_byte(unsigned int offset, bool direct);
     void write_byte(unsigned int offset, unsigned int value);
 
 public:
-    // Что стоит по смещению в окне 100000-177777: номер сегмента 4 КБ
-    // страницы (0-7), ПЗУ платы или ничего
-    static const int SRC_NONE = -1;
-    static const int SRC_ROM = 8;
-
-    // Раскладка окна для любого значения регистра (режим + страница), а не
-    // только защелкнутого: по ним отладочное окно показывает другие режимы
     unsigned int latched() const { return m_value; }
+    Layout layout() const { return m_layout; }
     bool read_off() const { return m_rd_off; }
-    static unsigned int page_of(unsigned int value) { return base_of(value) >> 3; }
-    static int layout_source(unsigned int value, unsigned int offset);
-    static int layout_write_source(unsigned int value, unsigned int offset);
-    bool machine_disabled(unsigned int value, unsigned int segment) const;
+    bool machine_disabled(unsigned int mode, unsigned int segment) const;
     // Что из памяти самой машины отвечает по смещению в окне, если плата его
     // не занимает: nullptr, когда ее отключает сигнал платы или там ничего нет
-    AddressableDevice * machine_device(unsigned int value, unsigned int offset);
+    AddressableDevice * machine_device(unsigned int mode, unsigned int offset);
     Memory * board_ram() const { return m_ram; }
     Memory * board_rom() const { return m_rom; }
 

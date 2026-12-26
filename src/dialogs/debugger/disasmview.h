@@ -85,6 +85,7 @@ private:
     PaintedRows m_painted;
     PaintedRows m_painted_arrows;   //The arrows' strip as one row
 
+    bool refresh_listing();
     int rows() const;
     int bytes_chars() const;
     int x_marks() const;

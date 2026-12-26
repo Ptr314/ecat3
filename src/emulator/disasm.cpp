@@ -20,6 +20,11 @@ static std::string str_replace(const std::string &s, const std::string &from, co
     return result;
 }
 
+std::string DisAsm::format_address(unsigned int address, int base, int digits) const
+{
+    return base == 8 ? oct_str(address, digits) : hex_str(address, digits);
+}
+
 DisAsm::DisAsm()
     : max_command_length(0)
 {}

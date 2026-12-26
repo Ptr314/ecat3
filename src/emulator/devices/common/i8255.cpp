@@ -69,7 +69,7 @@ void I8255::set_value(unsigned int address, unsigned int value, bool force)
     case 0:
         if ((registers[3] & 0x60) == 0)
         {
-            if ((registers[3] & 0x10) == 0)
+            if (!is_input(registers[3], INPUT_A))
             {
                 registers[n] = (uint8_t)value;
                 i_port_a.change(value);
@@ -80,36 +80,26 @@ void I8255::set_value(unsigned int address, unsigned int value, bool force)
             //made the port an input; the handshake bits of port C stay put
             note_unsupported("i8255: port A written in mode 1 or 2");
             registers[n] = (uint8_t)value;
-            if ((registers[3] & 0x40) != 0 || (registers[3] & 0x10) == 0)
+            if ((registers[3] & 0x40) != 0 || !is_input(registers[3], INPUT_A))
                 i_port_a.change(value);
         }
         break;
     case 1:
-        if ((registers[3] & 4) == 0)
+        // Mode 1 currently uses the same output latch, without a strobe.
+        if (!is_input(registers[3], INPUT_B))
         {
-            if ((registers[3] & 2) == 0)
-            {
-                registers[n] = (uint8_t)value;
-                i_port_b.change(value);
-            }
-        } else {
-            //im->dm->error(this, I8255::tr("i8255:B is in an unsupported mode"));
-            if ((registers[3] & 2) == 0)
-            {
-                registers[n] = (uint8_t)value;
-                i_port_b.change(value);
-                // TODO: we have to set a strobe here?
-            }
+            registers[n] = (uint8_t)value;
+            i_port_b.change(value);
         }
         break;
     case 2:
-        if ((registers[3] & 8) == 0)
+        if (!is_input(registers[3], INPUT_CH))
         {
             registers[n] &= 0x0F;
             registers[n] |= (uint8_t)value & 0xF0;
             i_port_ch.change(registers[n] >> 4);
         }
-        if ((registers[3] & 1) == 0)
+        if (!is_input(registers[3], INPUT_CL))
         {
             registers[n] &= 0xF0;
             registers[n] |= (uint8_t)value & 0x0F;
@@ -121,10 +111,10 @@ void I8255::set_value(unsigned int address, unsigned int value, bool force)
         {
             //Set mode
             registers[n] = (uint8_t)value;
-            i_port_a. set_mode( ((value & 0x10) == 0)?MODE_W:MODE_R );
-            i_port_b. set_mode( ((value & 0x02) == 0)?MODE_W:MODE_R );
-            i_port_ch.set_mode( ((value & 0x08) == 0)?MODE_W:MODE_R );
-            i_port_cl.set_mode( ((value & 0x01) == 0)?MODE_W:MODE_R );
+            i_port_a.set_mode(is_input(value, INPUT_A) ? MODE_R : MODE_W);
+            i_port_b.set_mode(is_input(value, INPUT_B) ? MODE_R : MODE_W);
+            i_port_ch.set_mode(is_input(value, INPUT_CH) ? MODE_R : MODE_W);
+            i_port_cl.set_mode(is_input(value, INPUT_CL) ? MODE_R : MODE_W);
 
             //A mode word resets every output register (8255A datasheet, "Mode
             //Definition Format"), and that is not decoration: the Агат-840 boot ROM
@@ -143,7 +133,7 @@ void I8255::set_value(unsigned int address, unsigned int value, bool force)
             if (i_port_b. get_mode() == MODE_R) interface_callback(PORT_B, i_port_b.value, registers[1]);
             if (i_port_ch.get_mode() == MODE_R) interface_callback(PORT_CH, i_port_ch.value, registers[2] >> 4);
             if (i_port_cl.get_mode() == MODE_R) interface_callback(PORT_CL, i_port_cl.value, registers[2] & 0xF);
-            i_cl_output.change((value & 1) == 0 ? 1 : 0);
+            i_cl_output.change(is_input(value, INPUT_CL) ? 0 : 1);
         } else {
             //Bitwise operations on C. Номер разряда - это только разряды 1-3
             //слова, остальные по паспорту безразличны: без маски команда
@@ -167,7 +157,7 @@ void I8255::interface_callback(unsigned int callback_id, unsigned int new_value,
         unsigned int mode_a = (registers[3] >> 5) & 3;
         switch (mode_a) {
         case 0: // Basic I/O
-            if ((registers[3] & 0x10) != 0) registers[0] = (uint8_t)new_value;
+            if (is_input(registers[3], INPUT_A)) registers[0] = (uint8_t)new_value;
             break;
         case 1: // Strobed I/O
             // TODO: check if we have to do nothing here
@@ -183,7 +173,7 @@ void I8255::interface_callback(unsigned int callback_id, unsigned int new_value,
     case PORT_B: {
         if ((registers[3] & 0x04) == 0) {
             // Basic I/O
-            if ((registers[3] & 0x02) != 0) registers[1] = (uint8_t)new_value;
+            if (is_input(registers[3], INPUT_B)) registers[1] = (uint8_t)new_value;
         } else {
             // Strobed I/O
             // TODO: check if we have to do nothing here
@@ -192,14 +182,14 @@ void I8255::interface_callback(unsigned int callback_id, unsigned int new_value,
         break;
     }
     case PORT_CH:
-        if ((registers[3] & 0x08) != 0)
+        if (is_input(registers[3], INPUT_CH))
         {
             registers[2] &= 0x0F;
             registers[2] |= (uint8_t)new_value & 0xF0;
         }
         break;
     case PORT_CL:
-        if ((registers[3] & 0x01) != 0)
+        if (is_input(registers[3], INPUT_CL))
         {
             registers[2] &= 0xF0;
             registers[2] |= (uint8_t)new_value & 0x0F;
@@ -266,10 +256,10 @@ bool I8255::get_field(const std::string &field, unsigned int from, unsigned int 
         const uint8_t c = registers[3];
         out.numeric = false;
         out.text =
-            std::string("A=")   + ((c & 0x10) ? "in" : "out")
-                     + " B="    + ((c & 0x02) ? "in" : "out")
-                     + " CH="   + ((c & 0x08) ? "in" : "out")
-                     + " CL="   + ((c & 0x01) ? "in" : "out")
+            std::string("A=")   + (is_input(c, INPUT_A) ? "in" : "out")
+                     + " B="    + (is_input(c, INPUT_B) ? "in" : "out")
+                     + " CH="   + (is_input(c, INPUT_CH) ? "in" : "out")
+                     + " CL="   + (is_input(c, INPUT_CL) ? "in" : "out")
                      + " modeA=" + std::to_string((c >> 5) & 3)
                      + " modeB=" + std::to_string((c >> 2) & 1)
                      + ((c & 0x80) ? "" : "  (bit 7 clear: the last write was a bit set/reset)");

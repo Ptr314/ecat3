@@ -457,6 +457,19 @@ save their full logical size, including any extension.
 4. Register the factory in `Emulator::register_devices()`. The debugger asks the processor for its disassembler: override `disasm_table()` to name a table in `deploy/data/*.dis`, or `create_disasm()` to return a `DisAsm` subclass when the instruction set does not fit the table format (see `k1801vm1::create_disasm()` and `disasm_pdp11.cpp`). A decoder fills `DisasmLine` in `decode()`: the length, `valid` (false for an opcode the processor does not have - the backward disassembly trusts only real instructions), the flow (`FLOW_JUMP`/`CALL`/`RET`, `conditional`) and the target when the instruction names it; a table marks the flow in a column after the length (`J`, `JC`, `C`, `CC`, `R`, `RC`, `JI`/`CI` for a jump or call through a register or cell, `@hex` for an implied target such as `RST 38H`), the 6502 tables have their addressing mode before it. The debugger and the step over use it; `over_commands` is gone. Also for the debugger: `register_radix()` when `get_registers()` is not hex, `set_flag()`, `get_sp()` / `stack_address()` / `stack_entry_bytes()`, `stack_grows_up()` and `stack_peek()` for a stack that pushes upwards or lies outside `peek_mem()` (the 8051), `waiting()` (WAIT/HLT: a step goes on to the interrupt), `get_history()` for a processor that keeps one, `poke_mem()` with the processor's own address translation. `execute()` calls `debug_before()` before the instruction and `debug_after()` after it, both only when `m_debug != DEBUG_OFF`. A processor that counts the bus cycles of the instruction it executes answers `bus_time()` with the moment of the access in progress (the 6502 does, with its dummy reads): a device clocked in batches after the instruction but tied to the processor's clock (the Disk II sequencer, `apple2-disk2`) runs itself up to that moment on an access, so the timed loops of DOS see it at the right clock
 5. Reference in `.cfg` files via `device_id: newcpu {}`
 
+**Адреса процессора в отладчике.** Основание задаёт `register_radix()`. Листинг
+и дамп используют `debug_space()` в байтах, по умолчанию размер маппера или 64 КиБ.
+Если адреса процессора не совпадают с физическими, переопределите `direct_mapper()`
+вместе с `peek_mem()`, `poke_mem()` и `mem_writable()`. Для ВМ3 и F-11
+`direct_mapper()` возвращает `nullptr`. Подпись владельца ячейки по физическому
+адресу остаётся во вкладке маппера.
+
+Особую запись адресов задаёт `format_address()` декодера из `CPU::create_disasm()`.
+Если текст или цель перехода зависят от регистра, декодер сообщает об этом через
+`has_context()`. Для [листинга Qt](frontends.md#debugger) `capture_context()`
+фиксирует значение до отрисовки и возвращает `true` при его изменении.
+Собственный декодер процессора работает в потоке эмуляции с текущими регистрами.
+
 **Add a new device:**
 
 A card that must know which chip sits in a ROM socket (an inverted image, a revision) asks `ROM::image_name()`: the image as the configuration names it (`image` or `image_1`), not the resolved path (`apple2_cards.cpp`).

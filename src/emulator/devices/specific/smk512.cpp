@@ -11,7 +11,6 @@ static const unsigned int OFF_REG     = 077130;     // 177130, регистр р
 static const unsigned int OFF_FDC_END = 077133;
 static const unsigned int OFF_HDD     = 077740;     // 177740-177757, винчестер платы
 static const unsigned int OFF_HDD_END = 077757;
-static const unsigned int OFF_HIGH    = 077000;     // 177000: верхняя часть сегмента 7
 
 // Номер режима - разряды 4-6 значения, то есть код режима / 020
 enum {
@@ -25,8 +24,8 @@ enum {
     M_SYS   = 7     // 160
 };
 
-static const int N = SMK512::SRC_NONE;     // сегмент платой не занят
-static const int R = SMK512::SRC_ROM;      // ПЗУ платы
+static const int N = BKMemory::NONE;     // сегмент платой не занят
+static const int R = BKMemory::ROM;      // ПЗУ платы
 
 // Что стоит в сегментах 100000..170000 (до 176777) в каждом режиме: номер
 // сегмента текущей страницы, ПЗУ или ничего. Таблица режимов АльтПро (сводка
@@ -88,45 +87,41 @@ void SMK512::reset(bool cold)
     m_rd_off = false;
 }
 
-// Номер первого сегмента 4 КБ страницы: разряды 10, 2, 3, 0 значения
-unsigned int SMK512::base_of(unsigned int value)
+// Page bits 0..3 come from register bits 10, 2, 3 and 0 respectively.
+SMK512::Layout SMK512::decode(unsigned int value)
 {
-    unsigned int p = 0;
-    if (value & 02000) p += 010;
-    if (value & 4)     p += 020;
-    if (value & 010)   p += 040;
-    if (value & 1)     p += 0100;
-    return p;
+    const unsigned int page = ((value >> 10) & 1) | ((value >> 1) & 6) | ((value & 1) << 3);
+    return {(value >> MODE_SHIFT) & 7, page};
 }
 
 // Новые режим и страница. Ответы route() зависят только от режима, поэтому
 // разобранные диспетчером страницы сбрасываются лишь при его смене
 void SMK512::set_register(unsigned int value)
 {
-    const bool mode_changed = ((value ^ m_value) & 0160) != 0;
+    const unsigned int old_mode = m_layout.mode;
     m_value = value & 0177777;
-    m_base = base_of(m_value);
-    if (mode_changed && m_mapper != nullptr) m_mapper->routing_changed();
+    m_layout = decode(m_value);
+    if (m_layout.mode != old_mode && m_mapper != nullptr) m_mapper->routing_changed();
 }
 
-// Источник байта по смещению в окне, для чтения: номер сегмента страницы, R или N.
-// Верхняя часть сегмента 7 (177000-177777) читается из платы только в SYS
-// (ПЗУ) и в All (ОЗУ, перекрывая регистры)
-int SMK512::layout_source(unsigned int value, unsigned int offset)
+// At 177000 and above SYS and All drive reads, Hlt takes writes.
+// In Hlt10 the machine can still receive a write under segment 0.
+int SMK512::Layout::source(unsigned int offset, unsigned int access) const
 {
-    const unsigned int m = (value >> 4) & 7;
     if (offset >= OFF_HIGH) {
-        if (m == M_SYS) return R;
-        if (m == M_ALL) return 3;
+        if (access == MODE_W)
+            return (mode == M_HLT10 || mode == M_HLT11) ? segment(7) : N;
+        if (mode == M_SYS) return R;
+        if (mode == M_ALL) return segment(3);
         return N;
     }
-    return SEGMENTS[m][offset >> 12];
+    if (access == MODE_W && mode == M_HLT10 && offset < BKMemory::SEGMENT_BYTES) return N;
+    return segment(SEGMENTS[mode][offset / BKMemory::SEGMENT_BYTES]);
 }
 
 // Отключена ли сигналом платы собственная память машины в этом сегменте
-bool SMK512::machine_disabled(unsigned int value, unsigned int segment) const
+bool SMK512::machine_disabled(unsigned int m, unsigned int segment) const
 {
-    const unsigned int m = (value >> 4) & 7;
     if (m_bk11) {
         if (segment < 4) return UP11_OFF[m];
         if (segment < 6) return MON11_OFF[m];
@@ -136,18 +131,16 @@ bool SMK512::machine_disabled(unsigned int value, unsigned int segment) const
     return false;
 }
 
-AddressableDevice * SMK512::machine_device(unsigned int value, unsigned int offset)
+AddressableDevice * SMK512::machine_device(unsigned int mode, unsigned int offset)
 {
-    const unsigned int segment = (offset >= OFF_HIGH) ? 7 : offset >> 12;
-    if (m_mapper == nullptr || machine_disabled(value, segment)) return nullptr;
+    const unsigned int segment = (offset >= OFF_HIGH) ? 7 : offset / BKMemory::SEGMENT_BYTES;
+    if (m_mapper == nullptr || machine_disabled(mode, segment)) return nullptr;
     unsigned int on_device;
     return m_mapper->peek_owner_below(this, 0100000 + offset, on_device);
 }
 
 unsigned int SMK512::route(unsigned int address, unsigned int mode)
 {
-    const unsigned int m = mode_index();
-
     // Регистры самой платы: дисковод и винчестер отвечают сами, а запись в
     // 177130 плата еще и защелкивает
     if (address >= OFF_REG && address <= OFF_FDC_END) {
@@ -155,7 +148,7 @@ unsigned int SMK512::route(unsigned int address, unsigned int mode)
         if (!m_rd_off) return ROUTE_PASS;
         // Чтение запрещено разрядом 2: отвечает то, что плата ставит на эти
         // адреса, а если ничего - никто
-        return (source(address) != N) ? ROUTE_ANSWER : ROUTE_TIMEOUT;
+        return (m_layout.source(address, MODE_R) != N) ? ROUTE_ANSWER : ROUTE_TIMEOUT;
     }
     if (address >= OFF_HDD && address <= OFF_HDD_END) return ROUTE_PASS;
 
@@ -163,57 +156,36 @@ unsigned int SMK512::route(unsigned int address, unsigned int mode)
     // на магистрали их ответы складываются: конфликт читается единицей. Так
     // тест gid опрашивает клавиатуру (разряд 6 0177716) в режиме All, где
     // под регистром лежит его синхрокод с нулем в этом разряде
+    const int src = m_layout.source(address, mode);
     if (address >= OFF_HIGH) {
-        if (mode == MODE_W)
-            return (m == M_HLT10 || m == M_HLT11) ? ROUTE_THROUGH : ROUTE_PASS;
-        return (source(address) != N) ? ROUTE_OR : ROUTE_PASS;
+        if (src == N) return ROUTE_PASS;
+        return mode == MODE_W ? ROUTE_THROUGH : ROUTE_OR;
     }
 
-    const unsigned int segment = address >> 12;
-    const int src = SEGMENTS[m][segment];
+    const unsigned int segment = address / BKMemory::SEGMENT_BYTES;
     if (src == N)
         return base_disabled(segment) ? ROUTE_TIMEOUT : ROUTE_PASS;
     if (mode != MODE_W) return ROUTE_ANSWER;
     if (src == R) return ROUTE_TIMEOUT;
-    // Сегмент 0 в Hlt10 защищен от записи: ее принимает ОЗУ машины, если оно
-    // там есть (БК0011М), а если нет - ответа нет
-    if (m == M_HLT10 && segment == 0)
-        return base_disabled(segment) ? ROUTE_TIMEOUT : ROUTE_PASS;
     // Запись видят все: ОЗУ машины под платой тоже ее получает
     return (!base_disabled(segment) && m_bk11 && segment < 4) ? ROUTE_THROUGH : ROUTE_ANSWER;
 }
 
 unsigned int SMK512::read_byte(unsigned int offset, bool direct)
 {
-    const int src = source(offset);
+    const int src = m_layout.source(offset, MODE_R);
     if (src == N) return _FFFF;
-    const unsigned int in_segment = offset & 07777;
-    if (src == R) return m_rom_buf[in_segment];
-    const unsigned int a = ((m_base + src) << 12) + in_segment;
+    if (src == R) return m_rom_buf[BKMemory::address(0, offset)];
+    const unsigned int a = BKMemory::address(src, offset);
     if (m_ram_buf != nullptr) return m_ram_buf[a];
     return direct ? m_ram->get_direct(a) : m_ram->get_value(a);
 }
 
-// Куда ложится запись: сегмент страницы или N. ПЗУ, Hlt10 ниже 110000 и
-// 177000-177777 вне режимов Hlt записи не принимают
-int SMK512::layout_write_source(unsigned int value, unsigned int offset)
-{
-    const unsigned int m = (value >> 4) & 7;
-    int src;
-    if (offset >= OFF_HIGH)
-        src = (m == M_HLT10 || m == M_HLT11) ? 7 : N;
-    else
-        src = SEGMENTS[m][offset >> 12];
-    if (src == R) return N;
-    if (m == M_HLT10 && offset < 010000) return N;
-    return src;
-}
-
 void SMK512::write_byte(unsigned int offset, unsigned int value)
 {
-    const int src = write_source(offset);
-    if (src == N) return;
-    const unsigned int a = ((m_base + src) << 12) + (offset & 07777);
+    const int src = m_layout.source(offset, MODE_W);
+    if (src < 0) return;
+    const unsigned int a = BKMemory::address(src, offset);
     if (m_ram_buf != nullptr) m_ram_buf[a] = (uint8_t)value;
     else m_ram->set_value(a, value);
 }
@@ -243,12 +215,11 @@ unsigned int SMK512::get_direct(unsigned int address)
 // источник у обоих байтов один
 unsigned int SMK512::get_value_word(unsigned int address)
 {
-    const int src = source(address);
+    const int src = m_layout.source(address, MODE_R);
     if (src == N) return _FFFF;
-    const unsigned int in_segment = address & 07776;
     const uint8_t * p;
-    if (src == R) p = m_rom_buf + in_segment;
-    else if (m_ram_buf != nullptr) p = m_ram_buf + ((m_base + src) << 12) + in_segment;
+    if (src == R) p = m_rom_buf + BKMemory::address(0, address & ~1u);
+    else if (m_ram_buf != nullptr) p = m_ram_buf + BKMemory::address(src, address & ~1u);
     else return read_byte(address, false) | (read_byte(address + 1, false) << 8);
     return p[0] | (p[1] << 8);
 }
@@ -271,9 +242,9 @@ void SMK512::set_value(unsigned int address, unsigned int value, bool force)
 void SMK512::set_value_word(unsigned int address, unsigned int value, bool force)
 {
     (void)force;
-    const int src = write_source(address);
-    if (src != N) {
-        const unsigned int a = ((m_base + src) << 12) + (address & 07776);
+    const int src = m_layout.source(address, MODE_W);
+    if (src >= 0) {
+        const unsigned int a = BKMemory::address(src, address & ~1u);
         if (m_ram_buf != nullptr) {
             m_ram_buf[a] = (uint8_t)value;
             m_ram_buf[a + 1] = (uint8_t)(value >> 8);
@@ -298,7 +269,7 @@ emulator::Result SMK512::load_state(const StateReader &r)
     emulator::Result res = AddressableDevice::load_state(r);
     if (!res) return res;
     r.u("register", m_value);
-    m_base = base_of(m_value);
+    m_layout = decode(m_value);
     r.b("strobe", m_strobe);
     r.b("read_off", m_rd_off);
     return emulator::Result::ok();
@@ -326,12 +297,12 @@ bool SMK512::get_field(const std::string &field, unsigned int from, unsigned int
     if (field == "mode") {
         out.numeric = true;
         out.width = 8;
-        out.values.push_back(m_value & 0160);
+        out.values.push_back(m_layout.mode << MODE_SHIFT);
         return true;
     }
     if (field == "page") {
         out.numeric = true;
-        out.values.push_back(page_base() >> 3);
+        out.values.push_back(m_layout.page);
         return true;
     }
     if (field == "read_off") {
@@ -344,14 +315,14 @@ bool SMK512::get_field(const std::string &field, unsigned int from, unsigned int
         // там читается - страница и сегмент памяти платы, ее ПЗУ, память
         // машины или ничего
         out.numeric = false;
-        const unsigned int base = page_base();
         for (unsigned int s = 0; s < 9; s++) {
-            const int src = (s < 8) ? SEGMENTS[mode_index()][s] : source(OFF_HIGH);
+            const unsigned int offset = (s < 8) ? s * BKMemory::SEGMENT_BYTES : OFF_HIGH;
+            const int src = m_layout.source(offset, MODE_R);
             std::string what;
             if (src == R) what = "rom";
             else if (src == N && s == 8) what = base_disabled(7) ? "none" : "machine";
-            else if (src == N) what = (machine_device(m_value, s << 12) != nullptr) ? "machine" : "none";
-            else what = "page " + std::to_string((base + src) >> 3) + " segment " + std::to_string((base + src) & 7);
+            else if (src == N) what = (machine_device(m_layout.mode, offset) != nullptr) ? "machine" : "none";
+            else what = "page " + std::to_string(m_layout.page) + " segment " + std::to_string(src % SEGMENTS_PER_PAGE);
             if (!out.text.empty()) out.text += "\n";
             out.text += "        " + std::string(s < 8 ? "1" + std::to_string(s) + "0000" : "177000")
                       + ": " + what;

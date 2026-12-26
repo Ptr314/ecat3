@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
-# Description: PDP-11, 8080 and 65C02 instruction boundaries and branch targets.
+# Description: PDP-11, 8080, 65C02 and 8086 instruction boundaries and branch targets.
 MACHINE "../tests/files/cpu-disasm.ext"
 COMMAND cpu.pause()
 # JSR PC,10(PC) targets 001020. BR . lands on itself.
@@ -13,4 +13,22 @@ LOG i80.disasm($100,$107)
 # BBR0 uses the address after the displacement, not the zero-page operand.
 COMMAND ram.set($200,$0F,$12,$05)
 LOG c02.disasm($200,$202)
+# VM3 page zero -> physical $10000. The same VA fetches different code.
+COMMAND ram.set16(001000,000240)
+COMMAND upper.set16(001000,000401)
+LOG vm3.disasm(001000)
+COMMAND vm3.setreg(KPAR0,002000)
+COMMAND vm3.setreg(KPDR0,077406)
+COMMAND vm3.setreg(SR0,1)
+LOG vm3.disasm(001000)
+# JMP short -6 at IP 2 wraps inside the segment.
+COMMAND upper.set(2,$EB,$FA)
+COMMAND x86.setreg(CS,$1000)
+LOG x86.disasm($10002)
+COMMAND x86.setreg(CS,$0FFF)
+LOG x86.disasm($10002)
+# FFFF:0012 is linear 00002. Jump back to FFFF:FFFE.
+COMMAND ram.set(2,$EB,$EA)
+COMMAND x86.setreg(CS,$FFFF)
+LOG x86.disasm(2)
 EXIT

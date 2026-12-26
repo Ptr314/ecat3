@@ -270,6 +270,8 @@ public:
     virtual unsigned int get_pc() override;
     int last_write_clocks() const override { return (m_timing != nullptr) ? m_timing->m_write_at : -1; }
     virtual unsigned int get_command() override;
+    unsigned int debug_space() const override { return 0x10000; }
+    MemoryMapper * direct_mapper() const override { return core->is_vm3() ? nullptr : mm; }
     unsigned int peek_mem(unsigned int address) override;
     bool poke_mem(unsigned int address, unsigned int value) override;
     bool mem_writable(unsigned int address) override;

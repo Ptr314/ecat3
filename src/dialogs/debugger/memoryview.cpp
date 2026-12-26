@@ -42,16 +42,15 @@ MemorySource memory_of_cpu(CPU * cpu)
 {
     MemorySource s;
     s.title = QString::fromStdString(cpu->name);
-    s.size = code_space(cpu);
+    s.size = cpu->debug_space();
     s.base = view_base(cpu);
     s.read = [cpu](unsigned int a) { return cpu->peek_mem(a) & 0xFF; };
     s.write = [cpu](unsigned int a, unsigned int v) { cpu->poke_mem(a, v); };
     s.writable = [cpu](unsigned int a) { return cpu->mem_writable(a); };
-    //The ВМ3 sees its memory through the MMU, the mapper is physical
-    MemoryMapper * mm = cpu->mm;
-    const int base = s.base;
-    if (mm != nullptr && cpu->type != "1801vm3")
+    if (MemoryMapper * mm = cpu->direct_mapper()) {
+        const int base = s.base;
         s.owner = [mm, base](unsigned int a) { return owner_text(mm, a, base); };
+    }
     return s;
 }
 

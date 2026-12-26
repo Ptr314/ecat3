@@ -28,7 +28,7 @@ static const unsigned int SCREEN_BYTES = LINE_BYTES * LINES;    //040000
 static const unsigned int CPU_SPACE = 0x10000;
 static const int CPU_SCREEN_PAGE = 1;                       //040000, where the БК0010 screen is
 static const unsigned int BOARD_WINDOW = 0100000;           //where the СМК-512 and А16М show their memory
-static const unsigned int BOARD_SEGMENT = 010000;           //they do that by 4 KB
+static const unsigned int BOARD_SEGMENT = BKMemory::SEGMENT_BYTES;
 
 //The picture always takes the proportions of the screen, 512 x 256
 static const int VIEW_W = 512;
@@ -387,19 +387,11 @@ void BKScreenWindow::update_view()
             if (!(smk512 != nullptr && smk512->board_ram() == ram) && !(a16m != nullptr && a16m->board_ram() == ram))
                 continue;
             board = true;
-            const unsigned int value = (smk512 != nullptr) ? smk512->latched() : 0;
             const unsigned int first = start / BOARD_SEGMENT;
             for (unsigned int w = 0; w < CPU_SPACE - BOARD_WINDOW; w += BOARD_SEGMENT) {
-                int src;
-                unsigned int segment;
-                if (smk512 != nullptr) {
-                    src = SMK512::layout_source(value, w);
-                    segment = SMK512::page_of(value) * 8 + (unsigned int)src;
-                } else {
-                    src = a16m->layout_source(w);
-                    segment = (unsigned int)src;
-                }
-                if (src < 0 || src == SMK512::SRC_ROM || src == A16M::SRC_ROM) continue;
+                const int src = smk512 ? smk512->layout().source(w, MODE_R) : a16m->read_source(w);
+                if (src < 0) continue;
+                const unsigned int segment = (unsigned int)src;
                 if (segment >= first && segment < first + SCREEN_BYTES / BOARD_SEGMENT)
                     mapped.push_back(std::make_pair(segment - first, w / BOARD_SEGMENT));
             }

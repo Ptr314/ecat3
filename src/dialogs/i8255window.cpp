@@ -64,9 +64,8 @@ void I8255Window::update()
     ui->binD->setText(QString("%1").arg(vd, 8, 2, QChar('0')));
     ui->hexD->setText(fmt_num(vd, base, digits));
 
-    ui->modeA->setText(((vd &  0x10) != 0)?I8255Window::tr("Input"):I8255Window::tr("Output"));
-    ui->modeB->setText(((vd &  0x02) != 0)?I8255Window::tr("Input"):I8255Window::tr("Output"));
-    ui->modeCH->setText(((vd & 0x08) != 0)?I8255Window::tr("Input"):I8255Window::tr("Output"));
-    ui->modeCL->setText(((vd & 0x01) != 0)?I8255Window::tr("Input"):I8255Window::tr("Output"));
-
+    ui->modeA->setText(I8255::is_input(vd, I8255::INPUT_A) ? tr("Input") : tr("Output"));
+    ui->modeB->setText(I8255::is_input(vd, I8255::INPUT_B) ? tr("Input") : tr("Output"));
+    ui->modeCH->setText(I8255::is_input(vd, I8255::INPUT_CH) ? tr("Input") : tr("Output"));
+    ui->modeCL->setText(I8255::is_input(vd, I8255::INPUT_CL) ? tr("Input") : tr("Output"));
 }

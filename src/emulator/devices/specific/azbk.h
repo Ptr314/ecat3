@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "emulator/core.h"
+#include "bk_memory.h"
 
 // Контроллер AZBK (MAXIOL) в разъеме МПИ БК0011М: маппер его 32 МБ памяти,
 // регистры платы и пуск. Экран и блиттер (azbk-vga), звук (azbk-sound) и
@@ -53,11 +54,14 @@ class AZBK: public AddressableDevice
 {
 public:
     // Не PAGE_SIZE: так называется макрос limits.h у Emscripten (и у других libc)
-    static const unsigned int PAGE_BYTES = 4096;
+    static const unsigned int PAGE_BYTES = BKMemory::SEGMENT_BYTES;
     static const unsigned int PAGES = 8192;             // 32 МБ
     static const unsigned int ROM_PAGE = 0100;          // слот R00
     static const unsigned int ROM_PAGES = 0100;         // R00..R63
     static const unsigned int LOGO_PAGE = 040;
+    static const unsigned int IO_PAGE = 0177000;
+    static const unsigned int SMK_PAGE = 0200;
+    static const unsigned int SMK_PAGES = 0200;
 
     // Разряды 177346
     static const unsigned int CTRL_50HZ    = 1u << 2;
@@ -161,7 +165,8 @@ public:
     uint8_t * memory() const { return m_buf; }
     unsigned int memory_size() const { return m_ram_size; }
     uint32_t page_generation(unsigned int page) const { return page < PAGES ? m_page_gen[page] : 0; }
-    // Запись в память AZ мимо процессора (блиттер, диск)
+    // Physical byte writes update the page generation, as do block transfers.
+    void write_ram(unsigned int address, unsigned int value);
     void touch_page(unsigned int page) { if (page < PAGES) m_page_gen[page]++; }
     void touch_all() { for (uint32_t &g : m_page_gen) g++; }
     unsigned int control() const { return m_ctrl; }

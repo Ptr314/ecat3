@@ -28,6 +28,9 @@ private:
     bool m_has_control_default;
 
 public:
+    enum InputMask { INPUT_A = 0x10, INPUT_B = 0x02, INPUT_CH = 0x08, INPUT_CL = 0x01 };
+    static bool is_input(unsigned int control, InputMask port) { return (control & port) != 0; }
+
     I8255(InterfaceManager *im, EmulatorConfigDevice *cd);
 
     emulator::Result load_config(SystemData *sd) override;

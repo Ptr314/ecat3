@@ -21,7 +21,8 @@ static const unsigned int R_C130  = 0177350;
 static const unsigned int R_C716  = 0177352;
 static const unsigned int R_VER   = 0177370;
 static const unsigned int R_716   = 0177716;
-static const unsigned int IO_PAGE = 0177000;    // окна кончаются на 176777
+
+const unsigned int AZBK::IO_PAGE;
 
 // Разряды 177346, которые программа не пишет: версия платы (0) и тип доработки
 static const unsigned int CTRL_READ_ONLY = AZBK::CTRL_REV037 | 3u;
@@ -49,7 +50,7 @@ emulator::Result AZBK::load_config(SystemData *sd)
 
     m_ram = dynamic_cast<Memory*>(im->dm->get_device_by_name(cd->get_parameter("ram").value));
     // Не меньше страниц СМК (0377): ниже ими пользуется сам контроллер
-    if (m_ram == nullptr || !m_ram->is_plain() || m_ram->get_size() < 0400 * PAGE_BYTES)
+    if (m_ram == nullptr || !m_ram->is_plain() || m_ram->get_size() < (SMK_PAGE + SMK_PAGES) * PAGE_BYTES)
         return emulator::Result::error(emulator::ErrorCode::ConfigError, bad);
     m_buf = m_ram->get_buffer();
     m_ram_size = m_ram->get_size();
@@ -212,7 +213,7 @@ void AZBK::routes_changed()
 // 177716 (3, 4 - внешние ПЗУ, которых нет), 12-13 - ПЗУ БОС, 14-15 - ничего
 unsigned int AZBK::route(unsigned int address, unsigned int mode)
 {
-    const unsigned int n = (address >> 12) & 15;
+    const unsigned int n = (address / PAGE_BYTES) & 15;
     const bool active = ((m_active >> n) & 1) != 0;
     const bool off = bk_memory_off(n);
     if (mode != MODE_W) {
@@ -296,7 +297,7 @@ void AZBK::write_130(unsigned int w)
     m_copy130 = w;
 
     const unsigned int page = ((w >> 10) & 1) << 3 | ((w >> 3) & 1) << 2 | ((w >> 2) & 1) << 1 | (w & 1);
-    const unsigned int base = 0200 | (page << 3);
+    const unsigned int base = SMK_PAGE | (page << 3);
     unsigned int *p = m_pre_smk_win;
     // Окна, которые режим не называет, сохраняют прежнее значение
     switch ((w >> 4) & 7) {
@@ -422,7 +423,7 @@ static unsigned int merge_byte(unsigned int old, unsigned int address, unsigned 
 unsigned int AZBK::get_value(unsigned int address)
 {
     if (address < IO_PAGE) {
-        const unsigned int a = m_win[address >> 12] * PAGE_BYTES + (address & 07777);
+        const unsigned int a = BKMemory::address(m_win[address / PAGE_BYTES], address);
         return (a < m_ram_size) ? m_buf[a] : 0xFF;
     }
     const unsigned int v = read_register(address, false);
@@ -441,7 +442,7 @@ unsigned int AZBK::get_direct(unsigned int address)
 unsigned int AZBK::get_value_word(unsigned int address)
 {
     if (address < IO_PAGE) {
-        const unsigned int a = m_win[address >> 12] * PAGE_BYTES + (address & 07776);
+        const unsigned int a = BKMemory::address(m_win[address / PAGE_BYTES], address & ~1u);
         return (a + 1 < m_ram_size) ? (m_buf[a] | (m_buf[a + 1] << 8)) : 0177777;
     }
     return read_register(address, false);
@@ -451,13 +452,9 @@ void AZBK::set_value(unsigned int address, unsigned int value, bool force)
 {
     (void)force;
     if (address < IO_PAGE) {
-        const unsigned int n = address >> 12;
+        const unsigned int n = address / PAGE_BYTES;
         if (window_ro(n)) return;
-        const unsigned int a = m_win[n] * PAGE_BYTES + (address & 07777);
-        if (a < m_ram_size) {
-            m_buf[a] = (uint8_t)value;
-            m_page_gen[m_win[n]]++;
-        }
+        write_ram(BKMemory::address(m_win[n], address), value);
         return;
     }
     const unsigned int a = address & ~1u;
@@ -475,23 +472,30 @@ void AZBK::set_value_word(unsigned int address, unsigned int value, bool force)
 {
     (void)force;
     if (address < IO_PAGE) {
-        const unsigned int n = address >> 12;
+        const unsigned int n = address / PAGE_BYTES;
         if (window_ro(n)) return;
-        const unsigned int a = m_win[n] * PAGE_BYTES + (address & 07776);
+        const unsigned int a = BKMemory::address(m_win[n], address & ~1u);
         if (a + 1 < m_ram_size) {
             m_buf[a] = (uint8_t)value;
             m_buf[a + 1] = (uint8_t)(value >> 8);
-            m_page_gen[m_win[n]]++;
+            touch_page(m_win[n]);
         }
         return;
     }
     write_register(address, value);
 }
 
-// Память окон; регистры отладчик только показывает
+void AZBK::write_ram(unsigned int address, unsigned int value)
+{
+    if (address >= m_ram_size) return;
+    m_buf[address] = (uint8_t)value;
+    touch_page(address / PAGE_BYTES);
+}
+
+// The register area is read-only in a CPU dump.
 bool AZBK::debug_writable(unsigned int address) const
 {
-    return address < IO_PAGE && !window_ro(address >> 12);
+    return address < IO_PAGE && !window_ro(address / PAGE_BYTES);
 }
 
 //---------------------------------------------------------------- снимок ---

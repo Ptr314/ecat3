@@ -24,14 +24,7 @@
 #include "dialogs/debugger/memoryview.h"
 
 static const unsigned int SPACE = 0200000;      //the processor's 64 KB
-static const unsigned int IO_PAGE = 0177000;    //the windows end at 0176777
 static const unsigned int TABLE_PAGES = 16;     //the run of AZ pages the table lists
-
-//The БК0011М page whose shadow the AZ pages 4c..4c+3 are: c is the code of
-//bits 14-12 of 0177716, as AZBK::write_716() sets the windows
-static const unsigned int BK_PAGE_OF_CODE[8] = { 1, 5, 2, 3, 4, 7, 0, 6 };
-static const unsigned int SMK_PAGE = 0200;      //0200-0377: the СМК-512 the board emulates
-static const unsigned int FREE_PAGE = 0400;
 
 static QString file_name(const std::string &path)
 {
@@ -46,6 +39,11 @@ AZBKWindow::State::State():
         rd[n] = wr[n] = ROUTE_PASS;
         ro[n] = false;
     }
+}
+
+unsigned int AZBKWindow::State::window_address(unsigned int a) const
+{
+    return a < AZBK::IO_PAGE ? BKMemory::address(win[a / AZBK::PAGE_BYTES], a) : _FFFF;
 }
 
 bool AZBKWindow::State::operator==(const State &o) const
@@ -165,6 +163,8 @@ QString AZBKWindow::page_number(unsigned int page) const
 //What the AZ memory holds in a page (the map of MAXIOL's description)
 QString AZBKWindow::describe_page(unsigned int page) const
 {
+    // MAXIOL groups the shadow pages by the bank code of 0177716.
+    static const unsigned int BK_PAGE_OF_CODE[8] = { 1, 5, 2, 3, 4, 7, 0, 6 };
     if (page < AZBK::LOGO_PAGE)
         return tr("BK RAM page %1, part %2").arg(BK_PAGE_OF_CODE[page >> 2]).arg(page & 3);
     if (page == AZBK::LOGO_PAGE)
@@ -172,7 +172,7 @@ QString AZBKWindow::describe_page(unsigned int page) const
     if (page == 076) return tr("screenshot header");
     if (page == 077) return tr("BIOS variables");
     if (page < AZBK::ROM_PAGE) return tr("service");
-    if (page < AZBK::ROM_PAGE + AZBK::ROM_PAGES) {
+    if (page < AZBK::SMK_PAGE) {
         const unsigned int slot = page - AZBK::ROM_PAGE;
         const QString r = QString("R%1").arg(slot, 2, 10, QChar('0'));
         for (const AZBK::Slot &s : m_slots) {
@@ -183,15 +183,15 @@ QString AZBKWindow::describe_page(unsigned int page) const
         }
         return tr("ROM %1, empty").arg(r);
     }
-    if (page < FREE_PAGE)
-        return tr("SMK-512 page %1, segment %2").arg((page - SMK_PAGE) >> 3, 0, m_base).arg((page - SMK_PAGE) & 7);
+    if (page < AZBK::SMK_PAGE + AZBK::SMK_PAGES)
+        return tr("SMK-512 page %1, segment %2").arg((page - AZBK::SMK_PAGE) >> 3, 0, m_base).arg((page - AZBK::SMK_PAGE) & 7);
     return tr("free");
 }
 
 //A byte of the AZ memory, for the status line
-QString AZBKWindow::az_text(unsigned int page, unsigned int offset) const
+QString AZBKWindow::az_text(unsigned int a) const
 {
-    const unsigned int a = page * AZBK::PAGE_BYTES + offset;
+    const unsigned int page = a / AZBK::PAGE_BYTES;
     return QString::fromStdString(m_ram->name) + " + " + fmt_num(a, m_base, addr_digits(m_ram->get_size() - 1, m_base))
            + " (" + tr("page %1: %2").arg(page_number(page), describe_page(page)) + ")";
 }
@@ -206,7 +206,7 @@ QString AZBKWindow::seen_at(unsigned int page) const
         if (m_state.rd[n] == ROUTE_ANSWER || m_state.rd[n] == ROUTE_OR) how = tr("answers");
         else if (m_state.wr[n] == ROUTE_SNOOP) how = tr("shadow");
         else how = tr("not answering");
-        where << fmt_num(n << 12, m_base, addr_digits(0, m_base)) + " " + how;
+        where << fmt_num(n * AZBK::PAGE_BYTES, m_base, addr_digits(0, m_base)) + " " + how;
     }
     return where.isEmpty() ? tr("nowhere") : where.join(", ");
 }
@@ -263,13 +263,13 @@ MemorySource AZBKWindow::source_now()
         QString below = tr("nothing");
         if (mm != nullptr) {
             unsigned int offset = 0;
-            AddressableDevice * owner = (a < IO_PAGE) ? mm->peek_owner_below(board, a, offset) : mm->peek_owner(a, offset);
+            AddressableDevice * owner = (a < AZBK::IO_PAGE) ? mm->peek_owner_below(board, a, offset) : mm->peek_owner(a, offset);
             if (owner != nullptr)
                 below = QString::fromStdString(owner->name) + " + " + fmt_num(offset, base, addr_digits(offset, base));
         }
-        if (a >= IO_PAGE) return below;
-        const unsigned int n = a >> 12;
-        const QString az = az_text(m_state.win[n], a & 07777);
+        if (a >= AZBK::IO_PAGE) return below;
+        const unsigned int n = a / AZBK::PAGE_BYTES;
+        const QString az = az_text(m_state.window_address(a));
         switch (m_state.rd[n]) {
         case ROUTE_ANSWER:  return az;
         case ROUTE_OR:      return az + " | " + below;
@@ -292,27 +292,15 @@ MemorySource AZBKWindow::source_pages()
     s.base = m_base;
     Memory * ram = m_ram;
     AZBK * board = d;
-    const unsigned int size = ram->get_size();
-    s.read = [this, ram, size](unsigned int a) -> unsigned int {
-        if (a >= IO_PAGE) return 0xFF;
-        const unsigned int at = m_state.win[a >> 12] * AZBK::PAGE_BYTES + (a & 07777);
-        return (at < size) ? (ram->get_direct(at) & 0xFF) : 0xFF;
+    s.read = [this, ram](unsigned int a) -> unsigned int {
+        const unsigned int at = m_state.window_address(a);
+        return at < ram->get_size() ? ram->get_direct(at) & 0xFF : 0xFF;
     };
-    s.writable = [this, size](unsigned int a) {
-        return a < IO_PAGE && m_state.win[a >> 12] * AZBK::PAGE_BYTES + (a & 07777) < size;
-    };
-    //The screen of the board redraws the lines of a page written to
-    s.write = [this, ram, board, size](unsigned int a, unsigned int v) {
-        if (a >= IO_PAGE) return;
-        const unsigned int page = m_state.win[a >> 12];
-        const unsigned int at = page * AZBK::PAGE_BYTES + (a & 07777);
-        if (at >= size) return;
-        ram->set_value(at, v & 0xFF, true);
-        board->touch_page(page);
-    };
+    s.writable = [this, ram](unsigned int a) { return m_state.window_address(a) < ram->get_size(); };
+    s.write = [this, board](unsigned int a, unsigned int v) { board->write_ram(m_state.window_address(a), v); };
     s.owner = [this](unsigned int a) -> QString {
-        if (a >= IO_PAGE) return tr("no window");
-        return az_text(m_state.win[a >> 12], a & 07777);
+        const unsigned int at = m_state.window_address(a);
+        return at == _FFFF ? tr("no window") : az_text(at);
     };
     return s;
 }
@@ -328,13 +316,10 @@ MemorySource AZBKWindow::source_memory()
     AZBK * board = d;
     s.read = [ram](unsigned int a) { return ram->get_direct(a) & 0xFF; };
     s.writable = [](unsigned int) { return true; };
-    s.write = [ram, board](unsigned int a, unsigned int v) {
-        ram->set_value(a, v & 0xFF, true);
-        board->touch_page(a / AZBK::PAGE_BYTES);
-    };
+    s.write = [board](unsigned int a, unsigned int v) { board->write_ram(a, v); };
     s.owner = [this](unsigned int a) -> QString {
         const unsigned int page = a / AZBK::PAGE_BYTES;
-        return tr("%1; the processor: %2").arg(az_text(page, a % AZBK::PAGE_BYTES), seen_at(page));
+        return tr("%1; the processor: %2").arg(az_text(a), seen_at(page));
     };
     return s;
 }
@@ -348,7 +333,7 @@ void AZBKWindow::read_board()
     MemoryMapper * mm = (m_cpu != nullptr) ? m_cpu->mm : nullptr;
     e->invoke([&s, board, mm]() {
         for (unsigned int n = 0; n < 16; n++) {
-            const unsigned int a = n << 12;
+            const unsigned int a = n * AZBK::PAGE_BYTES;
             s.win[n] = board->window_page(n);
             s.rd[n] = board->route(a, MODE_R);
             s.wr[n] = board->route(a, MODE_W);
@@ -461,14 +446,15 @@ void AZBKWindow::show_layout()
         const int digits = addr_digits(0, m_base);
         for (unsigned int n = 0; n < 16; n++) {
             const unsigned int page = m_state.win[n];
-            rows.push_back(QStringList() << fmt_num(n << 12, m_base, digits)
+            const unsigned int a = n * AZBK::PAGE_BYTES;
+            rows.push_back(QStringList() << fmt_num(a, m_base, digits)
                                          << page_number(page) + " " + describe_page(page)
                                          << read_text(n) << write_text(n));
-            offsets.push_back(n << 12);
+            offsets.push_back(a);
         }
         const QString regs = tr("registers of the machine");
-        rows.push_back(QStringList() << fmt_num(IO_PAGE, m_base, digits) << "" << regs << regs);
-        offsets.push_back(IO_PAGE);
+        rows.push_back(QStringList() << fmt_num(AZBK::IO_PAGE, m_base, digits) << "" << regs << regs);
+        offsets.push_back(AZBK::IO_PAGE);
     }
 
     if (m_layout->columnCount() != header.size() || m_layout->headerItem()->text(0) != header[0]) {

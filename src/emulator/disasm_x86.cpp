@@ -91,6 +91,30 @@ emulator::Result DisAsmX86::load_file(MAYBE_UNUSED const std::string &file_name)
     return emulator::Result::ok();
 }
 
+bool DisAsmX86::capture_context()
+{
+    if (!m_cs) return false;
+    const uint16_t value = *m_cs;
+    const bool changed = m_captured && value != m_snapshot;
+    m_snapshot = value;
+    m_captured = true;
+    return changed;
+}
+
+// The 20-bit bus wraps inside segments whose base is above F0000.
+bool DisAsmX86::code_offset(unsigned int address, unsigned int &ip) const
+{
+    ip = (address - (cs() << 4)) & 0xFFFFF;
+    return m_cs && ip <= 0xFFFF;
+}
+
+std::string DisAsmX86::format_address(unsigned int address, int, int) const
+{
+    unsigned int ip;
+    if (code_offset(address, ip)) return hex_str(cs(), 4) + ":" + hex_str(ip, 4);
+    return hex_str(address, 5) + "    ";
+}
+
 unsigned int DisAsmX86::decode(CommandBytes bytes, unsigned int PC, unsigned int max_len, DisasmLine * out)
 {
     *out = DisasmLine();
@@ -115,11 +139,11 @@ unsigned int DisAsmX86::decode(CommandBytes bytes, unsigned int PC, unsigned int
     std::string s;
     //IP wraps inside the segment: a short jump back from IP 0002 lands at
     //CS:FFxx, not below the segment
-    const unsigned base = (m_cs != nullptr) ? ((unsigned)*m_cs << 4) : 0;
-    const bool in_cs = m_cs != nullptr && PC >= base && PC - base <= 0xFFFF;
+    unsigned int ip_offset;
+    const bool in_cs = code_offset(PC, ip_offset);
     auto target = [&](int d) -> unsigned {
         if (!in_cs) return (unsigned)(PC + r.pos + d) & 0xFFFFF;
-        return (base + ((PC - base + r.pos + d) & 0xFFFF)) & 0xFFFFF;
+        return ((cs() << 4) + ((ip_offset + r.pos + d) & 0xFFFF)) & 0xFFFFF;
     };
     //The flow of the instruction, set by the cases that change it
     auto flow = [&](DisasmFlow f, bool conditional) { out->flow = f; out->conditional = conditional; };

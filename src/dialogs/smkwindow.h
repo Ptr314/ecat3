@@ -7,6 +7,7 @@
 
 #include "dialogs/genericdbgwnd.h"
 #include "emulator/emulator.h"
+#include "emulator/devices/specific/smk512.h"
 
 class QComboBox;
 class QLabel;
@@ -15,7 +16,6 @@ class QTreeWidget;
 class QTimer;
 class QVBoxLayout;
 class MemoryPanel;
-class SMK512;
 struct MemorySource;
 
 //The window 0100000-0177777 of the СМК-512 as the processor sees it now, as it
@@ -49,22 +49,23 @@ private:
     QTimer * m_save_timer;      //the choice goes to the ini a second after the last change
 
     unsigned int m_latched;     //the board's register at the last read
+    SMK512::Layout m_current;
     bool m_read_off;
 
     //The mode and page chosen by hand: the selectors show the board's own in
     //the view of the window now, and get these back when it is left
-    int m_sel_mode;
-    int m_sel_page;
+    SMK512::Layout m_selected;
 
-    unsigned int selected_value() const;
-    QString describe(unsigned int value, unsigned int offset) const;
-    QString board_text(unsigned int value, unsigned int offset) const;
+    QString describe(unsigned int mode, unsigned int offset, int src) const;
+    QString segment_text(unsigned int src) const;
+    QString cell_text(int src, unsigned int at) const;
+    QString board_text(unsigned int mode, unsigned int offset, int src) const;
     MemorySource source_now();
-    MemorySource source_mode(unsigned int value);
+    MemorySource source_mode(SMK512::Layout layout);
     MemorySource source_page(unsigned int page);
     void read_board();
     void show_register();
-    void show_selection();
+    void show_selection(const SMK512::Layout &layout);
     void load_choice();
     void save_choice();
     void write_choice();
