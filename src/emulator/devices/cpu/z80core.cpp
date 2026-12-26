@@ -499,7 +499,7 @@ inline void z80core::do_DD_FD_CB(unsigned int prefix, unsigned int * cycles)
         *cycles += 12;
     }
 
-    if (ZZZ != 0b110) {
+    if (ZZZ != 6) {
         context.registers.reg_array_8[REGISTERS8[ZZZ]] = D.b.L;
     }
 }
@@ -1270,9 +1270,9 @@ unsigned int z80core::execute_command()
             context.halted = true;
         } else {
             //LD DDD, SSS
-            T.b.L = get_first_8(ZZZ, &address, &cycles, YYY == 0b110);
+            T.b.L = get_first_8(ZZZ, &address, &cycles, YYY == 6);
             if (context.global_prefix !=0 && YYY==6) { address = get_index_address(); cycles += 8; }   // [IX, IY + d] as a destination
-            store_value_8(YYY, address, T.b.L, &cycles, ZZZ == 0b110);
+            store_value_8(YYY, address, T.b.L, &cycles, ZZZ == 6);
         }
         break;
     case 2:
@@ -1595,7 +1595,7 @@ unsigned int z80core::execute_command()
                             // IN YYY, [C]
                             D.b.L = read_port(REG_BC); cycles += 4;
                             MEMPTR = static_cast<uint16_t>(REG_BC + 1);
-                            if (YYY2 != 0b110)                      //110: only flags are set (undoc)
+                            if (YYY2 != 6)                          //110: only flags are set (undoc)
                                 context.registers.reg_array_8[REGISTERS8[YYY2]] = D.b.L;
                             calc_z80_flags(
                                 D.b.L,                               //Value
@@ -1607,7 +1607,7 @@ unsigned int z80core::execute_command()
                             break;
                         case 1:
                             // ED 01 YYY 001
-                            if (YYY2 == 0b110) {
+                            if (YYY2 == 6) {
                                 // ED 01 110 001
                                 // *OUT [C], 0
                                 write_port(REG_BC, 0);  cycles += 4;

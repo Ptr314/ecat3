@@ -517,6 +517,18 @@ if(ENABLE_HEADLESS OR ENABLE_SELFTEST)
     set(CMAKE_AUTOMOC OFF)
     set(CMAKE_AUTOUIC OFF)
     set(CMAKE_AUTORCC OFF)
+    # The console targets require C++17, which hides newer language features
+    # in the emulator. Compile just the core separately, without linking it.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
+        set(core_cxx11_sources ${ECAT_CORE_SOURCES})
+        list(FILTER core_cxx11_sources INCLUDE REGEX "/src/emulator/")
+        add_library(check_core_cxx11 OBJECT EXCLUDE_FROM_ALL ${core_cxx11_sources})
+        set_target_properties(check_core_cxx11 PROPERTIES CXX_STANDARD 11 CXX_EXTENSIONS OFF)
+        target_compile_options(check_core_cxx11 PRIVATE -pedantic-errors)
+        target_compile_definitions(check_core_cxx11 PRIVATE FORCE_STD_THREADING)
+        target_link_libraries(check_core_cxx11 PRIVATE dsk_tools_core)
+    endif()
+
     add_library(ecat_console_core OBJECT
         ${ECAT_CORE_SOURCES}
         headless/renderer_null.h headless/renderer_null.cpp

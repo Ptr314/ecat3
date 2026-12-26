@@ -101,8 +101,8 @@ void Agat_FDC840::update_status()
 
     const bool loaded = (selected_drive < drives_count) ? drives[selected_drive]->get_loaded() : false;
 
-    uint8_t status_fdd =   ((drives_count>1)?0b00:0b11                   << 0)    //FDD2 type
-                         + (0b00                                         << 2)    //FDD1 type
+    uint8_t status_fdd =   ((drives_count > 1 ? 0 : 3)                   << 0)    //FDD2 type
+                         + (0                                            << 2)    //FDD1 type
                          + (((selected_drive < drives_count)?
                                 (drives[selected_drive]->is_index()?0:1)
                                 :1

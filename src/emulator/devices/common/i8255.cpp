@@ -51,13 +51,13 @@ void I8255::reset(MAYBE_UNUSED bool cold)
 
 unsigned int I8255::get_value(unsigned int address)
 {
-    uint8_t data = registers[address & 0b11];
+    uint8_t data = registers[address & 3];
     return data;
 }
 
 void I8255::set_value(unsigned int address, unsigned int value, bool force)
 {
-    unsigned int n = address & 0b11;
+    unsigned int n = address & 3;
 
     // This hack is used when the IC is used internally to avoid setting interfaces etc.
     if (force) {
@@ -164,7 +164,7 @@ void I8255::interface_callback(unsigned int callback_id, unsigned int new_value,
 {
     switch (callback_id) {
     case PORT_A: {
-        unsigned int mode_a = (registers[3] >> 5) & 0b11;
+        unsigned int mode_a = (registers[3] >> 5) & 3;
         switch (mode_a) {
         case 0: // Basic I/O
             if ((registers[3] & 0x10) != 0) registers[0] = (uint8_t)new_value;

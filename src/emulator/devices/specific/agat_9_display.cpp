@@ -179,7 +179,7 @@ DeviceOptions Agat9Display::get_device_options()
             }
         };
     return {};
-};
+}
 
 void Agat9Display::set_device_option(unsigned option_id, unsigned value_id)
 {
@@ -469,12 +469,12 @@ void Agat9Display::render_line_unlocked(unsigned int screen_line, const bool bea
                             //parentheses this was v & 0xBF: the glyphs came
                             //from the font's own 00-3F, its pseudographics -
                             //an inverse 0 was a small raised circle
-                            case 0b00:
+                            case 0:
                                 // Inverse
                                 chr = (v & 0x3F) + 0x80;
                                 inv = 1;
                                 break;
-                            case 0b01:
+                            case 1:
                                 // Blinking
                                 chr = (v & 0x3F) + 0x80;
                                 inv = blinker?1:0;
