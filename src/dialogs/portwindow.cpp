@@ -37,19 +37,18 @@ PortWindow::~PortWindow()
 
 void PortWindow::update()
 {
+    auto port = dynamic_cast<Port*>(d);
+    auto reg = dynamic_cast<Register*>(d);
+    if (!port && !reg) return;
+
     unsigned v;
-    if (auto dev = dynamic_cast<Port*>(d)) {
-        v = dev->get_direct(0);
-    } else
-    if (auto dev = dynamic_cast<Register*>(d)) {
-        v = dev->get_value() & 0xFF;
-    } else {
-        // qDebug() << "PortWindow: unknown class";
-        return;
-    }
+    int base;
+    e->invoke([&]() {
+        v = port ? port->get_direct(0) : (reg->get_value() & 0xFF);
+        base = view_base(d);
+    });
+
     ui->binaryEdit->setText(QString("%1").arg(v, 8, 2, QChar('0')));
-    //Octal on an octal machine, hex elsewhere
-    const int base = view_base(d);
     ui->hexEdit->setText(fmt_num(v, base, cell_digits(base, false)));
 }
 

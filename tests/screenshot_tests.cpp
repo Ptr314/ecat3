@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Qt screenshot, render surface resize and disk autosave regressions.
+// Description: Qt screenshot, render surface resize, disk autosave and debug window regressions.
 
 #include <QAction>
 #include <QApplication>
@@ -12,11 +12,16 @@
 #include <QTemporaryDir>
 #include <QFileInfo>
 #include <QImage>
+#include <QLineEdit>
+#include <QPointer>
 #include <QTimer>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <thread>
 #include "mainwindow.h"
+#include "dialogs/genericdbgwnd.h"
+#include "dialogs/i8255window.h"
 #include "emulator/emulator.h"
 
 static bool load(MainWindow &window, const QString &name)
@@ -123,6 +128,88 @@ static bool exercise(MainWindow &window, const QString &fixture, const QByteArra
     return ok;
 }
 
+// A queued refresh cannot finish until the emulation thread leaves this call.
+// An idle autosave tick, on the other hand, must finish while it is held.
+static bool check_tick(Emulator &e, const std::function<bool()> &tick, bool must_wait)
+{
+    std::promise<void> entered, release;
+    auto start = entered.get_future(), stop = release.get_future();
+    std::atomic<bool> timeout{false};
+    std::thread owner([&] {
+        e.invoke([&] {
+            entered.set_value();
+            timeout = stop.wait_for(std::chrono::milliseconds(must_wait ? 250 : 2000))
+                == std::future_status::timeout;
+        });
+    });
+    start.wait();
+    const bool ok = tick();
+    release.set_value();
+    owner.join();
+    return ok && timeout == must_wait;
+}
+
+static bool diagnostic_windows(MainWindow &window, const QString &fixture, const QString &next)
+{
+    if (!load(window, fixture)) return false;
+    auto &e = *window.e;
+    auto chip = dynamic_cast<I8255*>(e.dm->get_device_by_name("ppi", false));
+    auto address = dynamic_cast<PortAddress*>(e.dm->get_device_by_name("addr", false));
+    if (!chip || !address) return false;
+    auto open = [&](const char *name) -> QPointer<GenericDbgWnd> {
+        unsigned index = e.dm->get_device_index(name);
+        if (!QMetaObject::invokeMethod(&window, "onDeviceMenuCalled", Qt::DirectConnection,
+                                      Q_ARG(unsigned int, index))) return nullptr;
+        for (auto w : window.findChildren<GenericDbgWnd*>())
+            if (w->property("ecat_device").toString() == name) return w;
+        return nullptr;
+    };
+    auto ppi = open("ppi"), port = open("wide"), addr = open("addr"), reg = open("latch");
+    auto tick = [](GenericDbgWnd *w) {
+        auto timer = w->findChild<QTimer*>(QString(), Qt::FindDirectChildrenOnly);
+        return timer && timer->isActive() &&
+               QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection);
+    };
+    bool ok = true;
+    e.invoke([&] { e.debug_run(false); });
+    for (auto w : {ppi, port, addr, reg}) {
+        if (!w) return false;
+        const bool queued = check_tick(e, [&] { return tick(w); }, true);
+        std::cout << w->windowTitle().toStdString() << " queued: " << queued << std::endl;
+        ok &= queued;
+    }
+    auto shows = [](GenericDbgWnd *w, const char *field, const char *expected) {
+        auto edit = w->findChild<QLineEdit*>(field);
+        if (edit && edit->text() == expected) return true;
+        std::cerr << w->windowTitle().toStdString() << " " << field << " expected " << expected
+                  << ", got " << (edit ? edit->text().toStdString() : "no field") << std::endl;
+        return false;
+    };
+    auto mode = ppi->findChild<QLabel*>("modeA");
+    if (!mode) return false;
+    // Octal fixture. A bus read would give zero on the wide port and clear addr.
+    ok &= shows(ppi, "hexA", "245") && shows(ppi, "hexB", "074") &&
+          shows(ppi, "hexC", "264") && shows(ppi, "hexD", "233") &&
+          shows(ppi, "binCH", "1011") && shows(ppi, "binCL", "0100") &&
+          shows(port, "hexEdit", "11064") && shows(addr, "hexEdit", "132") &&
+          shows(reg, "hexEdit", "303");
+    e.invoke([&] {
+        e.debug_pause();
+        ok &= address->get_direct(0) == 0x5A;
+        chip->set_value(3, 0x80);
+        chip->set_value(0, 0x42);
+    });
+    ok &= tick(ppi) && shows(ppi, "hexA", "102") && shows(ppi, "hexD", "200") &&
+          mode->text() == I8255Window::tr("Output");
+    e.reset(false);
+    ok &= tick(ppi) && shows(ppi, "hexA", "245") && shows(ppi, "hexD", "233") &&
+          mode->text() == I8255Window::tr("Input");
+    ok &= tick(addr) && shows(addr, "hexEdit", "132");
+    if (!reg->close()) return false;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    return ok && !reg && load(window, next) && !ppi && !port && !addr;
+}
+
 // Exercise the real window actions on disposable, machine-independent media.
 // A command-line script disables autosave and cannot cover these paths.
 static bool autosave(MainWindow &window, const QString &fixture)
@@ -143,21 +230,7 @@ static bool autosave(MainWindow &window, const QString &fixture)
     const auto eject = [&](unsigned n) {
         return QMetaObject::invokeMethod(&window, "fdd_eject", Qt::DirectConnection, Q_ARG(unsigned int, n));
     };
-    // An idle timer tick must not queue an emulation-thread round trip.
-    std::promise<void> entered, release;
-    auto start = entered.get_future(), stop = release.get_future();
-    std::atomic<bool> timeout{false};
-    std::thread owner([&] {
-        e.invoke([&] {
-            entered.set_value();
-            timeout = stop.wait_for(std::chrono::seconds(2)) == std::future_status::timeout;
-        });
-    });
-    start.wait();
-    const bool idle = tick();
-    release.set_value();
-    owner.join();
-    if (!idle || timeout) return false;
+    if (!check_tick(e, tick, false)) return false;
 
     const QString one = temp.filePath("a.dsk"), two = temp.filePath("a.ecat-tmp.dsk");
     const QByteArray blank(512, 0);
@@ -229,7 +302,9 @@ int main(int argc, char **argv)
         if (reference.isEmpty()) return 2;
     }
     MainWindow window;
-    const bool ok = exercise(window, app.arguments().at(1), reference) && autosave(window, app.arguments().at(2));
+    const auto machine = app.arguments().at(1), fixture = app.arguments().at(2);
+    const bool ok = exercise(window, machine, reference) && autosave(window, fixture) &&
+                    diagnostic_windows(window, fixture, machine);
     if (window.e) window.e->stop_emulation();
     return ok ? 0 : 1;
 }

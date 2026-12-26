@@ -53,6 +53,25 @@ def run(build, work, fixture):
     files = "Test (*.dsk)"
 }}
 """
+    config += """ppi : i8255 {
+    ~A = $A5
+    ~B = $3C
+    ~CH[4-7] = $B
+    ~CL = $4
+}
+wide : port {
+    size = _16
+    default = $1234
+    constant_return = 0
+}
+addr : port-address {
+    default = $5A
+    store_on_read = 1
+}
+latch : register {
+    default = $1C3
+}
+"""
     disks.write_text(config, encoding="utf-8")
     args = [exe, fixture, disks]
     # The default snapshot is stopped mid-field. Its saved slice is the

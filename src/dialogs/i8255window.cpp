@@ -43,12 +43,16 @@ GenericDbgWnd * CreateI8255Window(QWidget *parent, Emulator * e, ComputerDevice 
 
 void I8255Window::update()
 {
-    unsigned int va = d->get_value(0);
-    unsigned int vb = d->get_value(1);
-    unsigned int vc = d->get_value(2);
-    unsigned int vd = d->get_value(3);
-    //Octal on an octal machine, hex elsewhere
-    const int base = view_base(d);
+    unsigned int va, vb, vc, vd;
+    int base;
+    e->invoke([&]() {
+        va = d->get_direct(0);
+        vb = d->get_direct(1);
+        vc = d->get_direct(2);
+        vd = d->get_direct(3);
+        base = view_base(d);
+    });
+
     const int digits = cell_digits(base, false);
     ui->binA->setText(QString("%1").arg(va, 8, 2, QChar('0')));
     ui->hexA->setText(fmt_num(va, base, digits));
