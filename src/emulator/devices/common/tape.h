@@ -217,7 +217,7 @@ protected:
     // при 3.4 МГц она доходит до шести миллиардов тактов
     uint64_t m_zx_pulse = 0;
     unsigned int m_zx_level = 0;
-    std::vector<uint8_t> m_source;  // Исходный файл: он же и едет в снимок
+    std::vector<uint8_t> m_source;  // Original TAP/TZX bytes while they still match m_records
 
     // Запись: SAVE Спектрума - это тот же сигнал, разобранный обратно. Сюда
     // приходят длительности полупериодов, отсюда выходят блоки
@@ -285,6 +285,8 @@ public:
     //The same in the form the name asks for: the Apple ][ tape goes to a
     //.wav as sound, to anything else as its records
     void get_save_data_for(const std::string &file_name, std::vector<uint8_t> &out);
+    // Only a completed file write acknowledges pending changes to the tape.
+    emulator::Result save_file(const std::string &file);
     //Whether a recording can go to a .wav: only the Apple ][ one is turned
     //back into sound, the others read *.wav and save their own files
     bool saves_wav() const { return m_tape_enc == TapeEnc::APPLE; }

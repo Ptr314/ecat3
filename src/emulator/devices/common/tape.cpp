@@ -6,6 +6,7 @@
 #include "emulator/utils.h"
 #include "emulator/devices/cpu/cpu_utils.h"
 #include "tape.h"
+#include "platform/checked_file.h"
 #include "tape_bk.h"
 #include "dsk_tools/core.h"
 //Часть помощников dsk_tools объявлена в его внутреннем заголовке, и звать
@@ -1034,12 +1035,15 @@ void TapeRecorder::save_state(StateWriter &w)
         }
         else
         {
-            //Записанное машиной есть только здесь, поэтому тронутая кассета
-            //едет в снимок собранной заново, а нетронутая - тем файлом, каким
-            //пришла: разворачивать .tzx обратно незачем
-            std::vector<uint8_t> image;
-            if (m_dirty) zx_tape::build_tap(m_records, image); else image = m_source;
-            if (!image.empty()) w.blob("zx", name + ".tap", image.data(), image.size());
+            // Preserve the original TZX timings and metadata until the guest writes.
+            if (!m_source.empty())
+                w.blob("zx", name + ".tap", m_source.data(), m_source.size());
+            else
+            {
+                std::vector<uint8_t> image;
+                zx_tape::build_tap(m_records, image);
+                if (!image.empty()) w.blob("zx", name + ".tap", image.data(), image.size());
+            }
         }
 
         //Носитель выбирает ЗАРЯЖЕННЫЙ ФАЙЛ, а не конфигурация машины: у Арго
@@ -1273,7 +1277,6 @@ void TapeRecorder::get_save_data(std::vector<uint8_t> &out)
     if (medium == TapeMedium::Bytes)
     {
         build_bt(out);
-        if (!out.empty()) m_dirty = false;
         return;
     }
     if (medium == TapeMedium::Pulses)
@@ -1281,7 +1284,6 @@ void TapeRecorder::get_save_data(std::vector<uint8_t> &out)
         //Всегда .tap: в записанном сигнале нет ничего, чего не описал бы он,
         //а .tzx нес бы паузы и скорости, которых мы не измеряли
         zx_tape::build_tap(m_records, out);
-        if (!out.empty()) m_dirty = false;
         return;
     }
     const std::vector<uint8_t> * data = get_record_data();
@@ -1297,6 +1299,22 @@ void TapeRecorder::get_save_data_for(const std::string &file_name, std::vector<u
         apple_tape::ptp_to_wav(out, wav);
         out.swap(wav);
     }
+}
+
+emulator::Result TapeRecorder::save_file(const std::string &file)
+{
+    std::vector<uint8_t> image;
+    get_save_data_for(file, image);
+    if (image.empty())
+        return emulator::Result::error(emulator::ErrorCode::BadParameters,
+            "{TapeRecorder|" + std::string(QT_TRANSLATE_NOOP("TapeRecorder", "Nothing has been recorded")) + "}");
+
+    if (write_file_checked(file, image.data(), image.size()) != WriteResult::Ok)
+        return emulator::Result::error(emulator::ErrorCode::FileError,
+            "{TapeRecorder|" + std::string(QT_TRANSLATE_NOOP("TapeRecorder", "Unable to save file!")) + "} " + file);
+
+    m_dirty = false;
+    return emulator::Result::ok();
 }
 
 std::vector<DeviceCommandInfo> TapeRecorder::get_device_commands()
@@ -1426,22 +1444,7 @@ emulator::Result TapeRecorder::send_command(const std::string &command, const st
         //tape written by the machine reads back into it
         std::string file = (p.empty() || p[0].empty())?get_record_name():p[0];
         if (file.empty()) file = "tape.bin";
-        file = resolve_output_path(sd, file);
-
-        std::vector<uint8_t> image;
-        get_save_data_for(file, image);
-        const std::vector<uint8_t> * out = &image;
-        if (out->empty())
-            return emulator::Result::error(emulator::ErrorCode::BadParameters,
-                "{TapeRecorder|" + std::string(QT_TRANSLATE_NOOP("TapeRecorder", "Nothing has been recorded")) + "}");
-
-        dsk_tools::UTF8_ofstream f(file, std::ios::binary);
-        if (!f.is_open())
-            return emulator::Result::error(emulator::ErrorCode::FileError,
-                "{TapeRecorder|" + std::string(QT_TRANSLATE_NOOP("TapeRecorder", "Unable to save file!")) + "} " + file);
-        f.write(reinterpret_cast<const char*>(out->data()), (std::streamsize)out->size());
-        f.close();
-        return emulator::Result::ok();
+        return save_file(resolve_output_path(sd, file));
     }
 
     return ComputerDevice::send_command(command, parameters);
@@ -2076,6 +2079,7 @@ void TapeRecorder::zx_end_block()
     //и обратно лента играется теми же числами, какими ее читает ПЗУ
     r.units = zx_tape::block_cycles(r.data.data(), r.data.size());
     m_records.push_back(r);
+    m_source.clear();
 
     m_writes++;
     m_dirty = true;

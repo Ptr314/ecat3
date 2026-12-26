@@ -259,8 +259,11 @@ void TapeRecorderWindow::on_buttonEject_pressed()
         if (recorded != 0
             && QMessageBox::question(this, TapeRecorderWindow::tr("Tape Recorder"),
                    TapeRecorderWindow::tr("The machine has written on this tape. Save it?"),
-                   QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes)
-            save_recording();
+                   QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes
+            && !save_recording()) {
+            ui->buttonEject->setIcon(btnIconEjectOff);
+            return;
+        }
 
         QString path = QString::fromStdString(e->get_last_path());
         QString file_name = QFileDialog::getOpenFileName(this, tr("Load a file"), path, QString::fromStdString(d->files));
@@ -402,7 +405,7 @@ void TapeRecorderWindow::on_buttonRec_clicked()
     if (!is_recording) save_recording();
 }
 
-void TapeRecorderWindow::save_recording()
+bool TapeRecorderWindow::save_recording()
 {
     // Size and name decode the recorded signal, which the emulation thread
     // grows: asked there
@@ -484,19 +487,17 @@ void TapeRecorderWindow::save_recording()
         if (!file_name.isEmpty()) {
             const QFileInfo fi(file_name);
             e->set_last_path(fi.absolutePath().toStdString());
-            QFile file(file_name);
-            if (file.open(QIODevice::WriteOnly)) {
-                std::vector<uint8_t> data;
-                const std::string target = file_name.toStdString();
-                e->invoke([&]() { d->get_save_data_for(target, data); });
-                file.write(reinterpret_cast<const char*>(data.data()), static_cast<qint64>(data.size()));
-                file.close();
-                e->record_command(d->name, "save", format_script_arg(fi.absoluteFilePath().toStdString()));
-            } else {
-                QMessageBox::warning(this, TapeRecorderWindow::tr("Error"), TapeRecorderWindow::tr("Unable to save file!"));
+            const std::string target = fi.absoluteFilePath().toStdString();
+            emulator::Result result = emulator::Result::ok();
+            e->invoke([&]() { result = d->save_file(target); });
+            if (result) {
+                e->record_command(d->name, "save", format_script_arg(target));
+                return true;
             }
+            QMessageBox::warning(this, TapeRecorderWindow::tr("Error"), TapeRecorderWindow::tr("Unable to save file!"));
         }
     }
+    return false;
 }
 
 void TapeRecorderWindow::closeEvent(QCloseEvent *event)

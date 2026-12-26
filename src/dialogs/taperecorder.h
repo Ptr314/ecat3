@@ -103,7 +103,7 @@ private slots:
     void sync_from_device();
     //Выгрузка записанного: у обычной ленты это то, что машина наговорила,
     //у ленты-накопителя - вся кассета (см. TapeRecorder::get_save_data)
-    void save_recording();
+    bool save_recording();
     //Ролики и счетчик: fast - перемотка, они крутятся быстрее, back - назад
     void show_movement(bool moving, bool fast, bool back);
 };

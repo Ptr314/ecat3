@@ -329,6 +329,73 @@ mapper:@memory[$F000-$F000] = port
         log = self.script("LOG kcgd.value16(0,_511)", "words.ecats.zip")
         self.assertEqual(tuple(map(int, log.split(":")[1].split())), words)
 
+    def test_argo_tape_state(self):
+        shutil.copytree(DEPLOY / "computers" / "unior", self.machines / "unior")
+        shutil.copy(DEPLOY / "software" / "unior" / "argo.a.bt", self.machines / "unior")
+        self.put("blank.tap", b"")
+        tap = (TESTS / "expected" / "work-argo-zx-save.tap").read_bytes()
+        tzx = (TESTS / "files" / "zx-test.tzx").read_bytes()
+        self.put("source.tzx", tzx)
+
+        # Reuse the guest SAVE routine and its timing from work-argo-zx.
+        zx = text(TESTS / "scripts" / "work-argo-zx.ecat")
+        start = zx.index("\n", zx.index("zx-blank.tap")) + 1
+        stop = zx.index("\n", zx.index("COMMAND tape.record(0)", start))
+        record = zx[start:stop]
+        self.put("record.ecat", f"""MACHINE "unior/Argo.cfg"
+WAIT 1500
+COMMAND memcfg.set($00,$D8)
+COMMAND tape.load("blank.tap")
+{record}
+LOG tape.records
+SAVESTATE "before.ecats.zip"
+COMMAND tape.save("export.tap")
+LOG tape.records
+SAVESTATE "after.ecats.zip"
+COMMAND tape.load("source.tzx")
+COMMAND tape.save("converted.tap")
+SAVESTATE "original.ecats.zip"
+{record}
+COMMAND tape.save("overwrite.tap")
+SAVESTATE "overwrite.ecats.zip"
+EXIT
+""")
+        self.cli("--script", "record.ecat")
+        log = text(next(self.root.glob("record-*.log")))
+        self.assertNotIn("ERROR line", log)
+        self.assertIn("[tape.records] $0001\n[tape.records] $0001", log)
+        self.assertEqual((self.root / "export.tap").read_bytes(), tap)
+        self.assertEqual((self.root / "overwrite.tap").read_bytes(), tap)
+        self.assertEqual((self.root / "converted.tap").read_bytes(),
+                         (TESTS / "files" / "zx-test.tap").read_bytes())
+
+        for name, image, count, pending in (
+            ("before", tap, 1, len(tap)), ("after", tap, 1, 0),
+            ("original", tzx, 2, 0), ("overwrite", tap, 1, 0),
+        ):
+            with self.subTest(snapshot=name):
+                state = name + ".ecats.zip"
+                with zipfile.ZipFile(self.root / state) as archive:
+                    self.assertEqual(archive.read("media/tape.tap"), image)
+                log = self.script(f"""LOG tape.records
+LOG tape.recorded
+SAVESTATE "{name}-copy.ecats.zip" """, state)
+                self.assertEqual(log.splitlines(), [f"[tape.records] {count}", f"[tape.recorded] {pending}"])
+                with zipfile.ZipFile(self.root / (name + "-copy.ecats.zip")) as archive:
+                    self.assertEqual(archive.read("media/tape.tap"), image)
+
+        self.script('COMMAND tape.save("again.tap")', "after-copy.ecats.zip")
+        self.assertEqual((self.root / "again.tap").read_bytes(), tap)
+
+        # An open failure must keep the recording available for another attempt.
+        log = self.script("""COMMAND tape.save("missing/out.tap")
+LOG tape.recorded
+COMMAND tape.save("retry.tap")
+LOG tape.recorded""", "before.ecats.zip")
+        self.assertIn("Unable to save file!", log)
+        self.assertEqual(log.splitlines()[1:], [f"[tape.recorded] {len(tap)}", "[tape.recorded] 0"])
+        self.assertEqual((self.root / "retry.tap").read_bytes(), tap)
+
     def test_zx_tape(self):
         self.config = (self.config.replace("1801vm2", "i8080").replace("_7700000", "_3500000")
                        .replace("    @memory", "    @port[$10] = pin\n    @memory"))
