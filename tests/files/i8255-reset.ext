@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: Radio-86RK user PPI with tied pins and an external data source.
+@extends radio-86rk/Radio-86rk.cfg
+@version i8255-reset
+
+port-user:~A = $A5
+port-user:~B = source.value
+port-user:~CH[4-7] = $B
+port-user:~CL = $4
+source : port {
+    default = $5A
+}
+monitor : register {
+    type = buffer
+    default = 0
+    ~in[0-3] = port-user.CH[0-3]
+    ~in[4] = port-user.CL_output
+}
+fixed : i8255 {
+    control = $83
+    ~B = $36
+    ~CL = $7
+}

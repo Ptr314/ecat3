@@ -18,7 +18,7 @@ private:
     Interface i_port_cl;
     Interface i_cl_output;          // 1 while the lower C pins are driven
 
-    uint8_t registers [4];
+    uint8_t registers[4] = {};
 
     //Управляющее слово, с которым микросхема оказывается после сброса. У
     //отдельной ВВ55 его пишет программа, но в машине порт бывает и жёстко

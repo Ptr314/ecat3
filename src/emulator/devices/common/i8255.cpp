@@ -3,8 +3,6 @@
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
 // Description: Inter 8255 (КР580ВВ55) PPI device
 
-#include <cstring>
-
 #include "i8255.h"
 #include "emulator/utils.h"
 
@@ -34,8 +32,6 @@ emulator::Result I8255::load_config(SystemData *sd)
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
 
-    //Без параметра всё как было: после сброса порты стоят на ввод и ждут
-    //управляющего слова от программы
     const std::string s = cd->get_parameter("control", false).value;
     if (!s.empty()) {
         m_control_default = parse_numeric_value(s);
@@ -45,19 +41,11 @@ emulator::Result I8255::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-void I8255::reset(bool cold)
+void I8255::reset(MAYBE_UNUSED bool cold)
 {
-    if (cold) memset(&registers, 0, sizeof(registers));
-    registers[3] = 0;
-    i_port_a.set_mode(MODE_R);
-    i_port_b.set_mode(MODE_R);
-    i_port_ch.set_mode(MODE_R);
-    i_port_cl.set_mode(MODE_R);
-    i_cl_output.change(0);
-
-    //Жёстко разведённый порт: управляющее слово из конфигурации проходит тем
-    //же путём, что и записанное программой, - режимы, обнуление выходов и всё
-    //остальное делает оно само
+    // Mode 0, all inputs. Sample the pins even when the direction did not
+    // change. Board-specific outputs are reset by the derived device.
+    I8255::set_value(3, 0x9B);
     if (m_has_control_default) set_value(3, m_control_default);
 }
 

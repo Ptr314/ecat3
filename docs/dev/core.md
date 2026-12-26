@@ -57,6 +57,8 @@ window : page-mapper {
 - **ROM has `auto_output = true`, RAM does not**: ROM responds to address bus changes by outputting data on `i_data` automatically (combinatorial lookup). RAM requires explicit `get_value()` calls through the mapper.
 - **The bits of the i8255 upper half `CH` are numbered by direction**. An input (another device drives the port) is numbered by its place in the whole port: `~CH[4]` is PC4, `~CH[0]` names nothing and silently drives nothing - which is how the tape first never reached port 62h (`interface_callback()` takes `new_value & 0xF0`). An output is numbered within the half, since the port drives `registers[2] >> 4`: `dev.CH[3]` is PC7, as in the УК-НЦ printer strobe `~strobe = !pp-printer.CH[3]` and the `port-user.CH[3]` examples of `docs/CONFIG.md`. "Fixing" such a line to `CH[7]` makes it drive nothing. `CL` is bits 0-3 both ways
 
+- **Сброс i8255**. При холодном и тёплом сбросе `I8255::reset()` устанавливает режим 0 со всеми портами на ввод (`$9B`), затем применяет `control` из конфигурации, если он задан. Одного `set_mode(MODE_R)` недостаточно. Для постоянного уровня на входе `interface_callback()` может не сработать, а обработчики входов и поле `dirs` определяют направления по `registers[3]`. Запись слова режима обновляет этот регистр и заново считывает уровни на входах. В [проверке на Радио-86РК](../../tests/scripts/work-rk86-i8255-reset.ecat) гостевая программа читает порт A до и после записи `$9B`.
+
 ## Initialization
 
 1. **Constructor**: Creates `Interface` members (auto-registered), sets defaults. Must NOT reference other devices (they may not exist yet).

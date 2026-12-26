@@ -1,0 +1,17 @@
+[port-user.control] $9B
+[port-user.dirs] A=in B=in CH=in CL=in modeA=0 modeB=0
+[port-user.ports] $A5 $5A $B4
+[fixed.dirs] A=out B=in CH=out CL=in modeA=0 modeB=0
+[fixed.ports] $00 $36 $07
+[port-user.b] $C3
+[ram.value] $3020: $A5 $A5
+[port-user.ports] $3C $00 $D6
+[monitor.value] $1D
+[port-user.control] $9B
+[port-user.dirs] A=in B=in CH=in CL=in modeA=0 modeB=0
+[port-user.ports] $A5 $5A $B4
+[monitor.value] $00
+[fixed.dirs] A=out B=in CH=out CL=in modeA=0 modeB=0
+[fixed.ports] $00 $36 $07
+[ram.value] $3020: $A5 $A5
+[port-user.dirs] A=in B=in CH=in CL=in modeA=0 modeB=0

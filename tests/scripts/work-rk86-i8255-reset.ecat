@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Read the user PPI before and after programming mode 0 on both resets.
+
+MACHINE "../tests/files/i8255-reset.ext"
+LOGDEFS 8,16
+LOG port-user.control
+LOG port-user.dirs
+LOG port-user.ports
+LOG fixed.dirs
+LOG fixed.ports
+COMMAND source.set(0,$C3)
+LOG port-user.b
+WAIT 2500
+
+# LDA A000 / STA 3020 / MVI A,9B / STA A003 / LDA A000 / STA 3021.
+# Then drive A and C so the soft reset has to release the pins.
+COMMAND ram.set($3000,$3A,$00,$A0,$32,$20,$30,$3E,$9B,$32,$03,$A0,$3A,$00,$A0,$32,$21,$30,$C3,$40,$30)
+COMMAND ram.set($3040,$3E,$80,$32,$03,$A0,$3E,$3C,$32,$00,$A0,$3E,$D6,$32,$02,$A0,$C3,$4F,$30)
+TYPE "G3000\n"
+WAIT 100
+LOG ram.value($3020,$3021)
+LOG port-user.ports
+LOG monitor.value
+
+RESET soft
+LOG port-user.control
+LOG port-user.dirs
+LOG port-user.ports
+LOG monitor.value
+LOG fixed.dirs
+LOG fixed.ports
+WAIT 2500
+# Repeat the two reads, this time leaving the PPI in input mode.
+COMMAND ram.set($3011,$C3,$11,$30)
+COMMAND ram.set($3020,0,0)
+TYPE "G3000\n"
+WAIT 100
+LOG ram.value($3020,$3021)
+LOG port-user.dirs
+EXIT
