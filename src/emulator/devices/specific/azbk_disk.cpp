@@ -30,23 +30,23 @@ static const unsigned int CSR_DONE = 0200;
 static const unsigned int CSR_BIG  = 040000;
 static const unsigned int CSR_ERR  = 0100000;
 
-// Слова ошибки прошивки (DR вне потока)
-static const uint16_t E_UNIT      = 0x8600;     // нет такого привода, или в строке не "Dnn"
-static const uint16_t E_EMPTY     = 0x8C00;     // привод пуст
-static const uint16_t E_BLOCK     = 0x8D00;     // блок за концом образа
-static const uint16_t E_NODIR     = 0x8B00;     // 013 без открытого оглавления
-static const uint16_t E_NO016     = 0x8100;     // 003 без потока 016
-static const uint16_t E_DIR       = 0x8200;     // 003, 013: | код FatFs
-static const uint16_t E_NOT_D     = 0x8500;     // 004, 014: строка не с 'D'
-static const uint16_t E_NO_EQ     = 0x8700;     // 004: нет '='
-static const uint16_t E_LONG      = 0x8800;     // 004: путь от 384 знаков
-static const uint16_t E_OPEN      = 0x8900;     // 004: привод занят
-static const uint16_t E_STAT      = 0x8A00;     // 004: файла нет
-static const uint16_t E_FOPEN     = 0x8B00;     // 004: | код FatFs открытия
-static const uint16_t E_RANGE     = 0xB600;     // 004, 014: привод от 32
-static const uint16_t E_NOT_OPEN  = 0xBC00;     // 014: привод пуст
+// Firmware error words returned by DR outside a read stream.
+static const uint16_t E_UNIT      = 0x8600;     // No such drive or malformed "Dnn"
+static const uint16_t E_EMPTY     = 0x8C00;     // Empty drive
+static const uint16_t E_BLOCK     = 0x8D00;     // Block beyond the end of the image
+static const uint16_t E_NODIR     = 0x8B00;     // 013 requires an open directory
+static const uint16_t E_NO016     = 0x8100;     // 003 without a write stream (usually 016)
+static const uint16_t E_DIR       = 0x8200;     // 003/013 combine this with the FatFs code using OR
+static const uint16_t E_NOT_D     = 0x8500;     // 004/014 expected an initial 'D'
+static const uint16_t E_NO_EQ     = 0x8700;     // 004 found no '='
+static const uint16_t E_LONG      = 0x8800;     // 004 path of 384 bytes or more
+static const uint16_t E_OPEN      = 0x8900;     // 004 drive already in use
+static const uint16_t E_STAT      = 0x8A00;     // 004 file not found
+static const uint16_t E_FOPEN     = 0x8B00;     // 004 combines this with the FatFs open error using OR
+static const uint16_t E_RANGE     = 0xB600;     // 004/014 drive number >= 32
+static const uint16_t E_NOT_OPEN  = 0xBC00;     // 014 drive already empty
 
-// Время от начала эпохи до даты по григорианскому календарю, дни
+// Days from the Unix epoch to a Gregorian calendar date.
 static int64_t days_from_civil(int y, int m, int d)
 {
     y -= (m <= 2) ? 1 : 0;
@@ -70,15 +70,15 @@ static void civil_from_days(int64_t z, int &y, int &m, int &d)
     y = (int)(yoe + era * 400) + (m <= 2 ? 1 : 0);
 }
 
-// Знак строки монтирования, как его берет прошивка: малые буквы - большими,
-// \ - /
+// The firmware uppercases ASCII letters in mount strings and replaces
+// backslashes with forward slashes.
 static char path_char(char c)
 {
     if (c >= 'a' && c <= 'z') return (char)(c - 'a' + 'A');
     return (c == '\\') ? '/' : c;
 }
 
-// MAC платы, когда AZ.INI его не задает (прошивка 00019)
+// Firmware 00019 uses this MAC address unless AZ.INI supplies one.
 static const uint8_t DEFAULT_MAC[6] = { 0x00, 0x0E, 0x35, 0x22, 0x0B, 0x01 };
 
 AZBKDisk::AZBKDisk(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -141,7 +141,7 @@ emulator::Result AZBKDisk::load_config(SystemData *sd)
         m_eeprom_valid = true;
     }
 
-    // Гнездо карты microSD: оно сообщает, когда карту сменили
+    // The microSD socket notifies the controller of card changes.
     const std::string sd_name = str_trim(cd->get_parameter("card", false).value);
     if (!sd_name.empty()) {
         m_sd = dynamic_cast<AZBKSdCard*>(im->dm->get_device_by_name(sd_name, false));
@@ -153,8 +153,7 @@ emulator::Result AZBKDisk::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Сброс самого контроллера, как после перезапуска микроконтроллера: команды и
-// автоматы регистров
+// Reset the command and register state machines as on an STM32 restart.
 void AZBKDisk::reset_controller()
 {
     m_done = true;
@@ -182,7 +181,14 @@ void AZBKDisk::reset_controller()
     update_irq();
 }
 
-// Память AZ, которую трогает старт STM32
+// The STM32 addresses physical AZ RAM directly at startup and during
+// commands 047 (file to RAM) and 044 (screen capture). The БК CPU windows
+// do not apply to these transfers. AZBK::load_config() checks is_plain()
+// for read/write access with no callbacks. The buffer avoids per-byte
+// dispatch. Both startup and 047 call touch_page() once per written page
+// so the display can detect changes to cached lines.
+//
+// All startup fills start and end on page boundaries.
 void AZBKDisk::fill_words(uint32_t word, uint32_t count, uint16_t value)
 {
     uint8_t * mem = m_board->memory();
@@ -198,11 +204,11 @@ void AZBKDisk::fill_words(uint32_t word, uint32_t count, uint16_t value)
     for (uint64_t pg = first; pg < last; pg++) m_board->touch_page((unsigned int)pg);
 }
 
-// Старт микроконтроллера (включение и 037), как у прошивки 00019: тест памяти AZ
-// - 64 К слов 0x1111 (страницы 01000-01037) и 64 К нулей (01100-01137), нули в
-// теневых копиях экранных страниц БК 5 и 6 (страницы AZ 004-007 и 034-037);
-// остальную память AZ STM32 не трогает. Затем каталоги 0:/TEMP и 0:/SCREENS
-// на карте и диски из AZ.INI
+// Firmware 00019 runs the STM32 startup sequence at power-on and on 037.
+// The RAM test writes 64K words of 0x1111 to AZ pages 01000-01037 and 64K
+// zeros to 01100-01137. It also clears the shadows of БК screen pages 5
+// and 6 (AZ pages 004-007 and 034-037). All other AZ RAM stays intact.
+// Then create 0:/TEMP and 0:/SCREENS on the card and mount the AZ.INI disks.
 void AZBKDisk::stm_start()
 {
     fill_words(0x100000, 0x10000, 0x1111);
@@ -240,7 +246,7 @@ void AZBKDisk::reset(bool cold)
     if (cold) stm_start();
 }
 
-//------------------------------------------------------------- время ---
+//------------------------------------------------------------- Time ---
 
 uint64_t AZBKDisk::now_seconds() const
 {
@@ -248,8 +254,8 @@ uint64_t AZBKDisk::now_seconds() const
     return (uint64_t)((int64_t)(m_rtc_start + elapsed) + m_rtc_shift);
 }
 
-// Буфер timestamp (вики MAXIOL): дата RT-11, время RT-11 в тиках 50 и 60 Гц,
-// дата и время FAT, затем год, месяц, день, день недели, часы, минуты, секунды
+// MAXIOL's wiki specifies the RT-11 date and time (both 50 and 60 Hz ticks),
+// FAT date and time, then year, month, day, weekday, hour, minute and second.
 void AZBKDisk::fill_timestamp(uint64_t seconds)
 {
     const int64_t days = (int64_t)(seconds / 86400);
@@ -271,8 +277,8 @@ void AZBKDisk::fill_timestamp(uint64_t seconds)
     m_timestamp[7] = (uint16_t)y;
     m_timestamp[8] = (uint16_t)mo;
     m_timestamp[9] = (uint16_t)d;
-    // День недели: 1 - понедельник, как во входном буфере SimpleIN (и у
-    // часов STM32); 1970-01-01 - четверг
+    // SimpleIN and the STM32 clock number weekdays from Monday = 1.
+    // The epoch, 1970-01-01, was a Thursday.
     m_timestamp[10] = (uint16_t)(((days % 7 + 7 + 3) % 7) + 1);
     m_timestamp[11] = (uint16_t)h;
     m_timestamp[12] = (uint16_t)mi;
@@ -285,7 +291,7 @@ void AZBKDisk::clock(unsigned int counter)
     if (m_restart_left > 0) {
         if (m_restart_left > counter) m_restart_left -= counter;
         else {
-            // Плата отпускает БК: процессор начинает с адреса из 177716
+            // Release the БК from reset. The CPU gets its start address from 177716.
             m_restart_left = 0;
             i_dclo.change(1);
         }
@@ -313,13 +319,13 @@ unsigned int AZBKDisk::clocks_to_event() const
     return (unsigned int)c;
 }
 
-//------------------------------------------------------- прерывание ---
+//------------------------------------------------------- Interrupts ---
 
-// Клавиатура БК ближе к процессору: на схеме БК0011М IAKO процессора (ППР1
-// разъема МПИ) идет на IAKI К1801ВП1-014, а ее IAKO - на ППР2, после
-// клавиатуры. Плата в разъеме, которая берет ППР1, отвечала бы на одно
-// подтверждение вместе с клавиатурой, поэтому ее запрос обслуживается раньше
-// своего (какой контакт берет AZBK - вопрос Б.11)
+// The БК0011М schematic connects CPU IAKO to both the keyboard controller
+// К1801ВП1-014 (IAKI) and ППР1 on the МПИ connector. Keyboard IAKO feeds
+// ППР2. A board on ППР1 could answer the same acknowledge as the keyboard,
+// so give the keyboard priority over the AZ request. The actual AZBK pin
+// remains an open question (Б.11).
 void AZBKDisk::update_irq()
 {
     const unsigned int ahead = ((i_virq_in.value & 1) == 0) ? (i_vector_in.value & 0xFFFF) : 0;
@@ -337,7 +343,7 @@ void AZBKDisk::interface_callback(unsigned int callback_id, unsigned int new_val
     }
 }
 
-//----------------------------------------------------------- команды ---
+//---------------------------------------------------------- Commands ---
 
 HddUnit * AZBKDisk::unit() const
 {
@@ -346,7 +352,7 @@ HddUnit * AZBKDisk::unit() const
     return (u != nullptr && u->attached()) ? u : nullptr;
 }
 
-// Выбранный привод смонтирован; иначе слово ошибки 0x8C00 и ошибка
+// Require a mounted image on the selected drive. Otherwise set ERR and 0x8C00.
 bool AZBKDisk::mounted()
 {
     if (unit() != nullptr) return true;
@@ -361,8 +367,8 @@ unsigned int AZBKDisk::csr() const
     return CSR_DONE | (m_err ? CSR_ERR : 0) | (m_big ? CSR_BIG : 0);
 }
 
-// Оба автомата DR - в покой, регистры загрузки - сначала (прошивка делает это
-// сбросом и большинством «длительных» команд)
+// Reset both DR state machines and rewind the boot registers. The firmware
+// does this on reset and for most long commands.
 void AZBKDisk::clear_regs()
 {
     m_out_mode = OUT_IDLE;
@@ -391,7 +397,7 @@ void AZBKDisk::stream_in(unsigned int target, uint16_t * data, unsigned int coun
     m_in_target = target;
 }
 
-// Оставшиеся слова потока записи - нули (003 и 006 так дополняют строку и блок)
+// Commands 003 and 006 pad the rest of the input string or block with zeros.
 void AZBKDisk::zero_rest_of_input()
 {
     if (m_in == nullptr) return;
@@ -399,9 +405,9 @@ void AZBKDisk::zero_rest_of_input()
     m_in_pos = std::max(m_in_pos, m_in_size);
 }
 
-// Таблица назначений (011), как в памяти прошивки: 32 записи по 198 слов -
-// размер в блоках (2 слова), дата и время FAT файла, флаги (1 - назначен,
-// 4 - открыт) и атрибуты, имя 386 байт
+// The firmware mount table for 011 has 32 entries of 198 words each.
+// Each holds a two-word block count, FAT date and time (left zero here),
+// flags (1 assigned, 4 open), attributes and a 386-byte name field.
 void AZBKDisk::build_table(std::vector<uint16_t> &out) const
 {
     out.assign(UNITS * ENTRY_WORDS, 0);
@@ -414,9 +420,8 @@ void AZBKDisk::build_table(std::vector<uint16_t> &out) const
         e[1] = (uint16_t)(blocks >> 16);
         e[4] = 5 | (040 << 8);
         const std::string &file = const_cast<HddUnit*>(u)->hdd_image().file_name();
-        // Смонтированный с карты - той строкой, какой его монтировали, пока в
-        // приводе тот же образ (из снимка состояния он приходит копией под тем
-        // же именем)
+        // Keep the original card mount string while the image name matches.
+        // A snapshot restores a copy with the same base name.
         const std::string n = (!m_mount[i].empty()
                                && str_tolower(dsk_tools::get_filename(m_mount_file[i])) == str_tolower(dsk_tools::get_filename(file)))
                             ? m_mount[i] : "0:/" + dsk_tools::get_filename(file);
@@ -425,8 +430,8 @@ void AZBKDisk::build_table(std::vector<uint16_t> &out) const
     }
 }
 
-// 015: буфер последней выбравшей его команды. Длина больше буфера (023 после
-// 011) - за ним нули: прошивка читала бы дальше свою память
+// Command 015 streams the last selected buffer. If the length exceeds
+// its size (023 after 011), pad with zeros. Firmware would read past it.
 void AZBKDisk::stream_buffer()
 {
     std::vector<uint16_t> data(m_buf_len, 0);
@@ -455,7 +460,7 @@ void AZBKDisk::start_long(unsigned int cmd, uint64_t us)
     m_done = false;
 }
 
-// Готово: «длительная» команда дает прерывание, если оно разрешено
+// A long command requests an interrupt on completion if IE is set.
 void AZBKDisk::finish()
 {
     m_done = true;
@@ -470,8 +475,8 @@ void AZBKDisk::command(unsigned int value)
     const unsigned int cmd = value & 077;
     m_ie = (value & CSR_IE) != 0;
 
-    // Занят: принимается только 030 (разрешение прерывания); сброс прерывает
-    // обслуживание сети (на 10-20 мкс), но не обмен с картой
+    // While busy, latch IE (030) but ignore other commands except a network
+    // reset. That takes 10-20 us on the board and cannot stop card I/O.
     if (!m_done) {
         if (cmd == 030) return;
         if (cmd == 0 && m_network) {
@@ -497,10 +502,10 @@ void AZBKDisk::command(unsigned int value)
     HddUnit * u;
     uint16_t tmp[3];
     switch (cmd) {
-    case 000:   // сброс: оглавление, файл и буферы остаются
+    case 000:   // Reset preserves the directory, open file and buffers.
         clear_regs();
         break;
-    case 001:   // выбор устройства, мгновенно; привод выбран, даже пустой
+    case 001:   // Select immediately, even if the drive is empty.
         m_unit = m_arg;
         if (m_unit >= UNITS) {
             m_errword = E_UNIT;
@@ -510,8 +515,8 @@ void AZBKDisk::command(unsigned int value)
             m_err = true;
         }
         break;
-    case 002:   // младшие биты номера блока, старшие очищаются; блок за концом
-                // образа - ошибка (номер, равный размеру, проходит)
+    case 002:   // Set the low word of the block number and clear the high word.
+                // Accept the block count itself and reject larger numbers.
         if (!mounted()) break;
         m_block = m_arg & 0177777;
         if (m_block > unit()->blocks()) {
@@ -520,7 +525,7 @@ void AZBKDisk::command(unsigned int value)
         } else
             m_block_low = true;
         break;
-    case 012:   // старшие биты, только после 002
+    case 012:   // Set the high word only after 002.
         if (!mounted()) break;
         if (!m_block_low) {
             m_err = true;
@@ -543,8 +548,8 @@ void AZBKDisk::command(unsigned int value)
         }
         start_long(cmd, m_block_us);
         return;
-    case 007:   // размер: от 65536 блоков - 177777 и BIG
-    case 017: { // размер, два слова
+    case 007:   // At 65536 blocks or more, return 177777 and set BIG.
+    case 017: { // Return the block count in two words.
         u = unit();
         const uint64_t b = (u != nullptr) ? u->blocks() : 0;
         if (cmd == 007) {
@@ -558,7 +563,7 @@ void AZBKDisk::command(unsigned int value)
         }
         break;
     }
-    case 010:   // с IE - обслуживание сети до сброса, без прерывания
+    case 010:   // With IE set, service the network until reset. No interrupt.
         clear_regs();
         if (m_ie) {
             m_network = true;
@@ -566,29 +571,29 @@ void AZBKDisk::command(unsigned int value)
             m_busy = false;
         }
         return;
-    case 011:   // таблица назначений - ее и отдаст 015
+    case 011:   // Select the mount table for 015.
         m_buf = BUF_TABLE;
         m_buf_len = UNITS * ENTRY_WORDS;
         break;
-    case 015:   // буфер через DR
+    case 015:   // Send the selected buffer through DR.
         stream_buffer();
         break;
-    case 016:   // прием блока в буфер
+    case 016:   // Receive a block into the I/O buffer.
         stream_in(IN_IOBUF, m_iobuf, 256);
         m_buf = BUF_IOBUF;
         break;
-    case 020:   // расширенная диагностика - итог старта: два слова
+    case 020:   // Extended diagnostics return two startup status words.
         tmp[0] = tmp[1] = 0;
         stream_out(tmp, 2, OUT_SEQ);
         break;
-    case 022:   // EEPROM через DR: слово состояния и 255 слов
+    case 022:   // DR sends the buffer (after 021, EEPROM status and 255 words).
         stream_out(m_cmos, 256, OUT_STREAM);
         break;
-    case 023:   // в буфер с начала: память для 024, имя или данные файла
+    case 023:   // Start at word 0 for 024, a file name or file data.
         stream_in(IN_CMOS, m_cmos, 256);
         m_buf = BUF_CMOS;
         break;
-    case 027:   // версия: прошивка STM32 и плата (4 - AZБК), старший диск, дальше нули
+    case 027:   // STM32 version and board ID (4 for AZБК), highest drive, then zeros.
         tmp[0] = (uint16_t)((m_stm_version << 8) | 4);
         tmp[1] = 037;
         tmp[2] = 0;
@@ -603,7 +608,7 @@ void AZBKDisk::command(unsigned int value)
         stream_in(IN_SIMPLE, m_simple_in, 7);
         m_buf = BUF_SIMPLE;
         break;
-    case 037:   // перезапуск платы, БК и самого контроллера
+    case 037:   // Restart the board, the БК and the controller itself.
         m_board->restart();
         reset_controller();
         stm_start();
@@ -630,12 +635,12 @@ void AZBKDisk::command(unsigned int value)
     }
 }
 
-// Конец «длительной» команды
+// Complete a long command.
 void AZBKDisk::finish_long()
 {
     const unsigned int cmd = m_busy_cmd;
     m_busy = false;
-    if (cmd == 0) {             // сброс после обслуживания сети
+    if (cmd == 0) {             // Reset after network service
         m_done = true;
         return;
     }
@@ -643,19 +648,19 @@ void AZBKDisk::finish_long()
     uint8_t block[512];
     switch (cmd) {
     case 005:
-        // Блок, равный размеру образа, прошивка читает за концом файла: ничего
+        // At the block count, firmware reads at EOF and leaves the buffer intact.
         if (u == nullptr || m_block >= u->blocks()) break;
         if (!u->read_block(m_block, block)) {
-            // Прошивка на ошибке карты останавливается (Fatal Error #6, #7)
+            // A card error halts the firmware with Fatal Error #6 or #7.
             m_err = true;
             break;
         }
         for (unsigned int i = 0; i < 256; i++) m_iobuf[i] = (uint16_t)(block[i * 2] | (block[i * 2 + 1] << 8));
         break;
     case 006:
-        // Без потока 016 прошивка останавливается (Fatal Error #8). Неполный
-        // буфер дополняется нулями. Блок, равный размеру, на плате дописывает
-        // файл; здесь образ не растет
+        // Without a write stream (normally 016), firmware stops with
+        // Fatal Error #8. Pad partial input with zeros. Writing at the
+        // block count extends the file on the board. Images here stay fixed.
         if (m_in_target == IN_NONE) {
             m_err = true;
         } else {
@@ -670,16 +675,16 @@ void AZBKDisk::finish_long()
         }
         clear_regs();
         break;
-    case 021:   // буфер - нули, слово состояния: 0 - прочитано, 1 - память не записана
+    case 021:   // Clear the buffer. Status 0 means EEPROM read, 1 means never written.
         memset(m_cmos, 0, sizeof(m_cmos));
         m_cmos[0] = m_eeprom_valid ? 0 : 1;
         if (m_eeprom_valid) memcpy(m_cmos + 1, m_eeprom, sizeof(m_eeprom));
         break;
-    case 024:   // в память - первые 255 слов буфера
+    case 024:   // Copy the first 255 buffer words to EEPROM.
         memcpy(m_eeprom, m_cmos, sizeof(m_eeprom));
         m_eeprom_valid = true;
         break;
-    case 025:   // Hall of Fame: сети нет - ответ сервера об ошибке связи
+    case 025:   // Return the Hall of Fame connection error when offline.
     case 026:
         put_cmos_string("{\"RESULT\":\"ERROR\",\"DESCRIPTION\":\"CONNECTION_ERROR\"}");
         break;
@@ -694,16 +699,16 @@ void AZBKDisk::finish_long()
         m_rtc_shift = (int64_t)t - (int64_t)(m_rtc_start + elapsed);
         break;
     }
-    case 040:   // адреса стека TCP/IP: DHCP без сети не ответил - нули
+    case 040:   // No DHCP reply offline. Return zero TCP/IP addresses.
         memset(m_ipdata, 0, sizeof(m_ipdata));
         break;
-    case 043:   // MAC - в первые три слова буфера адресов
+    case 043:   // Put the MAC address in the first three address buffer words.
         m_ipdata[0] = (uint16_t)(m_mac[0] | (m_mac[1] << 8));
         m_ipdata[1] = (uint16_t)(m_mac[2] | (m_mac[3] << 8));
         m_ipdata[2] = (uint16_t)(m_mac[4] | (m_mac[5] << 8));
         break;
-    case 042:   // часы стека TCP/IP: без NTP на плате они идут от 1970 года
-                // с ее старта; здесь - нули
+    case 042:   // Without NTP the board's TCP/IP clock starts at the 1970 epoch
+                // on power-up. The emulator returns zeros.
         memset(m_timestamp, 0, sizeof(m_timestamp));
         break;
     case 003: open_dir();         break;
@@ -729,9 +734,9 @@ void AZBKDisk::finish_long()
     finish();
 }
 
-//------------------------------------------------------------ карта microSD ---
+//----------------------------------------------------------- microSD card ---
 
-// Строка в буфере слов: байты по порядку, до нуля
+// Read a NUL-terminated string from the word buffer, low byte first.
 std::string AZBKDisk::buffer_string(const uint16_t * buffer, unsigned int max_bytes) const
 {
     std::string s;
@@ -743,7 +748,7 @@ std::string AZBKDisk::buffer_string(const uint16_t * buffer, unsigned int max_by
     return s;
 }
 
-// Строка в буфер файловых команд, с нулем; остальное - нули
+// Store a NUL-terminated string in the file command buffer and zero the rest.
 void AZBKDisk::put_cmos_string(const std::string &s)
 {
     memset(m_cmos, 0, sizeof(m_cmos));
@@ -761,8 +766,8 @@ void AZBKDisk::fat_now(uint16_t &date, uint16_t &time) const
     time = (uint16_t)(((sod / 3600) << 11) | (((sod / 60) % 60) << 5) | ((sod % 60) / 2));
 }
 
-// Разделители подряд - один (FatFs их так и понимает): "//" в значении
-// снимка состояния читалось бы как начало комментария
+// FatFs treats repeated separators as one. Collapse them because the
+// snapshot parser would read "//" in a value as the start of a comment.
 static std::string collapse_separators(const std::string &s)
 {
     std::string out;
@@ -774,7 +779,7 @@ static std::string collapse_separators(const std::string &s)
     return out;
 }
 
-// Команда карты. true - пошла «длительная», ее окончание - finish_long()
+// Return true if a card command started a transfer that finish_long() completes.
 bool AZBKDisk::card_command(unsigned int cmd)
 {
     if (!card().present()) {
@@ -782,7 +787,7 @@ bool AZBKDisk::card_command(unsigned int cmd)
         return false;
     }
     switch (cmd) {
-    case 013:       // оглавление не открыто - ошибка сразу
+    case 013:       // Fail immediately if no directory is open.
         if (!m_dir_open) {
             m_errword = E_NODIR;
             m_err = true;
@@ -792,10 +797,10 @@ bool AZBKDisk::card_command(unsigned int cmd)
         m_buf_len = DIRREC_WORDS;
         start_long(cmd, m_command_us);
         return true;
-    case 051:       // длина файла: на чтение (050), 0 (053, ошибка открытия) или 054
+    case 051:       // Length from 050 or 054, zero after 053 or a failed open.
         stream_out(m_length, 2, OUT_STREAM);
         return false;
-    case 054:       // длина файла на запись: два слова через DR
+    case 054:       // Receive the write length as two words via DR.
         stream_in(IN_LENGTH, m_length, 2);
         m_buf = BUF_LENGTH;
         return false;
@@ -804,7 +809,7 @@ bool AZBKDisk::card_command(unsigned int cmd)
         return false;
     case 003:
     case 004:
-    case 014:       // эти автоматы DR не сбрасывают
+    case 014:       // Commands 003, 004 and 014 leave both DR state machines intact.
         start_long(cmd, m_command_us);
         return true;
     default:
@@ -816,7 +821,7 @@ bool AZBKDisk::card_command(unsigned int cmd)
     case 055:
         start_long(cmd, m_block_us);
         return true;
-    case 047: {     // весь файл: по блоку карты на 512 байт
+    case 047: {     // Allow one card transfer per 512 bytes, rounding up.
         const uint64_t blocks = m_file.open ? ((uint64_t)length() + 511) / 512 : 0;
         start_long(cmd, m_command_us + blocks * m_block_us);
         return true;
@@ -835,9 +840,10 @@ bool AZBKDisk::card_command(unsigned int cmd)
     }
 }
 
-// 003: путь оглавления - строка в буфере блока (016). Нужен поток 016 (или
-// другой поток записи): остаток потока - нули. Итог - в слове ошибки, разряда
-// 15 нет. Неудача не закрывает прежнее оглавление, но 013 по нему - ошибка
+// Command 003 reads the directory path from the 016 block buffer. It
+// requires an active write stream (016 or another) and pads it with zeros.
+// Report the result in the error word with CSR bit 15 clear. A failed
+// lookup leaves a previously open directory marked open but invalid for 013.
 void AZBKDisk::open_dir()
 {
     if (m_in_target == IN_NONE) {
@@ -862,10 +868,10 @@ void AZBKDisk::open_dir()
     m_errword = 0;
 }
 
-// 013: запись оглавления (FILINFO FatFs без длинных имен), 12 слов для 015 -
-// размер (2 слова), дата и время FAT, атрибуты, имя "ИМЯ.ТИП" с нулем (13
-// байт). За последней - та же запись с нулем в первом байте имени, как у
-// f_readdir. "." и ".." FatFs платы не отдает
+// Command 013 prepares a 12-word FatFs FILINFO for 015. Short names only.
+// The fields are size (two words), FAT date and time, attributes and a
+// NUL-terminated "NAME.EXT" (13 bytes). At the end, f_readdir clears just
+// the first name byte of the previous entry. The board omits "." and "..".
 void AZBKDisk::read_dir()
 {
     m_errword = 0;
@@ -887,22 +893,23 @@ void AZBKDisk::read_dir()
     rec[5] = (uint8_t)(e.date >> 8);
     rec[6] = (uint8_t)e.time;
     rec[7] = (uint8_t)(e.time >> 8);
-    rec[8] = e.dir ? 020 : 040;         // каталог; архивный файл
+    rec[8] = e.dir ? 020 : 040;         // FAT directory or archive attribute
     for (size_t k = 0; k < e.name.size() && k < 12; k++) rec[9 + k] = (uint8_t)e.name[k];
     for (unsigned int w = 0; w < DIRREC_WORDS; w++) m_dirrec[w] = (uint16_t)(rec[w * 2] | (rec[w * 2 + 1] << 8));
 }
 
-// Байт буфера блока
+// Extract one byte from the block buffer, low byte first.
 static unsigned int iobuf_byte(const uint16_t * b, unsigned int i)
 {
     return (i & 1) ? (b[i / 2] >> 8) & 0xFF : b[i / 2] & 0xFF;
 }
 
-// 004: строка "Dnn=путь" в буфере блока, как ее разбирает прошивка: ровно две
-// цифры (первая 0-3), путь до 384 знаков, путь карты (с "0") - большими
-// буквами. Итог - в слове ошибки, разряда 15 нет. Сетевые пространства (A, N,
-// P, R, S) и другие диски плата пробует без ошибки; без сети привод остается
-// пустым. Монтирование в AZ.INI не пишется
+// Command 004 parses "Dnn=path" in the block buffer. Require two digits
+// (first 0-3) and a NUL within 384 bytes. Uppercase card paths starting
+// with '0'. The result goes in the error word with CSR bit 15 clear.
+// The board also tries network paths (A, N, P, R, S) and other drives.
+// Offline they leave the drive empty without an error. This command
+// does not update AZ.INI.
 void AZBKDisk::mount()
 {
     const unsigned int c0 = (unsigned int)path_char((char)iobuf_byte(m_iobuf, 0));
@@ -916,7 +923,7 @@ void AZBKDisk::mount()
         return;
     }
     const unsigned int n = (d1 - '0') * 10 + (d2 - '0');
-    // 32 прошивка пропускает и пишет за своей таблицей
+    // Firmware accepts 32 and writes past its table. Reject it here.
     if (n >= UNITS) {
         m_errword = E_RANGE;
         return;
@@ -946,7 +953,7 @@ void AZBKDisk::mount()
     }
     m_errword = 0;
     if (!local) return;
-    // Привода, которого у этой машины нет, на плате нет вовсе
+    // A local image needs a drive present in this machine's configuration.
     if (m_units[n] == nullptr) {
         m_errword = E_RANGE;
         return;
@@ -960,8 +967,8 @@ void AZBKDisk::mount()
     if (!mount_unit(n, path)) m_errword = (uint16_t)(E_FOPEN | AzSdCard::FR_DENIED);
 }
 
-// Образ на приводе n поставлен с карты (004 или AZ.INI) и с тех пор его не
-// сменили кнопкой окна или сценарием
+// A drive mounted by 004 or AZ.INI still belongs to the card if its image
+// name matches. A different image may have come from the GUI or a script.
 bool AZBKDisk::card_mounted(unsigned int n) const
 {
     if (n >= UNITS || m_mount_path[n].empty() || m_units[n] == nullptr || !m_units[n]->attached()) return false;
@@ -969,8 +976,8 @@ bool AZBKDisk::card_mounted(unsigned int n) const
     return str_tolower(m_mount_file[n]) == str_tolower(file);
 }
 
-// Монтирует на свободный привод n файл карты по строке монтирования ("0:/..."):
-// файл компьютера (запись в него при записи в каталог) или файл памяти карты
+// Mount a card path ("0:/...") on free drive n. Use the card overlay or
+// a host file, enabling host writes only when the card allows them.
 bool AZBKDisk::mount_unit(unsigned int n, const std::string &text)
 {
     const std::string given = collapse_separators(str_trim(text));
@@ -990,20 +997,20 @@ bool AZBKDisk::mount_unit(unsigned int n, const std::string &text)
     return true;
 }
 
-// Снимает образ с привода n. Без записи в каталог записанное машиной на образ,
-// смонтированный с карты, остается на карте - в ее памяти, как файл (до 32 МБ)
+// Unmount drive n. Keep guest changes to a volatile card image as a file
+// in the card's in-memory overlay (up to 32 MiB).
 void AZBKDisk::drop_unit(unsigned int n)
 {
     if (n >= UNITS || m_units[n] == nullptr) return;
     HddUnit * u = m_units[n];
-    // Образ, открытый без записи в каталог (как ни переключали ее с тех пор):
-    // записанное машиной - в память карты, иначе оно пропало бы
+    // Use the write policy in effect when the image was opened. A later
+    // change to the card switch must not discard the guest's writes.
     if (card_mounted(n) && u->hdd_image().is_volatile() && u->writes() != m_mount_writes[n]) {
         std::vector<uint8_t> image;
         uint16_t date, time;
         fat_now(date, time);
         if (u->hdd_image().contents(image)) {
-            // Образ округлен до сектора; длина файла - его
+            // Trim sector padding to the original file size.
             uint32_t size = 0;
             if (card().file_size(m_mount_path[n], size) == AzSdCard::FR_OK && size <= image.size()) image.resize(size);
             card().store(m_mount_path[n], image, date, time);
@@ -1015,22 +1022,22 @@ void AZBKDisk::drop_unit(unsigned int n)
     m_mount_path[n].clear();
 }
 
-// AZ.INI карты, как его читает прошивка: пробелы и \r выбрасываются, строка
-// кончается \n (последняя без него не читается), комментарий - строка с ";".
-// Раздел [NETWORK]: MAC=000E35220B01. Раздел [DISKS]: "Dn=путь" - D, цифры
-// (номер меньше 32), "=", путь до 384 знаков; путь карты (с "0") - большими
-// буквами. Привод, который AZ.INI называет, получает этот файл; уже стоящий
-// там по той же строке остается (записанное в него не теряется).
-// Смонтированный с карты и не названный - снимается. Образ конфигурации или
-// окна на приводе, которого AZ.INI не называет, остается: настоящей плате его
-// взять неоткуда.
+// Follow the firmware's AZ.INI parser. Drop spaces and \r, skip lines
+// starting with ';' and process only lines terminated by \n.
+// [NETWORK] accepts MAC=000E35220B01. In [DISKS], "Dn=path" accepts one
+// or more decimal digits for a drive below 32 and a path shorter than
+// 384 bytes. Uppercase card paths starting with '0'.
+// Mount each listed image. Keep the current image when the card path
+// matches so guest writes survive a restart. Drop unlisted card mounts.
+// Keep unlisted images supplied by the configuration or GUI. The physical
+// board has no other image source for those drives.
 //
-// Где плата останавливается с экраном Fatal Error, здесь машина работает
-// дальше: строка вне раздела (#12), не по форме (#13), с путем длиннее (#14)
-// пропускается, а привод, файла которого нет на карте (#15), остается пустым.
-// Привода, которого у машины нет (D4 и дальше), тоже нет; разделы [ROM] и
-// [LOGO] (ПЗУ слотов и логотип - у конфигурации), [BOOT] и [ALTBOOT] не
-// используются
+// Where the board would display a Fatal Error and stop, keep running.
+// Skip entries outside a section (#12), malformed entries (#13) and
+// overlong paths (#14). A missing card file (#15) leaves the drive empty.
+// Ignore unconfigured drives (D4 and up here). The configuration supplies
+// the ROM slots and logo, so skip [ROM] and [LOGO]. The emulator also
+// ignores [BOOT] and [ALTBOOT].
 void AZBKDisk::apply_az_ini()
 {
     memcpy(m_mac, DEFAULT_MAC, sizeof(m_mac));
@@ -1107,11 +1114,11 @@ void AZBKDisk::apply_az_ini()
     }
 }
 
-// 014: привод - строкой "Dnn" в буфере блока (ровно две цифры, как у 004),
-// номер в DR прошивка не берет. Итог - в слове ошибки, разряда 15 нет; ошибки
-// разбора строки копятся (прошивка складывает их с итогом старта). Без записи на
-// диск компьютера записанное машиной на смонтированном с карты образе остается
-// на карте - в ее памяти, как файл (до 32 МБ)
+// Command 014 takes "Dnn" from the block buffer, with exactly two digits
+// as in 004. It ignores the drive number in DR. Report the result in the
+// error word with CSR bit 15 clear. Firmware ORs successive parse errors
+// into the startup status. For a volatile card image, keep guest writes
+// in the card overlay as a file of up to 32 MiB.
 void AZBKDisk::unmount()
 {
     if (path_char((char)iobuf_byte(m_iobuf, 0)) != 'D') {
@@ -1138,8 +1145,8 @@ void AZBKDisk::unmount()
     m_errword = 0;
 }
 
-// Сколько байт файла 050 есть с pos: как f_read, у конца файла меньше. Длина -
-// взятая при открытии: каталоги пути не листаются заново на каждый блок
+// Read up to count bytes at pos from the file opened by 050. Like f_read,
+// stop at EOF. Cache the size at open to avoid listing directories per block.
 uint32_t AZBKDisk::read_file(uint32_t pos, uint8_t * buffer, uint32_t count)
 {
     if (!m_file.open || m_file.write || pos >= m_file.size) return 0;
@@ -1147,9 +1154,9 @@ uint32_t AZBKDisk::read_file(uint32_t pos, uint8_t * buffer, uint32_t count)
     return card().read(m_file.path, pos, buffer, n) ? n : 0;
 }
 
-// 050: имя файла - строка в буфере 023, до 256 байт. Длина файла - для 051; у
-// неудачного открытия она 0 (прошивка считает 1 << 31 + код как 1 << (31 +
-// код), а не код с разрядом 31, как в вики)
+// Command 050 takes up to 256 bytes of the file name from the 023 buffer.
+// On failure, 051 returns length zero. Firmware evaluates 1 << 31 + code
+// as 1 << (31 + code). The wiki describes the error code with bit 31 set.
 void AZBKDisk::open_read()
 {
     m_file = CardFile();
@@ -1165,8 +1172,8 @@ void AZBKDisk::open_read()
     set_length(size);
 }
 
-// 052: до 512 байт файла с текущего места в буфер; меньше 512 до длины - буфер
-// сначала очищается. На длине файл закрывается
+// Command 052 reads up to 512 bytes at the current position. Clear the
+// buffer first if fewer remain. Close the file at the recorded length.
 void AZBKDisk::read_file_block()
 {
     const uint32_t remaining = length() - m_file.pos;
@@ -1182,7 +1189,7 @@ void AZBKDisk::read_file_block()
     if (m_file.pos >= length()) m_file.open = false;
 }
 
-// 053: файл создается (или обрезается) сразу, длина - 0 до 054
+// Command 053 creates or truncates the file now. Its length stays zero until 054.
 void AZBKDisk::open_write()
 {
     m_file = CardFile();
@@ -1200,8 +1207,8 @@ void AZBKDisk::open_write()
     m_file.path = path;
 }
 
-// 055: до 512 байт буфера в файл, сколько осталось до длины 054; на ней файл
-// закрывается
+// Command 055 appends up to 512 bytes from the buffer. Stop at the length
+// set by 054 and close the file when that length is reached.
 void AZBKDisk::write_file_block()
 {
     const uint32_t remaining = length() - m_file.pos;
@@ -1219,12 +1226,14 @@ void AZBKDisk::write_file_block()
     if (m_file.pos >= length()) m_file.open = false;
 }
 
-// 047: файл 050 в память AZ. Словный адрес - (слово 0 + слово 1 буфера) << 16,
-// как его считает прошивка (вики: младшее и старшее слово; совпадает, пока
-// младшее - 0), от 0x100000 до 0x800000; длина - из 050, конец - не дальше
-// 0x800000. Состояние - в слове 0 буфера: 0 - прочитан, 1 - адрес, 2 - длина,
-// 3 - ошибка чтения; остальной буфер - последний прочитанный блок. Хвост файла
-// (длина не кратна 512) прошивка берет не из того буфера: в память идут нули
+// Command 047 copies the file opened by 050 to physical AZ RAM. Firmware
+// computes the word address as (word 0 + word 1) << 16. The wiki's low/high
+// word pair agrees when word 0 is zero. The address must be in the range
+// 0x100000..0x800000. The limit check adds the byte length from 050 to
+// the word address and rejects sums above 0x800000. Buffer word 0 reports
+// success (0), bad address (1), bad length (2) or read error (3). The rest
+// holds the last block read. For a tail shorter than 512 bytes, firmware
+// uses the wrong buffer, writing zeros for each remaining whole word.
 void AZBKDisk::read_into_memory()
 {
     const uint32_t word = ((uint32_t)m_cmos[0] + m_cmos[1]) << 16;
@@ -1242,7 +1251,7 @@ void AZBKDisk::read_into_memory()
     const uint64_t first = byte;
     uint32_t left = len;
     bool failed = false;
-    // Файл читается с карты одним разом, дальше - по блокам, как у прошивки
+    // Read the card once, then process the data in blocks as firmware does.
     const uint32_t blocks = (len + 511) / 512;
     std::vector<uint8_t> data((size_t)blocks * 512, 0);
     const uint32_t have = read_file(m_file.pos, data.data(), blocks * 512);
@@ -1261,7 +1270,7 @@ void AZBKDisk::read_into_memory()
             if (i & 1) m_cmos[i / 2] = (uint16_t)((m_cmos[i / 2] & 0x00FF) | (block[i] << 8));
             else m_cmos[i / 2] = (uint16_t)((m_cmos[i / 2] & 0xFF00) | block[i]);
         }
-        // Целый блок идет из буфера (у конца файла - с прежним хвостом буфера)
+        // A short read within a full block leaves the previous buffer tail intact.
         const uint32_t bytes = (part == 512) ? 512 : (part & ~1u);
         if (byte + bytes > m_board->memory_size()) break;
         if (part == 512) {
@@ -1284,12 +1293,12 @@ void AZBKDisk::read_into_memory()
     m_cmos[0] = 0;
 }
 
-// Что снимает 044 - по заголовку в странице AZ 076 (вики MAXIOL; метку 0240
-// прошивка не проверяет): адрес и длина в словах (по два слова) - длина от 1
-// до 0x100000; иначе начальная страница и число страниц - от 1 до 512; иначе
-// картина по копиям регистров видео: рулон слоя 0 (длина рулона - по разрядам
-// 15-12 копии 177230, 12 и дальше - 8192 слова), у слоеного режима - всех трех
-// слоев
+// Command 044 selects physical AZ RAM regions from the header on page 076
+// (MAXIOL wiki). Firmware ignores the 0240 tag. Try the word address and
+// word count first (two words each, count 1..0x100000), then the start page
+// and page count (1..512). Otherwise use the saved video registers. Bits
+// 15-12 of the 177230 copy select the roll length (8192 words for values
+// 12 and up). Capture layer 0 or all three layers in multilayer mode.
 void AZBKDisk::screen_plan(std::vector<Region> &regions) const
 {
     regions.clear();
@@ -1316,11 +1325,12 @@ void AZBKDisk::screen_plan(std::vector<Region> &regions) const
     }
 }
 
-// 044: файл - первый килобайт страницы 076 и снятая память. Имя - строка в
-// буфере 023; короче 10 знаков - 0:/SCREENS/ДДЧЧММСС.SCR по часам платы, его
-// прошивка и оставляет в буфере. Ошибка открытия - "ERROR код f_open имя" в
-// буфере. Участок не длиннее 256 слов прошивка не пишет (только заголовок).
-// Адреса памяти - по модулю 32 МБ, как 24-разрядный адрес слова
+// Command 044 writes the first KiB of page 076 followed by the selected
+// regions. If the name in the 023 buffer is shorter than 10 characters,
+// firmware replaces it with 0:/SCREENS/DDHHMMSS.SCR using the board clock.
+// On open failure the buffer contains "ERROR <code> f_open <name>".
+// Skip regions of 256 words or fewer, keeping the header. Addresses wrap
+// at the RAM size (32 MiB for a 24-bit word address).
 void AZBKDisk::screenshot()
 {
     std::string name = buffer_string(m_cmos, 512);
@@ -1361,9 +1371,9 @@ void AZBKDisk::screenshot()
     }
 }
 
-//------------------------------------------------------- обращения шины ---
+//------------------------------------------------------- Bus access ---
 
-// Пока контроллер занят, отвечает только CSR
+// Only CSR responds while the controller is busy.
 bool AZBKDisk::refused()
 {
     if (m_done) return false;
@@ -1372,8 +1382,8 @@ bool AZBKDisk::refused()
     return true;
 }
 
-// Чтение DR. Поток: слово за концом - ошибка, поток кончается. Короткий ответ:
-// после последнего слова - слово ошибки. 027: последнее слово повторяется
+// Reading DR past a stream sets ERR and ends the stream. After a short reply
+// DR returns the error word. Command 027 keeps repeating its final word.
 uint16_t AZBKDisk::dr_read()
 {
     switch (m_out_mode) {
@@ -1410,12 +1420,13 @@ uint16_t AZBKDisk::dr_peek() const
     return m_errword;
 }
 
-// Регистры загрузки: процессор, начавший с 0177224 (0177226), исполняет то, что
-// они отдают, - загрузку для машин без ПЗУ AZ. BOOT1: BR . (три раза), MTPS
-// -(PC) с операндом 340, BR на 177220 - дальше загрузчик отдают CSR и DR из
-// файла [ALTBOOT] B4= AZ.INI; BOOT2: MTPS, MOV -(PC),R0 и слова файла B6=. У БК
-// такого файла нет (BIOS грузится своим ПЗУ), и загрузчик не моделируется:
-// дальше BOOT1 повторяет BR, BOOT2 отдает нули
+// A CPU starting at 0177224 or 0177226 executes the boot register output
+// on machines without an AZ ROM. BOOT1 supplies BR . three times, MTPS
+// -(PC) with operand 340 and a branch to 177220. CSR and DR then supply
+// the loader named by B4= in AZ.INI [ALTBOOT]. BOOT2 supplies MTPS,
+// MOV -(PC),R0 and the words of the B6= file. The БК boots the BIOS from
+// ROM without these files. Here BOOT1 repeats the last BR and BOOT2
+// returns zeros in place of the loaders.
 static const uint16_t BOOT1_WORDS[] = { 0777, 0777, 0777, 0106447, 0340, 0775 };
 static const uint16_t BOOT2_WORDS[] = { 0106447, 0340, 014700 };
 
@@ -1469,8 +1480,8 @@ void AZBKDisk::set_value_word(unsigned int address, unsigned int value, bool for
     }
     if (refused()) return;
     if (a != R_DR) return;
-    // Поток записи живет до сброса: лишнее слово - ошибка (прошивка пишет его
-    // за буфер), аргумент команды в это время не меняется
+    // Until clear_regs() resets the stream, DR writes leave the command
+    // argument alone. Excess words set ERR here. Firmware writes past the buffer.
     if (m_in_target != IN_NONE) {
         if (m_in != nullptr && m_in_pos < m_in_size) m_in[m_in_pos] = (uint16_t)value;
         else m_err = true;
@@ -1480,7 +1491,7 @@ void AZBKDisk::set_value_word(unsigned int address, unsigned int value, bool for
     m_arg = value;
 }
 
-// Байтовая запись в регистры контроллера недопустима
+// The controller accepts only word writes to its registers.
 void AZBKDisk::set_value(unsigned int address, unsigned int value, bool force)
 {
     (void)address;
@@ -1489,7 +1500,7 @@ void AZBKDisk::set_value(unsigned int address, unsigned int value, bool force)
     note_unsupported("byte write");
 }
 
-//---------------------------------------------------------------- снимок ---
+//---------------------------------------------------------- Saved state ---
 
 void AZBKDisk::save_state(StateWriter &w)
 {
@@ -1573,7 +1584,7 @@ emulator::Result AZBKDisk::load_state(const StateReader &r)
     if (r.u("offered", offered)) m_irq.set_offered(offered);
     r.u("arg", m_arg);
     r.u("command", m_command);
-    // Снимок прежней сборки: номер + 1, 0 - не выбран
+    // Older snapshots stored the drive number plus one, with zero for no selection.
     unsigned int unit = 0;
     if (r.u("unit_no", unit)) m_unit = unit;
     else if (r.u("unit", unit)) m_unit = (unit >= 1) ? unit - 1 : 0;
@@ -1594,7 +1605,7 @@ emulator::Result AZBKDisk::load_state(const StateReader &r)
     if (r.n64("rtc_shift", shift)) m_rtc_shift = (int64_t)shift;
     r.array("iobuf", m_iobuf, 256);
     r.array("cmos", m_cmos, 256);
-    // Снимок прежней сборки: 023 писала отдельный буфер, его берет 024
+    // Older snapshots used a separate input buffer for 023, consumed by 024.
     r.array("eeprom_in", m_cmos, EEPROM_WORDS);
     r.array("eeprom", m_eeprom, EEPROM_WORDS);
     r.b("eeprom_valid", m_eeprom_valid);
@@ -1642,7 +1653,7 @@ emulator::Result AZBKDisk::load_state(const StateReader &r)
     r.s("dir_path", m_dir_path);
     r.u("dir_pos", m_dir_pos);
     r.array("dirrec", m_dirrec, DIRREC_WORDS);
-    // Пути карты из снимка - только такие, какие дал бы разбор пути гостя
+    // Accept only card paths in the canonical form produced by the guest path parser.
     std::string check;
     if (AzSdCard::parse(m_dir_path, check) != AzSdCard::FR_OK || check != m_dir_path) m_dir_valid = false;
     for (unsigned int i = 0; i < UNITS; i++) {
@@ -1670,26 +1681,26 @@ emulator::Result AZBKDisk::load_state(const StateReader &r)
     return emulator::Result::ok();
 }
 
-// Оглавление читается заново, когда восстановлено и гнездо карты: каталог мог
-// измениться
+// Rebuild the listing after the card socket has also been restored.
+// The directory contents may have changed since the snapshot.
 void AZBKDisk::state_restored()
 {
     AddressableDevice::state_restored();
     m_dir.clear();
     if (m_dir_valid && (!card().present() || card().list(m_dir_path, m_dir) != AzSdCard::FR_OK)) m_dir_valid = false;
     if (m_dir_pos > m_dir.size()) m_dir_pos = (unsigned int)m_dir.size();
-    // Снимок прежней сборки не несет каталогов, которые контроллер заводит при
-    // старте; есть уже - ничего не меняется
+    // Older snapshots omit the directories created at startup. Create any
+    // that are missing and leave existing directories intact.
     if (card().present()) {
         card().make_dir("TEMP");
         card().make_dir("SCREENS");
     }
 }
 
-// Карту вынули или вставили другую: оглавление и файл закрыты, образы,
-// смонтированные с нее, сняты (записанное в них пропадает вместе с картой).
-// Сменилось, куда идет запись: файл на запись закрыт - его начало осталось
-// там, куда шла запись
+// Removing or replacing a card closes the directory and file and detaches
+// its images. Changes held in memory go away with the card. Changing only
+// the write destination closes an open output file. Its existing contents
+// stay at the original destination.
 void AZBKDisk::card_changed(bool replaced)
 {
     if (m_file.write) m_file = CardFile();
@@ -1700,20 +1711,20 @@ void AZBKDisk::card_changed(bool replaced)
     m_dir_pos = 0;
     m_file = CardFile();
     for (unsigned int i = 0; i < UNITS; i++) {
-        // Образ, вставленный поверх кнопкой окна, остается
+        // Keep a replacement image inserted through the GUI.
         if (card_mounted(i)) m_units[i]->detach();
         m_mount[i].clear();
         m_mount_file[i].clear();
         m_mount_path[i].clear();
     }
-    // На вставленной карте - каталоги, которые плата заводит при старте
+    // Create the usual startup directories on the newly inserted card.
     if (card().present()) {
         card().make_dir("TEMP");
         card().make_dir("SCREENS");
     }
 }
 
-//----------------------------------------------------------------- поля ---
+//--------------------------------------------------------------- Fields ---
 
 std::vector<DeviceFieldInfo> AZBKDisk::get_device_fields()
 {

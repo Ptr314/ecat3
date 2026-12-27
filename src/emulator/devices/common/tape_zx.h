@@ -249,38 +249,38 @@ namespace zx_tape
         return true;
     }
 
-    // Обратное Pulser: полупериоды приходят по одному, а на выходе блоки - те
-    // же, что лягут в .tap. Это SAVE: ПЗУ дрыгает разрядом 3 порта $FE из
-    // SA-BYTES ($04C2), теми же длительностями, какие потом читает LD-BYTES.
+    // Decoder reverses Pulser. It accepts one half-period at a time and
+    // produces blocks ready for .tap. During SAVE the ROM routine SA-BYTES
+    // ($04C2) toggles bit 3 of port $FE with the timings LD-BYTES reads back.
     //
-    // Мерить их абсолютными числами нельзя, и вот почему. ВГ75 снимает
-    // процессор с шины пачками - восемьдесят пересылок подряд в начале каждой
-    // знакоместной строки, - а SA-BYTES считает СВОИ такты. Пачка либо попала
-    // в полупериод, либо нет, и один и тот же ноль выходит то 855 тактов, то
-    // 1175: разброс в треть, больше любого разумного допуска. Машина этого не
-    // замечает, потому что LD-BYTES меряет тем же аршином и с тем же
-    // разбросом, а декодер обязан.
+    // Fixed pulse lengths are unreliable on Арго. At the start of a
+    // character row, the ВГ75 can request 80 consecutive DMA transfers
+    // of four cycles each. SA-BYTES counts only its own CPU cycles, so
+    // a row fetch can stretch a zero half-period from 855 to 1175 cycles.
+    // That spread of over a third exceeds a practical fixed tolerance.
+    // LD-BYTES uses the same CPU clock and sees the same stalls, but the
+    // decoder measures elapsed cycles and must account for the difference.
     //
-    // Поэтому здесь два приема, оба взяты у настоящего загрузчика:
-    //   - сначала ловится пилот-тон и по нему берется мерка. Все границы
-    //     потом считаются в долях от нее, а не от 2168;
-    //   - бит решается по СУММЕ двух полупериодов. Пачка попадает в один из
-    //     них, и в сумме ее вес вдвое меньше; вдобавок между половинками бита
-    //     машина успевает сделать еще что-то, и первая всегда чуть длиннее.
-    // Что остается абсолютным - только конец блока, и тот по тишине.
+    // Like LD-BYTES, the decoder finds the pilot tone and times pairs of pulses.
+    //   - At lock, fix the reference at the mean of PILOT_LOCK half-periods.
+    //     Scale sync and data thresholds to that mean (nominally 2168 cycles).
+    //   - Decode each bit from the sum of its two half-periods. A DMA burst
+    //     in one half has half the relative effect on the sum. Work between
+    //     the two halves also makes the first slightly longer.
+    // LIM_SUM is the midpoint between the nominal durations of a zero and a one.
     const unsigned int LIM_SUM   = T_BIT0 + T_BIT1;             //2565
 
-    // Столько полупериодов подряд считаются пилот-тоном, а не помехой. ПЗУ
-    // выдает 3223 даже перед данными, так что запас здесь огромный
+    // Require this many consecutive pilot half-periods to reject noise.
+    // Even the shorter pilot before a data block lasts 3223 half-periods.
     const unsigned int PILOT_LOCK = 64;
 
-    // В какие рамки должен уложиться полупериод, чтобы вообще считаться
-    // пилот-тоном, пока мерки еще нет
+    // Acceptable range for a pilot half-period before a timing reference
+    // is available.
     const unsigned int PILOT_MIN = T_PILOT / 2;
     const unsigned int PILOT_MAX = T_PILOT * 3;
 
-    // Тишина, после которой блок считается кончившимся. Сам сигнал молчать
-    // так долго не может: самый длинный его полупериод - пилот-тон
+    // If no edge arrives for more than SILENCE cycles, TapeRecorder::zx_clock()
+    // ends the block. This fixed timeout exceeds even the longest pilot pulse.
     const unsigned int SILENCE = 4 * T_PILOT;
 
     struct Decoder
@@ -288,23 +288,23 @@ namespace zx_tape
         enum Phase { D_IDLE, D_PILOT, D_SYNC2, D_DATA };
 
         Phase        phase = D_IDLE;
-        unsigned int lock  = 0;             //Насчитано полупериодов пилот-тона
-        uint64_t     sum   = 0;             //Их сумма: из нее и берется мерка
-        unsigned int unit  = T_PILOT;       //Измеренный полупериод пилот-тона
-        std::vector<uint8_t> bytes;         //Собранный блок
+        unsigned int lock  = 0;             // Number of pilot half-periods counted
+        uint64_t     sum   = 0;             // Total cycles used to compute the mean
+        unsigned int unit  = T_PILOT;       // Measured pilot half-period in cycles
+        std::vector<uint8_t> bytes;         // Decoded block
         uint8_t      cur   = 0;
         unsigned int bits  = 0;
-        bool         half  = false;         //Первый полупериод бита уже был
-        unsigned int first = 0;             //Его длина
+        bool         half  = false;         // First half of the bit received
+        unsigned int first = 0;             // Its duration in cycles
 
-        //Заметно короче пилот-тона - это синхроимпульс: 667 и 735 против 2168,
-        //и никакой разброс их не сблизит
+        // During the pilot, a short pulse marks sync. Even with DMA jitter,
+        // the sync pulses (667 and 735 cycles) are much shorter than 2168 cycles.
         bool is_short(unsigned int t) const { return t * 5 < (uint64_t)unit * 3; }
-        //Заметно длиннее - это уже не сигнал
+        // An interval this long falls outside the signal.
         bool is_long(unsigned int t)  const { return t * 2 > (uint64_t)unit * 3; }
 
-        //Пилот-тон - это не «импульс нужной длины», а ряд ОДИНАКОВЫХ импульсов.
-        //Так он и ловится: длина берется какая есть, лишь бы соседние сходились
+        // Look for a run of consistent pilot pulses. Within the initial range,
+        // each duration must be within 25% of the running mean to extend the run.
         void pilot_edge(unsigned int t)
         {
             if (t < PILOT_MIN || t > PILOT_MAX) { lock = 0; sum = 0; return; }
@@ -323,7 +323,7 @@ namespace zx_tape
             }
         }
 
-        //Автомат что-то слышит: тишина в этот момент и есть конец блока
+        // Once a signal is present, silence marks the end of the block.
         bool active() const { return phase != D_IDLE || lock != 0; }
 
         void clear()
@@ -333,8 +333,8 @@ namespace zx_tape
             bytes.clear();
         }
 
-        //Блок кончился. Недобранный байт не байт: блок обрывается на целом,
-        //а сами байты остаются в bytes - их забирает тот, кто спрашивал
+        // Discard any partial byte at the end of the block. Leave complete
+        // bytes in the buffer for the caller to collect.
         bool close()
         {
             const bool got = (phase == D_DATA) && !bytes.empty();
@@ -343,7 +343,7 @@ namespace zx_tape
             return got;
         }
 
-        //true - блок собран и лежит в bytes
+        // Return true if this edge ends a block with at least one whole byte.
         bool add(unsigned int t)
         {
             switch (phase)
@@ -353,14 +353,14 @@ namespace zx_tape
                     return false;
 
                 case D_PILOT:
-                    //Пилот-тон кончается синхроимпульсом, и только им
+                    // Only a short pulse can start the sync pair after the pilot.
                     if (is_short(t)) { phase = D_SYNC2; return false; }
                     if (is_long(t)) close();
                     return false;
 
                 case D_SYNC2:
-                    //Второй синхроимпульс длиннее первого, но мерка им одна:
-                    //различать их незачем, важно что их два
+                    // The second sync pulse is longer, but both use the same threshold.
+                    // Check for two successive short pulses.
                     if (is_short(t))
                     {
                         phase = D_DATA;
@@ -371,9 +371,9 @@ namespace zx_tape
 
                 default:    //D_DATA
                 {
-                    //Блок кончается тишиной, а не коротким импульсом: ноль с
-                    //пачкой ПДП внутри и синхроимпульс без нее различаются уже
-                    //плохо, и строгая нижняя граница рвала бы блок на середине
+                    // With a 2168-cycle pilot, is_short() accepts both sync
+                    // pulses and a zero stretched to 1175 cycles by DMA. Only
+                    // a long interval can safely end the block here.
                     if (is_long(t)) return close();
                     if (!half) { first = t; half = true; return false; }
                     half = false;
@@ -386,7 +386,7 @@ namespace zx_tape
         }
     };
 
-    // .tap из готовых блоков: длина и блок, длина сама себя не считает
+    // Prefix each .tap block with its byte count, excluding the length field.
     inline void build_tap(const std::vector<TapeRecord> &recs, std::vector<uint8_t> &out)
     {
         out.clear();

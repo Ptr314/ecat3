@@ -5,26 +5,28 @@
 
 #include "pdp11core.h"
 
-// Числа ПЗ DEC: знак, порядок со смещением 128 и мантисса 0,1fff... со скрытой
-// старшей единицей, 24 разряда в одинарной точности и 56 в двойной. Внутри
-// мантисса держится в 64 разрядах со скрытой единицей в старшем (fp_value),
-// округление - прибавлением половины младшего разряда сетки, если не задано
-// усечение. Порядок 0 - точный ноль; знак при нём - «минус ноль», неопределённая
-// величина. Описание - ТО1 Э-85, раздел 9.
+// DEC floating-point numbers have a sign bit, an exponent biased by 128
+// and a binary fraction 0.1fff... with an implicit leading one. Including
+// that bit, the fraction has 24 bits in single precision and 56 in double.
+// fp_value holds the fraction in 64 bits with the leading one in bit 63.
+// To round, add half a unit in the last place before discarding the low
+// bits. Truncation skips the addition. A zero exponent denotes exact zero
+// if the sign bit is clear and an undefined value (-0) if it is set.
+// See Э-85 ТО1, section 9.
 //
-// Регистры AC0-AC5 по четыре слова; команды с полем AC достают только AC0-AC3,
-// AC4 и AC5 - только как операнд с методом 0.
+// Each accumulator (AC0-AC5) holds four words. The AC field selects only
+// AC0-AC3. Instructions can address AC4 and AC5 only as mode 0 operands.
 
 namespace {
-    const uint16_t FPS_FER  = 0100000;      // ошибка
-    const uint16_t FPS_FID  = 0040000;      // прерывания запрещены
-    const uint16_t FPS_FIUV = 0004000;      // прерывание по неопределённой величине
-    const uint16_t FPS_FIU  = 0002000;      // по антипереполнению
-    const uint16_t FPS_FIV  = 0001000;      // по переполнению
-    const uint16_t FPS_FIC  = 0000400;      // по ошибке преобразования в целое
-    const uint16_t FPS_FD   = 0000200;      // двойная точность
-    const uint16_t FPS_FL   = 0000100;      // длинное целое
-    const uint16_t FPS_FT   = 0000040;      // усечение
+    const uint16_t FPS_FER  = 0100000;      // floating-point error
+    const uint16_t FPS_FID  = 0040000;      // disable floating-point interrupts
+    const uint16_t FPS_FIUV = 0004000;      // interrupt on undefined variable
+    const uint16_t FPS_FIU  = 0002000;      // interrupt on underflow
+    const uint16_t FPS_FIV  = 0001000;      // interrupt on overflow
+    const uint16_t FPS_FIC  = 0000400;      // interrupt on integer conversion error
+    const uint16_t FPS_FD   = 0000200;      // double precision
+    const uint16_t FPS_FL   = 0000100;      // long integer
+    const uint16_t FPS_FT   = 0000040;      // truncate
     const uint16_t FPS_FN   = 0000010;
     const uint16_t FPS_FZ   = 0000004;
     const uint16_t FPS_FV   = 0000002;
@@ -42,8 +44,8 @@ namespace {
     const int EXP_BIAS = 128;
     const uint64_t HIDDEN = (uint64_t)1 << 63;
 
-    // Время команд, такты 6,67 МГц: сложение и умножение из ТО (таблица 2),
-    // остальное - по подобию
+    // Instruction timings in cycles at 6.67 MHz. ТО, table 2, gives the times
+    // for addition and multiplication. The rest are estimated by analogy.
     const unsigned int C_FP_LOAD   = 160;
     const unsigned int C_FP_SIMPLE = 90;
     const unsigned int C_FP_ADD_F  = 640;
@@ -53,7 +55,7 @@ namespace {
     const unsigned int C_FP_DIV_F  = 1100;
     const unsigned int C_FP_DIV_D  = 2600;
 
-    // Старшие 64 разряда произведения: C++11 без __int128 на MinGW 4.9
+    // Compute the high 64 bits of the product without __int128 for C++11 on MinGW 4.9.
     uint64_t mul_high(uint64_t a, uint64_t b)
     {
         const uint64_t al = a & 0xFFFFFFFFu, ah = a >> 32;
@@ -81,8 +83,8 @@ pdp11core::fp_value pdp11core::fp_unpack(const uint16_t * w) const
     return v;
 }
 
-// Накопитель как операнд: при одинарной точности младшие два слова в счёте не
-// участвуют, что бы в них ни осталось от прошлых команд
+// Single-precision operations ignore the two low words of the accumulator,
+// which may still hold data from earlier instructions.
 pdp11core::fp_value pdp11core::fp_accumulator(unsigned int ac, bool dbl) const
 {
     fp_value v = fp_unpack(m_fac[ac]);
@@ -90,8 +92,10 @@ pdp11core::fp_value pdp11core::fp_accumulator(unsigned int ac, bool dbl) const
     return v;
 }
 
-// Округление и упаковка. Возвращает код ошибки для fp_raise() или 0: результат
-// при этом всё равно записан, если разрешено прерывание, с порядком по модулю
+// Round and pack the result. Return zero on success or an error code for
+// fp_raise(). On overflow or underflow, store the exponent modulo 256 if
+// the corresponding bit (FIV or FIU) is set. Otherwise return exact zero
+// in the output words.
 uint16_t pdp11core::fp_pack(fp_value v, uint16_t * w, bool dbl, bool round)
 {
     w[0] = w[1] = w[2] = w[3] = 0;
@@ -139,8 +143,8 @@ void pdp11core::fp_copy_cc()
     context.PSW = (uint16_t)((context.PSW & ~017) | (m_fps & 017));
 }
 
-// Ошибка: FER ставится всегда, а регистры адреса и кода и прерывание - только для
-// кода команды, деления на ноль и разрешённых условий
+// Every error sets FER. Illegal opcodes, division by zero and enabled
+// exceptions also update FEC and FEA. FID suppresses only the trap.
 void pdp11core::fp_raise(uint16_t code)
 {
     m_fps |= FPS_FER;
@@ -158,7 +162,8 @@ void pdp11core::fp_raise(uint16_t code)
     if ((m_fps & FPS_FID) == 0) do_trap(V_FP);
 }
 
-// Адрес операнда длиной bytes. Метод 27 (непосредственный) всегда одно слово
+// Compute the effective address using the operand size in bytes.
+// Mode 27 (immediate) always uses one word.
 uint16_t pdp11core::fp_address(unsigned int spec, unsigned int bytes, bool &immediate)
 {
     const unsigned int mode = (spec >> 3) & 7;
@@ -201,8 +206,8 @@ uint16_t pdp11core::fp_address(unsigned int spec, unsigned int bytes, bool &imme
     return a;
 }
 
-// Читает операнд ПЗ без проверки на -0; адрес остаётся для записи на то же место.
-// false - команда кончена (авария, ошибка кода)
+// Fetch a floating-point operand without checking for -0. Keep the address
+// for writeback. Return false on an abort or an illegal operand code.
 bool pdp11core::fp_fetch(unsigned int spec, bool dbl, uint16_t * w, uint16_t &address, bool &immediate)
 {
     w[0] = w[1] = w[2] = w[3] = 0;
@@ -228,7 +233,7 @@ bool pdp11core::fp_fetch(unsigned int spec, bool dbl, uint16_t * w, uint16_t &ad
     return true;
 }
 
-// Запись по адресу, который дала fp_address() или fp_fetch()
+// Store the operand using the address from fp_address() or fp_fetch().
 bool pdp11core::fp_store(unsigned int spec, bool dbl, const uint16_t * w, uint16_t address, bool immediate)
 {
     if ((spec & 070) == 0) {
@@ -248,14 +253,16 @@ bool pdp11core::fp_store(unsigned int spec, bool dbl, const uint16_t * w, uint16
     return true;
 }
 
-// Прерывание по -0 разрешено и он считан из памяти: в накопителе -0 его не вызывает
-// (ТО1, 9.3). Когда оно приходит, решает команда: LD, ABS, NEG и TST - по-своему
+// With FIUV set, only a memory operand can raise the undefined variable
+// exception for -0 (ТО1, 9.3). A -0 in an accumulator never triggers it.
+// LDF, ABSF, NEGF and TSTF handle the exception at different stages.
 bool pdp11core::fp_undefined(unsigned int spec, const uint16_t * w) const
 {
     return (spec & 070) != 0 && (w[0] & 0177600) == 0100000 && (m_fps & FPS_FIUV) != 0;
 }
 
-// Читает операнд; false - команда кончена, в том числе прерыванием по -0 перед ней
+// Stop the instruction if the fetch fails or -0 raises an exception
+// before execution. Return false in either case.
 bool pdp11core::fp_read(unsigned int spec, bool dbl, uint16_t * w)
 {
     uint16_t a;
@@ -349,7 +356,7 @@ pdp11core::fp_value pdp11core::fp_div(const fp_value &a, const fp_value &b)
         r.sign = false;
         return r;
     }
-    // Деление столбиком: q - частное с одним целым разрядом
+    // Binary long division produces a quotient q with one integer bit.
     uint64_t rem = a.frac;
     uint64_t q = 0;
     for (unsigned int i = 0; i < 64; i++) {
@@ -376,7 +383,8 @@ void pdp11core::fp_store_ac(unsigned int ac, const uint16_t * w, bool dbl)
     for (unsigned int i = 0; i < n; i++) m_fac[ac][i] = w[i];
 }
 
-// Запись операнда-слова или двух слов (длинное целое), как его адресует команда
+// Store a one-word integer or a two-word long integer. Register and
+// immediate destinations take only the high word of a long integer.
 bool pdp11core::fp_write_integer(unsigned int spec, int32_t value, bool is_long)
 {
     if ((spec & 070) == 0) {
@@ -482,17 +490,17 @@ bool pdp11core::fp_execute(uint16_t ir, unsigned int & cycles)
             if (!fp_fetch(spec, dbl, src, a, immediate)) return true;
             fp_set_cc(src);
             m_fps &= (uint16_t)~FPS_FV;
-            if (fp_undefined(spec, src)) fp_raise(FEC_UNDEFINED);       // после исполнения
+            if (fp_undefined(spec, src)) fp_raise(FEC_UNDEFINED);       // after setting the flags
             return true;
         }
         default: {                                                      // ABSF, NEGF
-            // Операнд меняется на месте: адрес считается один раз
+            // Compute the address once for both the read and the write.
             uint16_t a;
             bool immediate;
             if (!fp_fetch(spec, dbl, src, a, immediate)) return true;
             const bool undefined = fp_undefined(spec, src);
             uint16_t word = src[0];
-            if ((word & 077600) == 0) word = 0;     // ноль и минус ноль дают ноль
+            if ((word & 077600) == 0) word = 0;     // both +0 and -0 give exact zero
             else if (ac == 2) word &= 077777;
             else word ^= 0100000;
             src[0] = word;
@@ -500,7 +508,7 @@ bool pdp11core::fp_execute(uint16_t ir, unsigned int & cycles)
             if (!fp_store(spec, dbl, src, a, immediate)) return true;
             fp_set_cc(src);
             m_fps &= (uint16_t)~FPS_FV;
-            if (undefined) fp_raise(FEC_UNDEFINED);                     // после исполнения
+            if (undefined) fp_raise(FEC_UNDEFINED);                     // after writeback and flags
             return true;
         }
         }
@@ -545,8 +553,8 @@ bool pdp11core::fp_execute(uint16_t ir, unsigned int & cycles)
                         part.exp--;
                     }
             }
-            // Упаковывается всегда: переполнение произведения есть переполнение его
-            // целой части, а записывается она только при чётном AC
+            // Always pack the integer part to detect product overflow.
+            // Store it in AC+1 only when AC is even.
             uint16_t w[4];
             whole_error = fp_pack(whole, w, dbl, false);
             if ((ac & 1) == 0) fp_store_ac(ac | 1, w, dbl);
@@ -572,7 +580,7 @@ bool pdp11core::fp_execute(uint16_t ir, unsigned int & cycles)
             break;
         }
         error = fp_pack(r, res, dbl, true);
-        if (whole_error != 0) {                 // упаковка дробной части сняла VE
+        if (whole_error != 0) {                 // packing the fraction cleared VE (FPS_FV)
             m_fps |= FPS_FV;
             error = whole_error;
         }
@@ -587,7 +595,8 @@ bool pdp11core::fp_execute(uint16_t ir, unsigned int & cycles)
         uint16_t a;
         bool immediate;
         if (!fp_fetch(spec, dbl, src, a, immediate)) return true;
-        // Признаки показывают выборку и при -0, прерывание приходит до загрузки AC
+        // Set the flags even for -0. If it raises an exception, stop
+        // before loading the accumulator.
         fp_set_cc(src);
         m_fps &= (uint16_t)~FPS_FV;
         if (fp_undefined(spec, src)) {
@@ -670,8 +679,9 @@ bool pdp11core::fp_execute(uint16_t ir, unsigned int & cycles)
         pdp11operand o = decode_operand(spec, false, cycles);
         const int e = (int16_t)read_operand(o, false);
         if (m_abort) return true;
-        // Меняется только поле порядка, что бы ни лежало в регистре: ошибку
-        // определяет один операнд. Ноль получает скрытую единицу от нового порядка
+        // Only the operand determines overflow or underflow. Unless the
+        // error forces the result to zero, replace only the exponent.
+        // A nonzero exponent field gives even a zero AC a hidden one.
         uint16_t error = 0;
         bool to_zero = false;
         m_fps &= (uint16_t)~FPS_FV;

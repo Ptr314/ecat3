@@ -26,12 +26,10 @@ K1801VM1Core::K1801VM1Core(k1801vm1 * emulator_device, int family_type):
     this->emulator_device = emulator_device;
 }
 
-// An address nobody answers ends the cycle with a timeout on the bus, which
-// aborts the current instruction and traps through vector 4. The firmware of
-// the БК relies on it to find out which ROM blocks are actually installed.
-// A word at an odd address reaches the bus as it is (see
-// pdp11core::read_word_checked()); the cycle is timed as the one at the even
-// address
+// An unanswered bus cycle times out and aborts the instruction. The БК
+// firmware uses the resulting trap through vector 004 to probe for ROMs.
+// The ВМ1 and ВМ2 put odd word addresses on the bus unchanged, but use
+// the aligned address for timing (see pdp11core::read_word_checked()).
 uint16_t K1801VM1Core::read_word(uint32_t address)
 {
     if (emulator_device->m_bus_sync && !emulator_device->reset_mode) {
@@ -94,8 +92,8 @@ void K1801VM1Core::write_byte(uint32_t address, uint8_t value)
     else bus_cycle(address, true);
 }
 
-// Такты от начала цикла шины до строба данных (DIN, DOUT): оценка, по ней
-// память узнаёт, в какой момент её спросили
+// Estimated clocks from the start of a bus cycle to DIN or DOUT.
+// The memory's WaitSource uses this offset to time its reply.
 #define BUS_STROBE  2
 
 void K1801VM1Core::bus_cycle(uint32_t address, bool write)
@@ -160,14 +158,13 @@ k1801vm1::~k1801vm1()
     delete m_timing;
 }
 
-// The PDP-11 family decodes bit fields instead of whole opcode bytes and
-// therefore brings its own decoder rather than a table file; the ВМ2 and the
-// ВМ3 have the EIS instructions on top
+// PDP-11 opcodes use bit fields, so the disassembler needs its own
+// decoder. The ВМ2, ВМ3 and F-11 also support EIS instructions.
 DisAsm * k1801vm1::create_disasm(MAYBE_UNUSED const std::string &data_path, emulator::Result &res)
 {
     res = emulator::Result::ok();
-    // The console instructions are the ВМ1's START/STEP and the whole ВМ2
-    // set; the ВМ3 has none (000007-000077 are reserved there)
+    // The ВМ1 supports START and STEP. The ВМ2 has the full console set.
+    // The ВМ3 reserves 000007-000077. On the F-11, 000007 is MFPT.
     DisAsmPDP11::Console console = DisAsmPDP11::CONSOLE_NONE;
     if (m_family == PDP11_FAMILY_1801VM1) console = DisAsmPDP11::CONSOLE_VM1;
     else if (m_family == PDP11_FAMILY_1801VM2) console = DisAsmPDP11::CONSOLE_VM2;
@@ -185,25 +182,27 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
             return emulator::Result::error(emulator::ErrorCode::ConfigError, "CPU bus_observer must implement BusObserver");
     }
 
-    // Адрес пуска задаёт плата, не кристалл. ВМ1 читает его сам из регистра
-    // 177716 + 020 * номер процессора (cpu_number, входы nPA0/nPA1) - его
-    // start_address не касается. ВМ2 берёт его из регистра SEL: параметр sel
-    // - это значение регистра, вектор пуска - его старший байт, векторы
-    // пультового режима - от того же байта, а безадресное чтение (000020)
-    // отдаёт регистр целиком. Прежние start_address, start_vector, halt_sel
-    // и una_value остались для испытательных стендов и старых снимков
+    // The board supplies the startup address. On a normal reset the ВМ1
+    // reads the register at 177716 + 020 * cpu_number (pins nPA0/nPA1).
+    // Its high byte supplies the PC's high byte. Only the start_vector
+    // override makes the ВМ1 read a vector at start_address.
+    // On the ВМ2, sel specifies the entire SEL register. Its high byte
+    // selects both the startup vector and the base of the console vectors.
+    // RSEL (000020) reads the whole register in an unaddressed bus cycle.
+    // Test rigs and old snapshots still use the separate start_address,
+    // start_vector, halt_sel and una_value settings.
     core->start_address = (uint16_t)read_confg_value(cd, "start_address", false, (unsigned int)0100000);
     core->start_from_vector = read_confg_value(cd, "start_vector", false, false);
     core->cpu_number = read_confg_value(cd, "cpu_number", false, (unsigned int)0) & 3;
     core->halt_vector = (uint16_t)read_confg_value(cd, "halt_vector", false, (unsigned int)PDP11::V_BUS_ERROR);
-    // Clock periods the memory takes to answer, which sets the length of every
-    // bus cycle: 2 on a 3 MHz БК0010, more where the memory is slower to reply
+    // The legacy bus formulas assume a memory reply after reply_delay
+    // clocks, typically 2 on a 3 MHz БК0010 and more for slower memory.
     core->set_reply_delay(read_confg_value(cd, "reply_delay", false, (unsigned int)2));
 
-    // Which clock count this processor keeps. legacy: the formulas above,
-    // built from reply_delay. vm1, vm2: every bus cycle placed in time from a
-    // simulation of the chip (К1801ВМ1 or КМ1801ВМ2), with each memory
-    // replying as its BusReply or its WaitSource says
+    // The vm1 and vm2 models time each bus cycle using templates from
+    // simulations of the К1801ВМ1 and КМ1801ВМ2. Each memory supplies
+    // its reply through BusReply or WaitSource. The vm3 model uses an
+    // instruction timing table (see vm3_cycles()).
     const std::string timing = read_confg_value(cd, "timing", false, std::string("legacy"));
     delete m_timing;
     m_timing = nullptr;
@@ -220,18 +219,20 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "bus_sync requires 1801vm2 timing = vm2");
     if (m_bus_sync) m_live_forms.resize(LIVE_FORMS);
     m_timing_vm3 = (timing == "vm3");
-    // Через сколько тактов CLC память отвечает на DIN/DOUT (timing = vm3).
-    // Ответ ДОЗУ МС1201.04 даёт КР1801ВП1-119 (D14, ERPLY через D38/D40),
-    // модели его нет; 4 - быстродействие МС1201.03/.04 в 800 тысяч команд
-    // регистр-регистр в секунду на 5,5 МГц (MOV R,R на модели ВМ3 - 7 тактов)
+    // With timing = vm3, reply_clocks counts CLC cycles from DIN/DOUT
+    // to the memory reply. On the МС1201.04 the КР1801ВП1-119 DRAM
+    // controller (D14) sends ERPLY through D38/D40. We have no model
+    // of D14, so we use 4 clocks to approximate the published rate of
+    // 800,000 register-to-register instructions per second on the
+    // МС1201.03/.04. MOV R,R takes 7 clocks at 5.5 MHz in the ВМ3 model.
     m_reply_clocks = read_confg_value(cd, "reply_clocks", false, (unsigned int)4);
 
     // Legacy halt_sel enables the console only when nonzero. Explicit
     // sel also enables it at zero. Neither parameter applies to the VM1.
     core->halt_sel = read_confg_value(cd, "halt_sel", false, (unsigned int)0);
     core->sel_present = false;
-    // Регистр начального пуска для пультовой команды 000020. По умолчанию -
-    // адрес пуска без режима
+    // The legacy RSEL (000020) value defaults to start_address alone,
+    // without any board mode bits added.
     core->una_value = read_confg_value(cd, "una_value", false, (unsigned int)core->start_address);
     const std::string sel = read_confg_value(cd, "sel", false, std::string(""));
     if (!sel.empty() && m_family == PDP11_FAMILY_1801VM2) {
@@ -247,14 +248,15 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
     if (core->virq_no_reply && !core->sel_present && core->halt_sel == 0)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{CPU|virq_no_reply requires SEL}: " + name);
-    // ВМ3: после пуска сразу в пульт - переключатель платы на «пульт»
+    // On the ВМ3, start_halt starts the console monitor at reset,
+    // as with the board switch set to "пульт" (console).
     core->start_in_halt = read_confg_value(cd, "start_halt", false, false);
-    // F-11: адаптер плавающей запятой
+    // Enable the FP11 floating-point adapter on the F-11.
     core->has_fp = m_family == PDP11_FAMILY_F11 && read_confg_value(cd, "fp", false, false);
 
-    // Линию режима надо выставить сразу: сообщается она только при смене, а
-    // диспетчер адресов читает её с первого же обращения. Незаданный интерфейс
-    // остаётся в _FFFF, и разряд режима читался бы единицей всегда
+    // Drive halt_mode now. The mapper samples it on the first access,
+    // and the core reports only changes. An undriven interface would
+    // keep its initial _FFFF value and select the console map.
     set_halt_mode(core->get_context()->halt_mode);
 
     return emulator::Result::ok();
@@ -265,8 +267,9 @@ void k1801vm1::reset(bool cold)
     m_reset_fall = 0;
     i_init.change(0); // INIT is inactive before the first RESET pulse.
     CPU::reset(cold);
-    // Сам режим выставит ядро в core->reset(), на первом же execute(): пуск
-    // по вектору - это вход в пультовый режим, и линия поднимется оттуда
+    // The first execute() after reset release calls core->reset().
+    // On a vectored start the ВМ2 asserts halt_mode before reading
+    // the vector so the mapper selects the console address space.
 }
 
 void k1801vm1::save_state(StateWriter &w)
@@ -282,8 +285,8 @@ void k1801vm1::save_state(StateWriter &w)
     w.u("console_pc", c->console_pc);
     w.u("console_psw", c->console_psw);
 
-    //Latched requests: a snapshot taken between two instructions with one
-    //pending has to bring it back, or the machine simply loses the interrupt
+    // A snapshot taken between instructions must preserve pending
+    // requests or the CPU will miss the interrupt on resume.
     pdp11core::saved_latches s;
     core->get_latches(s);
     w.b("step_pending", s.step_pending);
@@ -317,8 +320,8 @@ void k1801vm1::save_state(StateWriter &w)
         w.array("fp", f, pdp11core::FP_STATE_WORDS);
     }
 
-    //Where the chain of bus cycles stands against the 037 cycle: without it a
-    //restored БК0011М would run with another phase of the windows
+    // Preserve the phase of the bus cycles relative to the ВП1-037.
+    // Otherwise the БК0011М memory access windows shift on resume.
     if (m_timing) {
         w.n64("timing_now", m_timing->m_now);
         w.n64("timing_start", m_timing->m_start);
@@ -360,9 +363,9 @@ void k1801vm1::save_state(StateWriter &w)
         }
     }
 
-    //The ring of executed addresses is what LOG cpu.history prints: a
-    //diagnostic, not machine state, and 256 lines of it in every snapshot
-    //would be pure noise
+    // LOG cpu.history reads a diagnostic ring of 256 instruction
+    // addresses. Execution does not depend on it, so omit it from
+    // snapshots.
 }
 
 emulator::Result k1801vm1::load_state(const StateReader &r)
@@ -414,7 +417,8 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
         r.n64("timing_start", m_timing->m_start);
         m_timing->m_wait_poll = 0;
         r.n64("timing_wait_poll", m_timing->m_wait_poll);
-        //A WAIT first after the load polls from the instruction before it
+        // If WAIT comes first after restore, its poll depends on the
+        // previous instruction's bus release time and tail.
         m_timing->m_release = 0;
         r.n64("timing_release", m_timing->m_release);
         unsigned int release_tail = 0;
@@ -682,7 +686,7 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
     if (core->has_fp && (field == "ac" || field == "fps" || field == "fec" || field == "fea")) {
         uint16_t f[pdp11core::FP_STATE_WORDS];
         core->get_fp(f);
-        // Накопители, затем FPS, FEC и FEA, как в снимке
+        // Snapshot order is AC0-AC5 followed by FPS, FEC and FEA.
         const unsigned int status = pdp11core::FP_STATE_WORDS - 3;
         if (field == "ac")
             for (unsigned int i = 0; i < status; i++) out.values.push_back(f[i]);
@@ -691,7 +695,8 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
         return true;
     }
     if (field == "history" || field == "halt_history") {
-        // Без диапазона - всё кольцо; history(n) - последние n команд
+        // With no range, return the entire ring. history(n) returns the
+        // last n instruction addresses, oldest first, up to the ring size.
         const bool halt = (field == "halt_history");
         const uint16_t * ring = halt ? core->m_halt_history : core->m_history;
         const unsigned int pos = halt ? core->m_halt_history_pos : core->m_history_pos;
@@ -737,8 +742,11 @@ std::vector<std::pair<std::string, std::string>> k1801vm1::get_flags()
     };
 }
 
-// У ВМ3 отладчик видит память так же, как процессор: через диспетчер, в
-// пульте - теневую. Адрес физический, если он уже шире 16 разрядов
+// The debugger translates 16-bit addresses through the ВМ3 or F-11 MMU
+// without raising faults or updating SR0 or the PDRs. In ВМ3 console
+// mode the low 32 KiB select shadow memory. Wider addresses are already
+// physical. Use the mapper's debug accessors to avoid bus side effects.
+// A failed translation currently maps each byte to physical address 0.
 unsigned int k1801vm1::peek_mem(unsigned int address)
 {
     if (core->is_vm3() && address <= 0xFFFF)
@@ -762,9 +770,9 @@ bool k1801vm1::mem_writable(unsigned int address)
 
 unsigned int k1801vm1::get_command()
 {
-    //Asked by the debugger and by LOG cpu.command, not by the processor. A
-    //bus cycle here would leave a timeout for the next instruction to trap on
-    //and a record in the timing chain that no instruction made
+    // The debugger and LOG cpu.command need a peek. A real fetch could
+    // leave a timeout for the next instruction and add a spurious bus
+    // cycle to the timing model.
     const unsigned int pc = get_pc() & 0xFFFE;
     return peek_mem(pc) | (peek_mem(pc + 1) << 8);
 }
@@ -804,11 +812,11 @@ void k1801vm1::set_context_value(const std::string &name, unsigned int value)
 
 //----------------------- memory management in the debugger -----------------//
 
-//The ВМ3 and the F-11 show their memory management after PSW in the debugger's
-//list. LOG cpu.registers keeps get_registers() as it was: the tests log it, and
-//scripts read the same state from the fields sps, mmu, par and pdr
+// On the ВМ3 and F-11 the debugger lists MMU registers after PSW.
+// Keep the format of LOG cpu.registers stable for regression tests.
+// Scripts can read the MMU state through sps, mmu, par and pdr.
 
-//The register names in the order of the list, "" where a gap separates groups
+// Names in display order. An empty string separates register groups.
 std::vector<std::string> k1801vm1::mmu_register_names() const
 {
     static const char * const sets[4] = {"KPAR", "KPDR", "UPAR", "UPDR"};
@@ -829,13 +837,13 @@ std::vector<std::string> k1801vm1::mmu_register_names() const
     return r;
 }
 
-//The word of get_vm3() a register of the list is kept in, -1 for none. The
-//stack pointer of the current mode is R6 and not that word: is_current tells
+// Return the register's word index in get_vm3(), or -1 for an unknown
+// name. If is_current is set, the active stack pointer lives in R6.
 int k1801vm1::mmu_word(const std::string &name, bool &is_current) const
 {
     is_current = false;
     if (name == "KSP" || name == "USP") {
-        //Two pointers, chosen by bit 15 of the mode (vm3_sp_index())
+        // PSW bit 15 selects the active stack pointer (see vm3_sp_index()).
         const int word = (name == "KSP") ? 0 : 3;
         const unsigned int mode = (core->get_context()->PSW >> 14) & 3;
         is_current = (((mode & 2) ? 3 : 0) == word);
@@ -856,7 +864,7 @@ int k1801vm1::mmu_word(const std::string &name, bool &is_current) const
     return -1;
 }
 
-//A write from the debugger takes the whole word, as a snapshot restores it
+// Debugger writes replace the entire word, just as snapshot loads do.
 void k1801vm1::set_mmu_register(const std::string &name, unsigned int value)
 {
     bool is_current;
@@ -922,12 +930,10 @@ void k1801vm1::interface_callback(unsigned int callback_id, unsigned int new_val
         core->set_halt(active);
         break;
     case CALLBACK_DCLO:
-        // Held down while the line is active; released, the processor starts
-        // over from its start address. The line idles inactive, so a machine
-        // that leaves ~dclo unconnected runs exactly as before. Released while
-        // ~aclo is still active, it is the power-up sequence (the ДВК panel
-        // drops АИП 10 ms before АСП): the processor starts once ~aclo goes
-        // too, and that release is the start, not a power-fail interrupt
+        // DCLO holds the CPU in reset. An unconnected ~dclo stays inactive.
+        // On power-up the ДВК panel releases АИП (~dclo) 10 ms before АСП
+        // (~aclo). Restart at the startup address once both lines are
+        // inactive. Releasing ACLO at this point causes no interrupt.
         m_dclo_active = active;
         if (active) {
             m_held_in_reset = true;
@@ -937,13 +943,12 @@ void k1801vm1::interface_callback(unsigned int callback_id, unsigned int new_val
         }
         break;
     case CALLBACK_ACLO:
-        // Прерывание по аварии сети (вектор 024) даёт появление линии - срез
-        // nACLO, раннее оповещение о пропадании питания (описание ВМ1,
-        // детектор aclo_fall модели ВМ2; так же и в UKNCBTL). Снятие линии -
-        // это пуск: после сброса по DCLO процессор ждёт его, чтобы начать
-        // работу, а у работающего оно ничего не делает (у ВМ1 вход ACIN
-        // нужен только для начального пуска). Пока процессор держат сбросом,
-        // запрос не встаёт. Не подключённая линия стоит снятой
+        // The falling edge of nACLO warns of impending power loss and
+        // requests interrupt 024 (ВМ1 description, aclo_fall in the ВМ2
+        // model, also UKNCBTL). While held in reset, count the edge but
+        // raise no request. After DCLO, the CPU waits for ACLO to clear
+        // before starting. A running CPU ignores that release. The ВМ1
+        // uses ACIN only at startup. An unconnected ACLO stays inactive.
         if (active && !m_aclo_active) m_aclo_asserts++;
         if (!active && m_aclo_active) m_aclo_releases++;
         if (active) {
@@ -962,13 +967,11 @@ void k1801vm1::interface_callback(unsigned int callback_id, unsigned int new_val
 
 unsigned int k1801vm1::execute()
 {
-    // Power-fail asserted: this processor runs nothing, but the machine around
-    // it does, so it spends idle bus cycles rather than no time at all - the
-    // same thing a WAIT instruction does (pdp11core::C_IDLE). Returning 0 here
-    // is what a processor stopped by the debugger does, and that is a different
-    // situation on purpose: there emulated time is meant to freeze. On a УК-НЦ
-    // the central processor is held like this from power-on until the
-    // peripheral one releases it, and the machine has to keep running meanwhile
+    // A CPU held in reset still consumes eight clocks per idle step,
+    // as in WAIT (pdp11core.cpp, C_IDLE). Returning zero would freeze
+    // emulated time as a debugger stop does. On the УК-НЦ the peripheral
+    // processor must keep running so it can release the central processor
+    // after power-up.
     if (m_held_in_reset) {
         if (m_timing) m_timing->idle(8);
         return 8;
@@ -998,7 +1001,7 @@ unsigned int k1801vm1::execute()
     if (m_debug == DEBUG_STOPPED)
         return 0;
 
-    //Cycles a DMA controller has taken off the bus, see CPU::hold()
+    // Account for bus cycles taken by a DMA controller (see CPU::hold()).
     unsigned int held = take_hold();
     if (held > 0) {
         if (m_timing) m_timing->idle(held);
@@ -1061,22 +1064,25 @@ unsigned int k1801vm1::execute()
     return cycles;
 }
 
-// timing = vm3: команда, для формы которой стенд снял время, идёт его;
-// прерывание, ловушка и неснятая форма - по старым формулам
+// With timing = vm3, use the time measured on the chip model for each
+// instruction form. Interrupts, traps and unmeasured forms keep the
+// legacy cycle count.
 unsigned int k1801vm1::vm3_cycles(unsigned int legacy)
 {
     if (core->m_last_kind != pdp11core::LAST_INSN || core->m_last_trapped) return legacy;
     const unsigned int f = Vm1BusTiming::form2_of(core->m_last_command, core->m_last_taken, core->m_last_div_v);
     if (f >= Vm1BusTiming::F2_COUNT || VM3_FORM_CLOCKS[f] == 0) return legacy;
-    // Время снято при ответе через VM3_REF_REPLY тактов; от задержки оно не
-    // линейно (при малой шина прячется за микропрограммой), поэтому другая
-    // задержка - поправкой по наклону, снятому между REF и REF + 2
+    // The bench measured each form at a delay of VM3_REF_REPLY clocks.
+    // Short bus cycles overlap microcode execution, so the time varies
+    // nonlinearly with the delay. For other delays use the slope measured
+    // between VM3_REF_REPLY and VM3_REF_REPLY + 2.
     int c = VM3_FORM_CLOCKS[f]
         + ((int)VM3_FORM_SLOPE2[f] * ((int)m_reply_clocks - (int)VM3_REF_REPLY)) / 2;
     if (c < 1) c = 1;
     const uint16_t w = core->m_last_command;
-    // ASH и ASHC: влево на n - 3n - 3 такта сверх формы, вправо на n - 3n + 3
-    // (стенд: сдвиги 0, 5, 10 влево и 5 вправо)
+    // The ASH and ASHC forms assume a zero shift. For n > 0, add 3n - 3
+    // clocks for n steps left or 3n + 3 for n steps right. The bench
+    // tested left shifts by 0, 5 and 10 and a right shift by 5.
     if ((w & 0177000) == 0072000 || (w & 0177000) == 0073000) {
         const int n = core->m_last_shift_n;
         if (n > 0) c += (int)VM3_SHIFT_CLOCKS * n - (int)VM3_SHIFT_CLOCKS;
@@ -1085,17 +1091,18 @@ unsigned int k1801vm1::vm3_cycles(unsigned int legacy)
     return (unsigned int)c;
 }
 
-// The clocks the last core->execute() took under timing = vm1. Anything the
-// table has no template for - an instruction that ended in a trap, WAIT idling -
-// keeps the count of the old formulas and only moves the chain along
+// Compute the cycles taken by the last core->execute() for timing = vm1.
+// If no template applies (e.g. a trap or an idle WAIT), advance the bus
+// clock by the legacy cycle count.
 unsigned int k1801vm1::timed_cycles(unsigned int legacy)
 {
     const uint16_t pc = (uint16_t)core->get_pc();
     if (m_timing_vm2) return timed_cycles_vm2(legacy, pc);
     unsigned int form = Vm1BusTiming::F_COUNT;
     bool skip_opcode = false;
-    // Вход в пультовое исключение и возврат из него - свои циклы шины (RMW
-    // 0177716, 0177674/0177676), которых нет ни в одном шаблоне
+    // No template covers the ВМ1 console entry and return cycles.
+    // Both perform a read-modify-write (RMW) at 0177716 and access
+    // the saved PC and PSW at 0177674 and 0177676.
     if (!core->m_last_console) {
         switch (core->m_last_kind) {
         case pdp11core::LAST_INSN:
@@ -1121,13 +1128,15 @@ unsigned int k1801vm1::timed_cycles(unsigned int legacy)
     return legacy;
 }
 
-// Пультовые команды ВМ2 (их шаблонов модель не снимала) - формы с тем же
-// ходом шины. Числа - тест HALT Alex_K (CHLT, PHLT) на двух машинах: чтение
-// и запись КРСК/КРСП стоят как MOV R0,R0, RSEL - как чтение без ожидания
-// (безадресное, отвечает плата), MFUS и MTUS - как MOV (R5)+,R0 и MOV
-// R0,(R5) (их цикл памяти записан), START и STEP - как MOV #n,R0: лишнее
-// чтение из памяти кода. 000030 идёт своим счётом (pdp11core)
-// ВМ2: такты входа в пульт командой HALT и командой FIS (тест CHINT)
+// The chip model supplied no templates for ВМ2 console instructions.
+// Use forms with matching bus traffic, based on Alex_K's CHLT and PHLT
+// tests on two УК-НЦ machines. Reads and writes of КРСК and КРСП take
+// as long as MOV R0,R0. RSEL is an unaddressed read that the board
+// answers without a wait. MFUS and MTUS use MOV (R5)+,R0 and MOV R0,(R5)
+// respectively, with the actual data cycle already recorded. START and
+// STEP read one extra word from code memory, as MOV #n,R0 does.
+// pdp11core times 000030 separately. See timed_cycles_vm2() for the
+// HALT and FIS entry times from CHINT.
 
 uint16_t k1801vm1::vm2_console_form(uint16_t w)
 {
@@ -1140,9 +1149,8 @@ uint16_t k1801vm1::vm2_console_form(uint16_t w)
     return 0010000;                                 // RCPC, RCPS, WCPC, WCPS
 }
 
-// The same under timing = vm2: the forms of the ВМ2, the steps of an ASH or
-// ASHC shift on top of its template, and the memory of the next opcode with
-// its WaitSource
+// For timing = vm2, use ВМ2 templates, add the ASH/ASHC shift steps
+// and look up the WaitSource for the next opcode fetch.
 unsigned int k1801vm1::timed_cycles_vm2(unsigned int legacy, uint16_t pc)
 {
     unsigned int form = Vm1BusTiming::F2_COUNT;
@@ -1151,8 +1159,8 @@ unsigned int k1801vm1::timed_cycles_vm2(unsigned int legacy, uint16_t pc)
     if (!core->m_last_console) {
         switch (core->m_last_kind) {
         case pdp11core::LAST_INSN:
-            // HALT, уводящий в пульт, стека не трогает: не шаблон BPT, а
-            // VM2_HALT_ENTRY ниже
+            // HALT enters the console without touching the stack.
+            // Skip the BPT template and use VM2_HALT_ENTRY below.
             if (core->m_last_command == 0 && !m_halt_before && i_halt_mode.value != 0) {
             } else if (!core->m_last_trapped) {
                 const uint16_t w = vm2_console_form(core->m_last_command);
@@ -1185,9 +1193,12 @@ unsigned int k1801vm1::timed_cycles_vm2(unsigned int legacy, uint16_t pc)
                                        wait_of(d), pc, extra, core->m_last_iako_timeout);
         if (c >= 0) return (unsigned int)c;
     }
-    // Вход в пульт командой HALT и командой FIS (FADD..FDIV через вектор
-    // 010) шаблона не имеет: тест HALT Alex_K (CHINT) на обеих машинах даёт
-    // с последующим START 122 и 143 такта, START - 35
+    // There is no template for console entry by HALT or software FIS
+    // (FADD through FDIV via vector 010). On two УК-НЦ machines, Alex_K's
+    // CHINT measured about 122 clocks for HALT + START and 143 clocks
+    // for FIS + START. START alone took about 35 clocks in CHLT. The
+    // batch model uses 90 and 110 clocks for entry alone. With bus_sync
+    // enabled, finish_live() accounts for the individual bus cycles.
     if (core->m_last_kind == pdp11core::LAST_INSN && !m_halt_before && i_halt_mode.value != 0) {
         const uint16_t w = core->m_last_command;
         if (w == 0) legacy = VM2_HALT_ENTRY;
@@ -1221,7 +1232,8 @@ ComputerDevice * create_km1811vm1(InterfaceManager *im, EmulatorConfigDevice *cd
 
 bool k1801vm1::set_flag(const std::string &name, bool value)
 {
-    //I is the priority of the processor
+    // I controls PSW bit 7, the interrupt mask on the ВМ1 and ВМ2
+    // and the high bit of the priority field on the ВМ3 and F-11.
     static const char * names[] = {"C", "V", "Z", "N", "T", "I"};
     static const uint16_t bits[] = {PDP11::F_C, PDP11::F_V, PDP11::F_Z, PDP11::F_N, PDP11::F_T, PDP11::F_MASK};
     pdp11context * c = core->get_context();

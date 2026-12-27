@@ -23,8 +23,8 @@
 #define TAPE_STOPPED 0
 #define TAPE_READ    1
 #define TAPE_WRITE   0
-//Перемотка: у ленты, которую ведет сама машина, в окне должны нажиматься
-//клавиши перемотки, а не воспроизведения
+// For machine-controlled transport, the window must show the rewind or
+// fast-forward button pressed during winding, leaving Play released.
 #define TAPE_FORWARD 2
 #define TAPE_BACK    3
 
@@ -33,25 +33,25 @@ enum class TapeEnc {
     RK86,
     UKNC,
     BK,
-    //Лента Юниора несет байты, а не полупериоды: модуляция у машины
-    //аппаратная, и кодировщики полупериодов для нее не работают
+    // Юниор handles modulation in hardware. The tape carries bytes,
+    // so the half-period encoders do not apply.
     UNIOR,
     ZX,
-    //Кассета IBM PC, которую повторяет BIOS Поиска-1: файлы *.cas
+    // IBM PC cassette format used by the Поиск-1 BIOS (*.cas)
     IBMPC,
-    //Кассета Apple ][ (Правец-82, 8М): файлы *.ptp
+    // Apple ][ cassette format for Правец-82 and 8М (*.ptp)
     APPLE,
-    //Кассета Oric (Правец-8Д): файлы *.tap
+    // Oric cassette format for Правец-8Д (*.tap)
     ORIC
 };
 
-// Чем записана лента. Само устройство одно на все машины: и лентопротяжка, и
-// таймлайн записей с паузами, и перемотка, и чистая кассета у них общие, а
-// носитель говорит лишь о том, что лежит в записи и куда оно уходит
+// All machines share the transport, the timeline of records and gaps,
+// winding and blank tapes. The medium determines what a record holds
+// and how the recorder delivers it to the machine.
 enum class TapeMedium {
-    Levels,     // Уровни линии, по выборке на интервал: машина считает перепады
-    Bytes,      // Байты: модуляция аппаратная, данные идут через ВВ51
-    Pulses      // Полупериоды по запросу из исходного файла: лента Спектрума
+    Levels,     // Line levels, one sample per interval. The machine counts edges.
+    Bytes,      // Hardware modulation. Bytes pass through the ВВ51.
+    Pulses      // Spectrum half-periods generated on demand from the source file.
 };
 
 enum TapeTransport { T_STOP, T_PLAY, T_RECORD, T_BACK, T_FORWARD };
@@ -71,9 +71,9 @@ private:
     Interface i_speaker;
     Interface i_motor;
 
-    // Лента-накопитель: лентопротяжкой командует машина, а данные идут байтами
-    // через ВВ51. Неподключенные линии ничего не стоят, поэтому они есть у
-    // всякой ленты, а не только у той, которой они нужны
+    // On a byte-oriented drive the machine controls the transport and
+    // transfers bytes through the ВВ51. All recorders have these lines
+    // because unconnected lines cost nothing.
     Interface i_control;
     Interface i_data_out;
     Interface i_data_in;
@@ -95,22 +95,22 @@ protected:
     void set_baud_rate(unsigned int baud);
     void set_data(const std::vector<uint8_t> &new_data);
     bool is_recording = false;
-    //Лентопротяжку держит машина: окно в этом случае только показывает, что
-    //происходит, и не останавливает ленту, закрываясь
+    // While the machine controls the transport, the window only displays
+    // its state and leaves the tape running when the window closes.
     bool motor_on = false;
     std::string loaded_name;
-    //Единственное место, где меняется режим: отсюда же уходит извещение в окно
+    // All mode changes go through here so the window gets a notification.
     void set_tape_mode(unsigned int new_mode);
-    //Звук ленты. Носителю, который отдает машине байты, а не полупериоды,
-    //базовый clock() не годится, а слышно должно быть так же, как у
-    //остальных: он сам выдает уровень и крутит динамик
+    // The byte-oriented drive bypasses the level playback loop in clock().
+    // To make the tape audible it must drive the speaker input and advance
+    // the speaker clock itself.
     void tape_sound(unsigned int level) { i_speaker.change(level); }
     void clock_sound(unsigned int counter) { speaker->clock(counter); }
     void notify_state();
-    //Уровни выдаются по тактам точно, сколько бы их ни пришлось на вызов:
-    //запись кассеты БК (bk-wav), у которой шаг мельче команды процессора.
-    //Остальные уровневые ленты идут прежней петлей - не больше выборки за
-    //вызов, - на ней записаны их эталоны
+    // A БК cassette recording (bk-wav) has a sample interval shorter than
+    // a CPU instruction. Emit every sample due in each call. Other level
+    // formats retain the original limit of one sample per call, the timing
+    // used to produce their regression references.
     bool m_exact_steps = false;
     TapeEnc m_tape_enc = TapeEnc::MSX;
     TapeMedium medium = TapeMedium::Levels;
@@ -140,45 +140,44 @@ protected:
     //Sets the decoder's thresholds from the machine clock and empties it
     void start_ibmpc_decoder();
 
-    //----------------------- Лента как таймлайн ----------------------------//
-    // Записи с паузами между ними, положение головки в единицах ленты и все,
-    // что с этим связано. Общее для всех носителей: что такое единица, сказано
-    // в tape_record.h
+    //-------------------------- Tape timeline ------------------------------//
+    // Records, gaps and head position are common to all media.
+    // See tape_record.h for the units each medium uses.
     std::vector<TapeRecord> m_records;
     uint64_t m_total_units = 0;
-    // Сколько единиц файла .bt приходится на один битовый интервал
+    // .bt time units per bit interval
     double   m_unit_per_bit = 0.0;
-    //Чистая кассета: записей нет, а лента есть
+    // A blank cassette has a length even before the first record.
     bool     m_blank = false;
     uint64_t m_blank_units = 0;
-    //То же в секундах: у ленты Спектрума единица - такт, а не битовый интервал
+    // Duration in seconds. Spectrum tapes count CPU cycles instead of bit intervals.
     unsigned int m_blank_seconds = 1800;
-    bool     m_dirty = false;   // Машина писала на кассету, а в файл это еще не легло
+    bool     m_dirty = false;   // Guest writes pending export to a file
 
     TapeTransport m_transport = T_STOP;
-    uint64_t  m_pos = 0;        // Положение головки, в единицах ленты
-    uint64_t  m_ticks = 0;      // Дробная часть такта
+    uint64_t  m_pos = 0;        // Head position in tape units
+    uint64_t  m_ticks = 0;      // Timing remainder carried into the next step
     unsigned int m_fast_speed = 15;
 
-    // Куда смотрит головка: номер записи и байт внутри нее
+    // Record and byte under the head
     size_t   m_rec = 0;
     size_t   m_byte = 0;
     bool     m_in_gap = true;
 
-    // Запись: байты копятся, пока машина не остановит лентопротяжку
+    // Buffer bytes until the transport stops or a gap ends the record.
     std::vector<uint8_t> m_write_buf;
     uint64_t m_write_start = 0;
     uint64_t m_write_last = 0;
     uint64_t m_writes = 0;
     uint64_t m_bytes_read = 0;
 
-    bool     m_carrier = false; // Головка внутри записи: для ВВ51 это DSR
-    bool     m_half = false;    // Вторая половина битового интервала
-    int      m_bit_out = -1;    // Бит, который сейчас на линии, -1 - тишина
+    bool     m_carrier = false; // Head inside a record. Drives DSR on the ВВ51.
+    bool     m_half = false;    // Second half of the bit interval
+    int      m_bit_out = -1;    // Bit on the line, or -1 for silence
     uint8_t  m_write_byte = 0;
     unsigned int m_write_bits = 0;
     unsigned int m_sound_level = 0;
-    uint64_t m_sound_edges = 0; // Перепадов в динамике
+    uint64_t m_sound_edges = 0; // Number of transitions at the speaker input
 
     static unsigned int tape_mode_of(TapeTransport t);
     void set_carrier(bool on);
@@ -201,29 +200,28 @@ protected:
     void commit_write();
     void rebuild_timeline();
 
-    //Тракт ленты-накопителя. Отделен не для красоты: шаг у него другой -
-    //полубитовый цикл while против «не больше одной выборки за вызов» у
-    //уровневой ленты, - и свести их в один значило бы сдвинуть выдачу
-    //у семи эталонных тестов
+    // The byte-oriented drive loops over half-bit intervals. The original
+    // level playback loop emits at most one sample per call. Combining
+    // the loops would shift the output timing in seven regression tests.
     emulator::Result bytes_load_file(const std::string &file_name);
     void bytes_clock(unsigned int counter);
 
-    //------------------------- Лента Спектрума -----------------------------//
-    // Волна не разворачивается: в m_records лежат блоки как они были в файле,
-    // а полупериоды выдает автомат. Почему - написано в tape_zx.h
+    //-------------------------- Spectrum tape ------------------------------//
+    // Keep the original blocks in m_records. The state machine generates
+    // half-periods on demand without expanding the waveform. See tape_zx.h.
     zx_tape::Pulser m_zx;
-    // Сколько тактов идет текущий полупериод. Шестьдесят четыре разряда не
-    // роскошь: пауза - это тоже "полупериод", а на чистой кассете в полчаса
-    // при 3.4 МГц она доходит до шести миллиардов тактов
+    // Length of the current half-period in CPU cycles. Gaps count as
+    // half-periods too, so this needs 64 bits. A blank half-hour tape
+    // at 3.4 MHz spans about six billion cycles.
     uint64_t m_zx_pulse = 0;
     unsigned int m_zx_level = 0;
     std::vector<uint8_t> m_source;  // Original TAP/TZX bytes while they still match m_records
 
-    // Запись: SAVE Спектрума - это тот же сигнал, разобранный обратно. Сюда
-    // приходят длительности полупериодов, отсюда выходят блоки
+    // Spectrum SAVE reverses the playback process. The decoder turns
+    // measured half-periods back into blocks.
     zx_tape::Decoder m_zx_dec;
-    uint64_t m_zx_block_pos = 0;    // Где на ленте начался собираемый блок
-    bool     m_zx_erased = false;   // Хвост кассеты уже срезан этой записью
+    uint64_t m_zx_block_pos = 0;    // Tape position where the current block began
+    bool     m_zx_erased = false;   // Tape tail already erased in this session
 
     emulator::Result zx_load_file(const std::string &file_name, bool tzx);
     void zx_clock(unsigned int counter);
@@ -244,7 +242,7 @@ public:
 
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
-    //Окно магнитофона могло быть открыто до восстановления: пусть перечитает
+    // Refresh any recorder window that was open before the restore.
     void state_restored() override { notify_state(); }
     //The tape in the machine is the drive's own business, the same way a
     //floppy is: a recording exists nowhere else until it is saved
@@ -257,9 +255,8 @@ public:
     void reset(bool cold) override;
     void clock(unsigned int counter) override;
 
-    //Формат ленты по расширению, из секции [TapeFiles]. Публичный потому, что
-    //то же самое нужно окну магнитофона, а две копии одних и тех же четырех
-    //строк расходятся при первом же новом расширении
+    // Look up the extension in [TapeFiles]. The window uses the same
+    // lookup so a new extension cannot put the two out of sync.
     std::string format_for_extension(const std::string &ext);
 
     virtual emulator::Result load_file(const std::string &file_name, const std::string &fmt);
@@ -273,14 +270,14 @@ public:
     virtual int get_total();
     virtual int get_mode();
     virtual void set_recording(bool recording);
-    //Состояние для окна: оно ничего не хранит само, а спрашивает устройство
+    // The window reads the current state from the device on demand.
     bool get_recording() const { return is_recording; }
     bool is_machine_driven() const { return motor_on; }
     const std::string & get_loaded_name() const { return loaded_name; }
     virtual unsigned get_record_size();
-    //Что уходит в файл при сохранении. По умолчанию - то, что машина записала;
-    //лента-накопитель отдает здесь весь образ кассеты, потому что записанный
-    //сектор сам по себе не кассета
+    // By default, export what the machine recorded. The byte-oriented
+    // drive exports the entire tape image because a single sector
+    // cannot represent the cassette.
     virtual void get_save_data(std::vector<uint8_t> &out);
     //The same in the form the name asks for: the Apple ][ tape goes to a
     //.wav as sound, to anything else as its records

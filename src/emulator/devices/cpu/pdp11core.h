@@ -13,50 +13,52 @@ class pdp11core
 protected:
     pdp11context context;
 
-    // Что умеет именно этот кристалл. Проверки положительные: раньше EIS
-    // включался условием "семейство не ВМ1", и любое третье семейство
-    // получило бы его молча
-    bool has_eis;               // MUL/DIV/ASH/ASHC, есть у ВМ2 и ВМ3
-    bool has_console;           // пультовый режим с командами RUN/STEP/MFPC..., есть у ВМ2
+    // Enable each feature explicitly for the chips that implement it.
+    // The old test excluded only the ВМ1, so every new CPU family
+    // would have inherited EIS silently.
+    bool has_eis;               // MUL, DIV, ASH and ASHC on the ВМ2, ВМ3 and F-11
+    bool has_console;           // ВМ2 console instructions (RUN, STEP, MFPC, etc.)
 
-    // К1801ВМ3: режимы ядра и пользователя со своими указателями стека,
-    // приоритет 0-7, диспетчер памяти с 22-разрядным адресом и свой
-    // пультовый режим (теневая память по SEL, страница HPAR). Всё это - в
-    // pdp11core_vm3.cpp; у ВМ1 и ВМ2 ни одна из этих веток не работает
+    // The К1801ВМ3 has separate kernel and user stacks, priority levels
+    // 0-7, an MMU with 22-bit physical addresses and its own console mode
+    // with SEL shadow memory and an HPAR window. The ВМ1 and ВМ2 bypass
+    // this code in pdp11core_vm3.cpp.
     bool vm3;
-    // КМ1811ВМ1 (DEC F-11) идёт теми же ветками: режимы, приоритет и диспетчер
-    // памяти у него те же. Отличия от ВМ3 проверяются этим признаком: нет
-    // теневого пульта и HPAR, нечётный адрес слова не прерывает, двойная
-    // ошибка - повторное прерывание со стеком в 0/2, есть MFPT
+    // The КМ1811ВМ1 (DEC F-11) shares the ВМ3 mode, priority and MMU code.
+    // It has no console shadow memory or HPAR, aligns odd word addresses
+    // and implements MFPT. A double fault due to a bus timeout while
+    // stacking a trap frame takes vector 004 with PC at 0 and PSW at 2.
     bool f11;
-    uint16_t m_sp[4] = {};          // указатели стека режимов, кроме текущего
-    // Стек пульта (R10 кристалла): им в пульте пользуются неявные обращения к
-    // стеку - JSR, RTS, RTI, вход в пульт. Явный SP в команде пульта - SP ядра
+    uint16_t m_sp[4] = {};          // saved SPs by mode, with the active SP in R6
+    // Implicit stack accesses in console mode (JSR, RTS, RTI and console
+    // entry itself) use the console SP, R10 on the chip. An explicit SP
+    // operand uses the stack selected by the PSW, initially the kernel SP.
     uint16_t m_hsp = 0;
     uint16_t & stack_reg() { return (vm3 && context.halt_mode) ? m_hsp : context.R[PDP11::REG_SP]; }
-    uint16_t m_par[2][8] = {};      // [0] - ядро, [1] - пользователь
+    uint16_t m_par[2][8] = {};      // [0] kernel, [1] user
     uint16_t m_pdr[2][8] = {};
     uint16_t m_sr0 = 0, m_sr2 = 0, m_sr3 = 0, m_hpar = 0;
-    bool m_mmu_abort = false;       // авария диспетчера: ловушка 250, а не 4
-    int m_space = -1;               // режим, в котором идёт обмен данными (MFPx/MTPx), -1 - текущий
-    // Команда записала PSW по адресу 177776: признаки, которые она сама потом
-    // выставила, не в счёт - остаётся записанное
+    bool m_mmu_abort = false;       // MMU aborts take vector 250 instead of 004
+    int m_space = -1;               // mode for data access (MFPx/MTPx), -1 for current
+    // When an instruction writes the PSW at 177776, restore the written
+    // value after the instruction updates its own condition codes.
     bool m_psw_written = false;
     uint16_t m_psw_value = 0;
-    // Стек ядра опустился ниже 400 («жёлтая зона»): ловушка через 4 после
-    // команды. При входе в ловушку проверка своя - в vm3_trap() после записи
-    // в стек
+    // A kernel SP below 0400 (the yellow zone) triggers a trap through 004
+    // after the instruction. During trap entry vm3_trap() checks the stack
+    // separately after pushing the frame.
     bool m_yellow = false;
     bool m_in_trap = false;
-    bool m_yellow_trap = false;     // идёт ловушка по самой жёлтой зоне
-    unsigned int m_trap_depth = 0;  // ловушка, начатая при входе в другую
-    // Режим обслуживания (SR0, разряд 8): без включённого диспетчера
-    // переводятся только обращения к операнду-приёмнику
+    bool m_yellow_trap = false;     // suppress a second yellow zone trap during entry
+    unsigned int m_trap_depth = 0;  // nesting depth of MMU traps during trap entry
+    // In maintenance mode (SR0 bit 8) with the MMU otherwise disabled,
+    // translate only data accesses to the destination operand.
     bool m_dest = false;
-    uint16_t * m_w_pdr = nullptr;   // PDR страницы последней записи: W ставится, если это не регистр процессора
-    // Автоинкременты команды: при аварии откатываются все, и удачного
-    // источника тоже - у 11/34 нет SR1, и сорванную команду можно повторить,
-    // только если регистры остались прежними. Автодекременты остаются
+    uint16_t * m_w_pdr = nullptr;   // PDR for this write. Set W before the write unless it targets SR0.
+    // Record operand autoincrements other than PC. On abort, undo them
+    // even if the source read succeeded. The 11/34 has no SR1, so restarting
+    // the instruction requires the original register values. Autodecrements
+    // remain in effect.
     unsigned int m_inc_count = 0;
     uint8_t m_inc_reg[4] = {};
     uint8_t m_inc_step[4] = {};
@@ -79,12 +81,13 @@ protected:
     void vm3_reset();
     bool vm3_execute(uint16_t command, unsigned int & cycles);
 
-    // FP11 F-11 (pdp11core_fp.cpp). Без него, has_fp = false, коды 170000-177777
-    // резервные: автотест определяет так, установлен ли адаптер
+    // F-11 FP11 adapter (pdp11core_fp.cpp). With has_fp clear, opcodes
+    // 170000-177777 trap as reserved instructions. The ROM self-test uses
+    // TSTF to detect the adapter.
     struct fp_value {
         bool sign;
-        int exp;                    // со смещением 128
-        uint64_t frac;              // скрытая единица в старшем разряде
+        int exp;                    // exponent biased by 128
+        uint64_t frac;              // implicit leading one in bit 63
     };
     uint16_t m_fac[6][4] = {};
     uint16_t m_fps = 0, m_fec = 0, m_fea = 0;
@@ -109,15 +112,15 @@ protected:
     fp_value fp_mul(const fp_value &a, const fp_value &b);
     fp_value fp_div(const fp_value &a, const fp_value &b);
 
-    // Пультовый режим ВМ1. Своего режима в кристалле нет: вход в пультовое
-    // исключение - это цикл чтение-модификация-запись 0177716 с установкой
-    // разряда 3 (его разбирает внешняя схема), сохранение PSW в 0177676 и PC
-    // в 0177674 и вектор 0160002; START и STEP читают их обратно и сбрасывают
-    // разряд 3. Тайм-аут на любом шаге - обычное исключение по зависанию: на
-    // БК, где по 0177676 никто не отвечает, так и получается ловушка через
-    // 004 по клавише СТОП и команде HALT. Разряды 10 и 11 PSW ставит только
-    // вектор пультового исключения. Описание кристалла - 1801BM1/cpu11,
-    // vm1/doc/1801vm1.docx, «Процедура входа в пультовые исключения»
+    // The ВМ1 relies on external logic for console mode. On HALT or nIRQ1
+    // the chip sets bit 3 of 0177716 with a read-modify-write cycle, saves
+    // PSW at 0177676 and PC at 0177674, then takes vector 0160002. The board
+    // decodes bit 3. START and STEP restore PC and PSW and clear that bit.
+    // A timeout at any stage follows the usual bus timeout path. On a plain
+    // БК no device answers at 0177676, so both the СТОП key and HALT lead
+    // to vector 004. Only a console exception vector can set PSW bits 10
+    // and 11. See 1801BM1/cpu11, vm1/doc/1801vm1.docx, section
+    // «Процедура входа в пультовые исключения».
     bool vm1_console;
     void vm1_console_entry(uint16_t vector, int depth);
     void vm1_console_return(bool step);
@@ -125,46 +128,46 @@ protected:
     void vm1_timeout(int depth);
     void vm1_trap(uint16_t vector, int depth);
 
-    // Шаг по STEP с возвратом в пультовый режим после одной команды. Сейчас
-    // не ставится (STEP сам в пульт не возвращает), приходит только из
-    // старых снимков
+    // Only old snapshots can request a return to the console after one
+    // instruction. STEP itself leaves the program running.
     bool m_step_pending = false;
 
-    // Interrupt inputs. VIRQ follows the line - the requesting device drops it
-    // once served (a БК clears the keyboard ready flag when the program reads
-    // 0177662) - and is also dropped when taken. IRQ2, IRQ3 and HALT are
-    // latched instead: they are driven by pulses from a generator, which a
-    // level sensitive input would miss between two instructions; HALT is also
-    // seen as a level (halt_pin). See pdp11core::set_virq().
+    // VIRQ follows the line and clears on acceptance. On the БК, reading
+    // 0177662 clears keyboard ready and can withdraw a pending request.
+    // Latch IRQ2, IRQ3 and HALT to retain short pulses from a generator
+    // between instructions. Keep the HALT level as well (halt_pin).
+    // A ВМ2 with SEL samples that level outside console mode.
+    // See pdp11core::set_virq().
     bool is_virq;               // vectored request over the bus
     uint16_t virq_vector;
     bool is_irq2;               // fixed vector 0100
     bool is_irq3;               // fixed vector 0270
     bool is_halt_req;           // external console (halt mode) request, latched on the edge
     bool halt_pin;              // the line itself, for a processor with a console
-    // Авария сети, вектор 024. Запрос даёт ПОЯВЛЕНИЕ линии ACLO при работающем
-    // процессоре, и он тоже защёлкивается - это событие, а не уровень. У
-    // УК-НЦ линией управляет периферийный процессор разрядом 15 регистра
-    // 177716, и резидент винчестера так сообщает центральному, что перенос
-    // окончен: подставляет свой адрес в вектор 024 и дёргает линию
+    // Latch a power failure (vector 024) when ACLO is asserted while
+    // the CPU is running. On the УК-НЦ the peripheral processor drives
+    // ACLO with bit 15 of register 177716. The resident hard disk driver
+    // puts its handler address in vector 024 and pulses ACLO to tell
+    // the central processor that the transfer is complete.
     bool is_aclo;
-    // ВМ2: какие из запросов IRQ2, IRQ3, VIRQ (разряды 0, 1, 2) были на
-    // прошлом опросе. Запрос, появившийся за время команды, кристалл
-    // замечает только при опросе после следующей: модель cpu11 даёт
-    // выполниться ещё одной команде после той, чья запись подняла VIRQ или
-    // EVNT. Тест JSR (Patron) включает прерывание передатчика канала и
-    // ждёт, что SOB за этой командой выполнится, - иначе цикл вкладывается
-    // сам в себя без счёта
+    // ВМ2 requests at the previous poll (bits 0, 1 and 2 for IRQ2, IRQ3
+    // and VIRQ). Without a synchronous bus sample, a request must be
+    // present at two successive polls. In the cpu11 model a write that
+    // asserts VIRQ or EVNT lets one more instruction run before entry.
+    // Patron's JSR test enables the channel transmitter interrupt and
+    // expects the following SOB to run. Taking the interrupt immediately
+    // makes the loop nest indefinitely.
     uint8_t m_irq_seen = 0;
 
-    // Set by a failed bus access; aborts the current instruction and
-    // turns into a trap through vector 4 once it unwinds.
+    // A failed access aborts the instruction. Once it unwinds, dispatch
+    // the fault according to the CPU and cause (normally vector 004).
     bool m_abort;
 
     // RTT defers the trace trap until after the following instruction
     bool m_no_trace;
-    // ВМ1: RTT и STEP кончаются выборкой следующей команды без опроса блока
-    // прерываний, и между ними и этой командой запрос не берётся
+    // STEP on the ВМ1 and ВМ2, and RTT on the ВМ1, fetch the next
+    // instruction without polling for interrupts. A pending request
+    // therefore cannot preempt that instruction.
     bool m_no_poll = false;
     // VM2: a second timeout is a double fault until the first handler
     // opcode is fetched successfully, even across instructions or snapshots.
@@ -207,10 +210,10 @@ protected:
     void do_trap(uint16_t vector);
     void enter_halt_mode(uint16_t vector, bool report = true);
     bool vm2_sel() const { return has_console && (sel_present || halt_sel != 0); }
-    // VM2: PSW bit 8 is stored separately as context.halt_mode.
-    // A full PSW load in console mode writes it and stacking includes it.
-    // This applies to vectors, START and STEP. For RTI and RTT it
-    // applies only on return to 160000-177777 (load_psw_return), regardless of SEL.
+    // On a ВМ2 with SEL, context.halt_mode holds PSW bit 8. Stacking
+    // includes it. Vector loads, START and STEP restore it from the PSW.
+    // RTI and RTT restore it only for return addresses 160000-177777
+    // (load_psw_return), regardless of the SEL base.
     uint16_t psw_word() const;
     void load_psw_word(uint16_t value);
     void load_psw_return(uint16_t value);
@@ -223,15 +226,15 @@ protected:
     bool execute_misc(uint16_t command, unsigned int & cycles, bool trace);
 
 public:
-    // Where execution begins after INIT, for the ВМ2 test rigs and the ВМ3;
-    // with start_from_vector a PC/PSW pair is read from it. The ВМ1 ignores it
-    // and starts from its 177716 register.
+    // The ВМ2 reads the initial PC/PSW pair here when start_from_vector
+    // is set. Test rigs can start directly at this PC. The ВМ3 and F-11
+    // use it as the initial PC. The ВМ1 normally reads its board register.
     uint16_t start_address;
     bool start_from_vector;
-    // ВМ1: номер процессора (входы nPA0, nPA1). Регистр начального пуска -
-    // 177716 + 020 * номер
+    // The ВМ1 processor number (pins nPA0 and nPA1) selects the
+    // startup register at 177716 + 020 * number.
     unsigned int cpu_number = 0;
-    // ВМ3: после пуска сразу войти в пульт (переключатель платы на «пульт»)
+    // ВМ3 board switch selects console entry on reset
     bool start_in_halt = false;
 
     // Vector of HALT and the console request for a VM2 without SEL
@@ -255,24 +258,25 @@ public:
     // A responder can supply vector zero independently of this flag.
     bool virq_no_reply = false;
 
-    // Что отдаёт процессору безадресное чтение - регистр начального пуска
-    // платы. Пультовая команда 000020 кладёт его в R0: у ДВК-3 это 140000 и
-    // режим пуска в трёх младших разрядах, по нему монитор решает, выйти ли
-    // в пульт, загрузиться или пустить программу
+    // The board's startup register supplies this unaddressed read.
+    // The ВМ2 console instruction RSEL (000020) loads it into R0.
+    // On the ДВК-3 it holds 140000 plus the startup mode in the low
+    // three bits. The monitor uses them to enter the console, boot
+    // or run a program.
     unsigned int una_value = 0;
 
-    // Сообщает устройству о смене режима, чтобы оно подняло линию наружу:
-    // адресное пространство машины может от неё зависеть
+    // Drive the external HALT mode line through the CPU device. The
+    // board may switch memory maps even for a single MFPM or MTPM access.
     virtual void on_halt_mode(bool state) { (void)state; }
 
-    // Процессор взял векторное прерывание - то, что на магистрали 1801 делает
-    // сигнал IAKO. Устройство, чей это вектор, по нему снимает свой запрос:
-    // иначе запрос, выставленный однократно (готовность канала УК-НЦ), после
-    // любого чужого прерывания предлагался бы процессору снова
+    // Acknowledge the accepted vector (IAKO on the 1801 bus). The device
+    // that supplied it must clear its request. Otherwise a one-shot event
+    // such as channel ready on the УК-НЦ could be offered again after an
+    // unrelated interrupt.
     virtual void on_virq_ack(uint16_t vector) { (void)vector; }
 
-    // Команда RESET выставила на магистраль INIT: устройства сбрасывают свои
-    // регистры. Сам процессор при этом не сбрасывается
+    // RESET asserts INIT on the bus. Devices reset their registers
+    // while the processor continues execution.
     virtual void on_bus_init() {}
 
     // Software FIS starts bus activity before entering the console,
@@ -282,19 +286,21 @@ public:
     // A traced JSR can enter 014 before the target replaces the link.
     virtual bool trace_jsr_link() const { return false; }
 
-    // Процессор взял ловушку или прерывание через вектор, или вошёл в
-    // пультовый режим по запросу (vector = TRAP_HALT, вне 16 разрядов; равен
-    // CATCH_HALT ядра); pc - адрес, куда вернётся прерванная программа. Для
-    // останова отладчика на ловушке, CPU::trap_taken()
+    // Report a trap or interrupt to CPU::trap_taken() so the debugger
+    // can stop on entry. The pc argument is the interrupted program's
+    // return address. For a HALT request, TRAP_HALT matches CATCH_HALT
+    // and lies outside the 16-bit vector range.
     static const unsigned int TRAP_HALT = 0x10000u;
     virtual void on_trap(unsigned int vector, uint16_t pc) { (void)vector; (void)pc; }
-    // Вход в пульт: СТОП (nIRQ1), HALT, START/STEP, двойная ошибка ВМ3. Не
-    // FIS ВМ2 и не пуск ВМ3 в пульте после сброса
+    // Report console entry on СТОП (nIRQ1), HALT or a ВМ3 double fault.
+    // Old snapshots can also request entry after STEP. START and STEP
+    // normally resume execution. ВМ2 software FIS and ВМ3 console startup
+    // after reset bypass this notification.
     void report_halt() { on_trap(TRAP_HALT, context.R[PDP11::REG_PC]); }
 
-    // Bus access, provided by the emulator device
-    // Physical addresses: 16 bits for the ВМ1 and ВМ2, 22 for the ВМ3 behind
-    // its MMU, plus bit 22 for its halt mode shadow space (SEL)
+    // The CPU device handles bus cycles. Addresses are 16 bits on the
+    // ВМ1 and ВМ2. The ВМ3 and F-11 MMU paths supply 22-bit physical
+    // addresses. Bit 22 selects console shadow memory (SEL) on the ВМ3.
     virtual uint16_t read_word(uint32_t address) = 0;
     virtual void write_word(uint32_t address, uint16_t value) = 0;
     virtual uint8_t read_byte(uint32_t address) = 0;
@@ -304,10 +310,9 @@ public:
     virtual pdp11context * get_context();
     virtual uint16_t get_pc();
 
-    // Everything outside the context that a cold start does not reproduce:
-    // the latched interrupt requests and the two flags that unwind an
-    // instruction. A snapshot taken between two instructions with a request
-    // pending has to bring it back, or the machine loses the interrupt
+    // Save pending requests and execution flags outside pdp11context.
+    // A snapshot taken between instructions must preserve the last poll
+    // and any pending requests or the CPU may miss an interrupt.
     struct saved_latches {
         bool     step_pending;
         bool     is_virq;
@@ -326,27 +331,27 @@ public:
     void get_latches(saved_latches &s) const;
     void set_latches(const saved_latches &s);
 
-    // Состояние ВМ3 вне контекста для снимка: указатели стека режимов, PAR и
-    // PDR ядра и пользователя, SR0, SR2, SR3, HPAR и стек пульта (m_hsp) -
-    // VM3_STATE_WORDS слов
+    // For the ВМ3 and F-11, snapshots store VM3_STATE_WORDS words outside
+    // the context. Saved mode SPs come first, then kernel and user PARs,
+    // kernel and user PDRs, SR0, SR2, SR3, HPAR and the console SP (m_hsp).
     enum { VM3_STATE_WORDS = 4 + 32 + 4 + 1 };
     bool is_vm3() const { return vm3; }
     bool is_f11() const { return f11; }
-    // Адаптер ПЗ F-11, задаётся конфигурацией
+    // optional F-11 floating-point adapter, enabled by fp in the config
     bool has_fp = false;
     enum { FP_STATE_WORDS = 6 * 4 + 3 };
     void get_fp(uint16_t * out) const;
     void set_fp(const uint16_t * in);
-    // Физический адрес виртуального - для отладчика, без аварий и отметок
+    // Translate for the debugger without raising faults or updating SR0 or PDRs.
     uint32_t vm3_peek_address(uint16_t va) { return vm3_translate(va, false, true); }
     void get_vm3(uint16_t * out) const;
     void set_vm3(const uint16_t * in);
 
-    // The last trap taken, for scripts: vector, PC of the trapped instruction, count
+    // Scripts can read the last vector, the PC at entry and the total count.
     uint16_t m_trap_vector = 0;
     uint16_t m_trap_pc = 0;
     unsigned int m_trap_count = 0;
-    // Every trap and interrupt taken passes here
+    // Record a vector and notify the debugger. HALT requests use report_halt().
     void note_trap(uint16_t vector, uint16_t pc)
     {
         m_trap_vector = vector;
@@ -355,13 +360,13 @@ public:
         on_trap(vector, pc);
     }
 
-    // Адреса последних выполненных команд, кольцом: откуда программа пришла
-    // туда, где сломалась. Одна запись в массив на команду
+    // Keep a ring of recent instruction addresses to trace how execution
+    // reached a fault. Record the PC once per instruction, before fetching it.
     enum { HISTORY_SIZE = 256 };
     uint16_t m_history[HISTORY_SIZE] = {};
     unsigned int m_history_pos = 0;
-    // То же кольцо, снятое при последнем входе в пультовый режим: монитор
-    // потом крутится в своём цикле опроса и затирает историю за миг
+    // Save the ring on console entry before the monitor's polling
+    // loop overwrites the live history.
     uint16_t m_halt_history[HISTORY_SIZE] = {};
     unsigned int m_halt_history_pos = 0;
     void snapshot_history()
@@ -378,10 +383,10 @@ public:
 
     unsigned int execute();
 
-    // For a timing model outside the core (timing = vm1). m_stream is set
-    // while an access reads the instruction stream: an opcode, an index, an
-    // immediate or an absolute address. The rest tells what the last
-    // execute() did
+    // The device uses these fields for bus and instruction timing.
+    // m_stream marks an instruction stream read (opcode, index word,
+    // immediate operand or absolute address). The remaining fields
+    // describe the last execute() call.
     bool m_stream = false;
     enum { LAST_NONE, LAST_INSN, LAST_INTERRUPT, LAST_IDLE };
     unsigned int m_last_kind = LAST_NONE;
@@ -396,9 +401,9 @@ public:
     uint8_t m_bus_poll = 0;
     unsigned int m_iako_count = 0;
     unsigned int m_iako_timeouts = 0;
-    // ВМ2: ASH/ASHC - сколько шагов сдвига сделал кристалл (влево n - n,
-    // вправо n - n-1); DIV - кончился переполнением или делением на ноль
+    // ВМ2 timing counts n steps for ASH/ASHC left by n and n - 1 for a
+    // right shift by n. DIV sets m_last_div_v on overflow or division by zero.
     unsigned int m_last_shift = 0;
-    int m_last_shift_n = 0;             // ВМ3: число сдвига со знаком (< 0 - вправо)
+    int m_last_shift_n = 0;             // ВМ3 signed shift count (negative for right shifts)
     bool m_last_div_v = false;
 };

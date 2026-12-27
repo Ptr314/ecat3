@@ -9,23 +9,23 @@
 #include "platform/checked_file.h"
 #include "tape_bk.h"
 #include "dsk_tools/core.h"
-//Часть помощников dsk_tools объявлена в его внутреннем заголовке, и звать
-//его надо по полному пути: короткий "utils.h" из dsk_tools.h у MSVC попадает
-//в emulator/utils.h - он ищет кавычечный include и по цепочке включающих
+// Some dsk_tools helpers require the full path to the internal header.
+// MSVC searches the include chain for quoted includes, so "utils.h"
+// in dsk_tools.h can resolve to emulator/utils.h.
 #include "libs/dsk_tools/src/utils.h"
 
-// Разряды линии управления лентопротяжкой у ленты-накопителя. Сверено с
-// конфигурацией машины в эмуляторе b2m и с тем, как их выдает ПЗУ Юниора:
-// команда ввода с ленты начинается с $10 (FC48), запись - с $18 (FC43), а
-// заканчивается все импульсом $80 (FC37)
+// Transport control bits for the byte-oriented drive. Checked against
+// the machine configuration in the b2m emulator and the Юниор ROM.
+// The ROM starts a read with $10 (FC48) and a write with $18 (FC43).
+// It pulses $80 (FC37) to end either operation.
 #define CTL_REC      0x08
 #define CTL_PLAY     0x10
 #define CTL_BACK     0x20
 #define CTL_FORWARD  0x40
 #define CTL_STOP     0x80
 
-//Тишина на ленте: байты идут вплотную, по восемь битовых интервалов, так что
-//пропуск двух байт - это уже пауза между записями
+// Bytes arrive back to back, eight bit intervals each. Two missing
+// bytes are enough to indicate a gap between records.
 #define SILENCE_BITS 16
 
 #define CB_CONTROL  10
@@ -95,21 +95,19 @@ emulator::Result TapeRecorder::load_config(SystemData *sd)
     else
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "{TapeRecorder|" + std::string(QT_TRANSLATE_NOOP("TapeRecorder", "Incorrect encoding")) + "} " + enc_str);
 
-    //Носитель по умолчанию задает конфигурация, но последнее слово за
-    //загруженным файлом: у Арго магнитофон один, и лента Спектрума приходит
-    //в него тем же путем, что своя
+    // The loaded file can override the configured medium. Арго uses
+    // the same recorder for its own tapes and Spectrum tapes.
     medium = (m_tape_enc == TapeEnc::UNIOR)?TapeMedium::Bytes:TapeMedium::Levels;
 
     files = cd->get_parameter("files", false).value;
 
     if (files.empty()) files = sd->allowed_files;
 
-    //Перемотка идет быстрее воспроизведения во столько же раз, во сколько у
-    //настоящего магнитофона
+    // Winding speed as a multiple of playback speed, as on a real deck.
     m_fast_speed = read_confg_value(cd, "fast_speed", false, (unsigned int)15);
     if (m_fast_speed < 1) m_fast_speed = 1;
 
-    //Длина чистой кассеты: полчаса - это сторона С-60
+    // A blank cassette defaults to 30 minutes, one side of a C-60.
     m_blank_seconds = read_confg_value(cd, "blank_length", false, (unsigned int)1800);
     m_blank_units = (uint64_t)m_blank_seconds * baud_rate;
 
@@ -118,7 +116,7 @@ emulator::Result TapeRecorder::load_config(SystemData *sd)
         ticks_per_bit = (baud_rate > 0)?(m_system_clock / baud_rate):1;
         if (ticks_per_bit < 1) ticks_per_bit = 1;
         m_carrier = false;
-        i_ready.change(1);          // Сигнала нет: DSR неактивен
+        i_ready.change(1);          // No carrier, DSR inactive
     }
 
     res = speaker->load_config(sd);
@@ -133,8 +131,8 @@ emulator::Result TapeRecorder::load_config(SystemData *sd)
         if (file.empty())
             return emulator::Result::error(emulator::ErrorCode::FileError,
                 "{TapeRecorder|" + std::string(QT_TRANSLATE_NOOP("TapeRecorder", "Tape image file not found")) + "} " + image);
-        //Формат берется по расширению, а если секция [TapeFiles] о нем
-        //молчит - по кодировке машины: образ накопителя самоописателен
+        // Look up the extension in [TapeFiles]. If it is missing, fall back
+        // to the machine's byte-oriented drive format. Its image is self-describing.
         const std::string fmt = format_for_extension(dsk_tools::get_file_ext(image));
         res = fmt.empty()?bytes_load_file(file):load_file(file, fmt);
         if (!res) return res;
@@ -148,7 +146,7 @@ void TapeRecorder::interface_callback(unsigned callback_id, unsigned new_value, 
     if (callback_id == CB_CONTROL)
     {
         const unsigned int v = new_value & 0xFF;
-        //Стоп сильнее всего: ПЗУ гасит лентопротяжку импульсом $80
+        // Stop takes priority. The ROM pulses $80 to stop the transport.
         if (v & CTL_STOP)           set_transport(T_STOP);
         else if (v & CTL_REC)       set_transport((v & CTL_PLAY)?T_RECORD:T_STOP);
         else if (v & CTL_PLAY)      set_transport(T_PLAY);
@@ -160,18 +158,18 @@ void TapeRecorder::interface_callback(unsigned callback_id, unsigned new_value, 
 
     if (callback_id == CB_DATA_IN)
     {
-        //Байт от передатчика ВВ51. Пока лентопротяжка в записи, он ложится на
-        //ленту; в остальных положениях машина пишет в никуда, как и на живой
+        // As on the real drive, bytes from the ВВ51 transmitter reach the tape
+        // only while the transport is recording.
         if (m_transport == T_RECORD)
         {
-            //Запись ложится туда, где головка была на первом байте, а не там,
-            //где включили лентопротяжку: драйвер TCP/M запускает ее и ждет по
-            //таймеру почти три секунды, и настоящий блок лежит на ленте именно
-            //на этом расстоянии от своего маркера
+            // Place the record where the first byte reaches the head. The
+            // TCP/M driver starts the transport and waits almost three seconds
+            // on a timer before sending data. That delay sets the spacing
+            // between the marker and the block on a real tape.
             if (m_write_buf.empty()) m_write_start = m_pos;
             m_write_last = m_pos;
             m_write_buf.push_back((uint8_t)(new_value & 0xFF));
-            //Этот же байт идет в динамик: пишущую ленту слышно, как и читающую
+            // Send the same byte to the speaker so recording is audible too.
             m_write_byte = (uint8_t)(new_value & 0xFF);
             m_write_bits = 8;
         }
@@ -180,23 +178,23 @@ void TapeRecorder::interface_callback(unsigned callback_id, unsigned new_value, 
 
     if (callback_id == 1) {
         // Input changed
-        //Лента Спектрума пишется сигналом, а не байтами: ПЗУ дрыгает разрядом 3
-        //порта $FE из SA-BYTES. Лентопротяжку сюда не примешиваем - пишет тот,
-        //кто стоит на записи, кнопкой окна или по разъему ДУ
+        // The Spectrum ROM writes a waveform by toggling bit 3 of port $FE
+        // in SA-BYTES. Only the recording mode matters here, whether selected
+        // by the window button or through the remote control connector.
         if (medium == TapeMedium::Pulses) {
             if (m_transport != T_RECORD) return;
-            //Оба перепада равноправны: единица этого сигнала - полупериод
+            // Both edges count because each interval is a half-period.
             if (((old_value ^ new_value) & 1) == 0) return;
             if (has_last_edge)
                 zx_write_edge((unsigned int)(cycle_counter - last_edge_cycles));
             last_edge_cycles = cycle_counter;
             has_last_edge = true;
-            //Пишущую ленту слышно так же, как читающую
+            // Monitor the signal through the speaker while recording.
             sound_level((unsigned int)(new_value & 1));
             return;
         }
         if (is_recording) {
-            //Пишущую ленту слышно так же, как читающую
+            // Monitor the signal through the speaker while recording.
             tape_sound((unsigned int)(new_value & 1));
             if (m_tape_enc == TapeEnc::BK) {
                 // The БК decoder measures whole periods between rising edges,
@@ -281,10 +279,9 @@ void TapeRecorder::interface_callback(unsigned callback_id, unsigned new_value, 
     } else {
         // Motor changed
         // std::cout << "TapeRecorder: motor = " << (new_value & 1) << std::endl;
-        //Линия двигателя ведет саму лентопротяжку, а не только картинку в
-        //окне: машина, которая управляет магнитофоном сама (Ириша поднимает
-        //DTR, Юниор командует лентопротяжкой по разъему ДУ), должна получать
-        //ленту в движении и без открытого окна - в том числе в сценариях
+        // The motor line must move the tape even with the window closed,
+        // including during scripts. Ириша asserts DTR and Юниор controls
+        // the transport through the remote control connector.
         if ((new_value & 1)==1 && (old_value & 1)==0) {
             motor_on = true;
             if (!is_recording && data_size>0) set_tape_mode(TAPE_READ);
@@ -359,15 +356,15 @@ void TapeRecorder::store_bit(const unsigned bit)
 
 void TapeRecorder::set_recording(bool recording)
 {
-    //Лента Спектрума пишется своим декодером: те же длительности, какими она
-    //читается, разобранные обратно в блоки
+    // The Spectrum decoder reconstructs blocks from the same pulse
+    // durations used for playback.
     if (medium == TapeMedium::Pulses)
     {
         is_recording = recording;
         has_last_edge = false;
-        //Порядок важен: set_transport() на выходе из записи закрывает набранный
-        //блок, и гасить автомат до него значило бы терять последний блок - но
-        //только при остановке кнопкой, а не стрелкой, которая идет мимо сюда
+        // On leaving record mode, set_transport() finishes the pending block.
+        // Clearing the decoder first would lose the last block only when
+        // stopping with the button. The arrow control bypasses this path.
         set_transport(recording?T_RECORD:T_STOP);
         m_zx_dec.clear();
         notify_state();
@@ -432,14 +429,14 @@ void TapeRecorder::set_recording(bool recording)
 
 unsigned TapeRecorder::get_record_size()
 {
-    //У ленты-накопителя сохраняют не последнюю запись, а всю кассету, и
-    //только если машина на нее писала
+    // Export the whole byte-oriented cassette only if the guest has
+    // written to it since the last export.
     if (medium == TapeMedium::Bytes)
     {
         if (!m_dirty) return 0;
-        //Ровно то, что напишет build_bt: по три слова на запись и преамбула у
-        //той, что пришла не из файла; заголовка у файла нет. Поле обещает
-        //размер файла, и оно должно его называть
+        // Match the exact file size produced by build_bt(). There is no
+        // file header. Each record adds three 32-bit words and needs a
+        // four-byte preamble if the data do not already include one.
         size_t total = 0;
         for (size_t i = 0; i < m_records.size(); i++)
         {
@@ -508,11 +505,11 @@ std::string TapeRecorder::format_for_extension(const std::string &ext)
             : (str_tolower(ext) == "wav") ? "apple-wav:20000;data" : "apple-raw:20000;data";
     if (fmt.empty() && m_tape_enc == TapeEnc::ORIC)
         fmt = (str_tolower(ext) == "wav") ? "oric-wav:20000;data" : "oric:19231;data";
-    //Запись кассеты - не файл БК, и под полным именем на ленту не идет.
-    //Здесь же, а не только в ini: старый ini о ней не знает
+    // A WAV holds the cassette signal. Handle it before the full-name
+    // fallback for БК files, even with an old ini that lacks this entry.
     if (fmt.empty() && m_tape_enc == TapeEnc::BK && str_tolower(ext) == "wav") fmt = bk_tape::WAV_FORMAT;
-    //На ленте БК нет типов файлов, расширением может быть что угодно, и список
-    //всех не составить: остальное решает заголовок файла в load_file()
+    // БК tapes have no file types, so any extension can be part of the
+    // name. Let load_file() check the header for unlisted extensions.
     if (fmt.empty() && m_tape_enc == TapeEnc::BK) fmt = bk_tape::NAMED_FORMAT;
     return fmt;
 }
@@ -548,9 +545,9 @@ std::string TapeRecorder::get_record_name()
     if (medium == TapeMedium::Bytes) return loaded_name.empty()?std::string("tape.bt"):loaded_name;
     if (medium == TapeMedium::Pulses)
     {
-        //Расширение меняется на .tap даже у кассеты, пришедшей из .tzx: то,
-        //что записано, лежит в другом контейнере, и звать его прежним именем
-        //значило бы подсунуть .tzx без сигнатуры
+        // Always suggest .tap for a recording, even if the original tape
+        // was a .tzx. Keeping the old extension would produce a .tzx file
+        // without the required signature.
         if (loaded_name.empty()) return "tape.tap";
         const size_t dot = loaded_name.rfind('.');
         return (dot == std::string::npos)?(loaded_name + ".tap")
@@ -604,8 +601,8 @@ std::vector<uint8_t> * TapeRecorder::get_record_data()
     return &recorded_bytes;
 }
 
-//Единственное место, где меняется режим лентопротяжки. Окно узнает о нем
-//отсюда, кто бы ни был источником - кнопка, сценарий или сама машина
+// Route all tape mode changes through here to notify the window,
+// whether they come from a button, a script or the machine itself.
 void TapeRecorder::set_tape_mode(unsigned int new_mode)
 {
     if (tape_mode == new_mode) return;
@@ -634,8 +631,8 @@ void TapeRecorder::rewind()
 {
     if (medium != TapeMedium::Levels)
     {
-        //У ленты с лентопротяжкой откат к началу ее останавливает: на живой
-        //машине перемотка и воспроизведение - разные клавиши
+        // Rewinding to the start stops the transport. A real deck has
+        // separate buttons for rewind and playback.
         set_transport(T_STOP);
         m_pos = 0;
         m_ticks = 0;
@@ -646,12 +643,12 @@ void TapeRecorder::rewind()
     data_position = 0;
     bit_shift = 7;
     ticks_counter = 0;
-    //Режим не сменился, а головка ушла: окну надо перерисовать счетчик
+    // The head moved without a mode change. Refresh the window counter.
     notify_state();
 }
 
-//Вторая клавиша перемотки: головка встает за последнюю запись, и то, что
-//машина запишет дальше, ляжет после всего, что на кассете уже есть
+// The other winding button moves the head past the last record so
+// the machine can append data after everything already on the tape.
 void TapeRecorder::wind_to_end()
 {
     if (medium != TapeMedium::Levels)
@@ -734,8 +731,8 @@ emulator::Result TapeRecorder::load_file(const std::string &file_name, const std
         return emulator::Result::error(emulator::ErrorCode::BadParameters,
             "{TapeRecorder|" + std::string(QT_TRANSLATE_NOOP("TapeRecorder", "Tape file format is not defined")) + "}");
 
-    //Имя кассеты - тоже состояние устройства: окно показывает то, что лежит в
-    //лентопротяжке, кто бы ее туда ни положил - кнопка или сценарий
+    // Keep the cassette name in the device so the window shows the loaded
+    // tape whether the user or a script inserted it.
     loaded_name = dsk_tools::get_filename(file_name);
 
     std::vector<std::string> first = split_string(parts[0], ':', true);
@@ -745,8 +742,8 @@ emulator::Result TapeRecorder::load_file(const std::string &file_name, const std
 
     std::string tape_format = first[0];
 
-    //Носители с самоописательным контейнером читают файл сами, и второй
-    //маркер строки формата у них не скорость: у zx это tap или tzx
+    // Self-describing containers have their own readers. The second field
+    // can identify the format (tap or tzx for zx) in place of a baud rate.
     if (tape_format == "unior") return bytes_load_file(file_name);
     if (tape_format == "zx")    return zx_load_file(file_name, first[1] == "tzx");
 
@@ -908,11 +905,11 @@ void TapeRecorder::clock(unsigned int counter)
     if (medium == TapeMedium::Pulses) { zx_clock(counter); return; }
     cycle_counter += counter;
     if (tape_mode != TAPE_STOPPED && m_exact_steps && m_system_clock > 0) {
-        //Шаг ленты мельче команды: за вызов их проходит столько, сколько
-        //уложилось в такты, и остаток копится в долях такта (такты, умноженные
-        //на скорость), так что ход точен при любой частоте процессора. Линию
-        //трогаем только на перепаде: change() не сравнивает значения сам, а
-        //шагов здесь сто тысяч в секунду
+        // A single instruction can span several tape steps. Emit every step
+        // due and carry the remainder in cycles multiplied by the sample
+        // rate to keep timing exact at any CPU frequency. At 100,000 steps
+        // per second, call change() only on edges because it does not check
+        // whether the level changed.
         uint64_t acc = (uint64_t)ticks_counter + (uint64_t)counter * baud_rate;
         while (acc >= m_system_clock && data_position < data_size) {
             acc -= m_system_clock;
@@ -956,9 +953,9 @@ void TapeRecorder::clock(unsigned int counter)
 
 int TapeRecorder::get_position()
 {
-    //Положение в секундах: единиц ленты, пройденных головкой, на тактов в
-    //единице, на частоту. У ленты Спектрума единица - такт, у остальных -
-    //битовый интервал, и формула от этого не меняется
+    // Position in seconds is the number of tape units traversed divided
+    // by the unit rate. Spectrum tapes count CPU cycles, byte-oriented
+    // tapes count bit intervals and level tapes count samples.
     if (medium == TapeMedium::Pulses)
         return (m_system_clock > 0)?(int)(m_pos / m_system_clock):0;
     if (medium == TapeMedium::Bytes)
@@ -992,12 +989,11 @@ void TapeRecorder::save_state(StateWriter &w)
     w.n("ticks_counter", ticks_counter);
     w.n("bit_shift", static_cast<uint32_t>(bit_shift));
     w.n("baud_rate", baud_rate);
-    //Как идет лента, решил ее формат, а формата в снимке нет
+    // Save the stepping mode because the snapshot omits the format that selected it.
     if (m_exact_steps) w.b("exact", m_exact_steps);
     w.b("recording", is_recording);
-    //Имя кассеты и то, что лентопротяжку держит машина: окно магнитофона
-    //показывает табло только при известном имени, а закрываясь, останавливает
-    //ленту, которую не ведет машина
+    // The recorder window shows the counter only for a named tape.
+    // When closed, it stops the transport unless the machine controls it.
     if (!loaded_name.empty()) w.s("tape_name", loaded_name);
     w.b("motor", motor_on);
 
@@ -1017,8 +1013,8 @@ void TapeRecorder::save_state(StateWriter &w)
 
     //The tape itself, and what has been recorded onto it. A recording exists
     //nowhere but here until somebody saves it, so a path would lose it.
-    //У ленты Спектрума в снимок едет исходный файл: развернутая волна заняла
-    //бы мегабайты, а построить ее заново не стоит ничего
+    // For Spectrum tapes, store the image bytes. The expanded waveform
+    // would take megabytes and is cheap to regenerate.
     if (!data.empty() && medium == TapeMedium::Levels)
         w.blob("data", name + ".tape", data.data(), data.size());
     if (!recorded_bytes.empty())
@@ -1028,7 +1024,7 @@ void TapeRecorder::save_state(StateWriter &w)
     {
         if (medium == TapeMedium::Bytes)
         {
-            //Кассета едет в снимке целиком: записанное машиной есть только здесь
+            // Save the entire cassette, including data that exists only here.
             std::vector<uint8_t> image;
             build_bt(image);
             if (!image.empty()) w.blob("tape", name + ".bt", image.data(), image.size());
@@ -1046,10 +1042,10 @@ void TapeRecorder::save_state(StateWriter &w)
             }
         }
 
-        //Носитель выбирает ЗАРЯЖЕННЫЙ ФАЙЛ, а не конфигурация машины: у Арго
-        //encoding = unior, и без этой строки снимок с лентой Спектрума
-        //восстанавливался бы как лента-накопитель - блок с .tap никто бы не
-        //спросил, и кассета пропадала целиком
+        // Save the medium selected by the loaded file. Арго defaults to
+        // encoding = unior. Without this key, restoring a Spectrum tape
+        // would use the byte-oriented reader, skip the .tap blob and lose
+        // the entire cassette.
         w.n("medium", (unsigned int)medium);
         w.b("blank", m_blank);
         w.b("dirty", m_dirty);
@@ -1063,9 +1059,9 @@ void TapeRecorder::save_state(StateWriter &w)
         w.n64("writes", m_writes);
         w.n64("bytes_read", m_bytes_read);
 
-        //Недописанная запись - тоже состояние. Без нее снимок, снятый посреди
-        //записи сектора, терял бы ее начало, а конец лег бы отдельной записью
-        //с того места, где снимок открыли
+        // Save the unfinished record too. A snapshot halfway through a
+        // sector would otherwise lose its first bytes and leave the rest
+        // as a separate record starting at the restored head position.
         if (!m_write_buf.empty())
             w.blob("write", name + "-wr.bin", m_write_buf.data(), m_write_buf.size());
         w.n64("write_start", m_write_start);
@@ -1073,9 +1069,9 @@ void TapeRecorder::save_state(StateWriter &w)
 
         if (medium == TapeMedium::Pulses)
         {
-            //То же для ленты Спектрума: автомат разбора сигнала. Снимок
-            //посреди SAVE иначе теряет весь блок - данные без пилот-тона
-            //декодер не примет и будет ждать следующего
+            // Save the Spectrum decoder state as well. Restoring in the
+            // middle of SAVE would otherwise lose the whole block because
+            // the decoder would wait for the next pilot tone.
             w.n("dec_phase", (unsigned int)m_zx_dec.phase);
             w.n("dec_lock", m_zx_dec.lock);
             w.n64("dec_sum", m_zx_dec.sum);
@@ -1102,10 +1098,10 @@ emulator::Result TapeRecorder::load_state(const StateReader &r)
     r.u("position", data_position);
     r.u("ticks_counter", ticks_counter);
     r.u("bit_shift", bit_shift);
-    //Номер бита в байте: по нему сдвигают, а файл может быть чей угодно
+    // Validate the bit index from the file before using it as a shift count.
     if (bit_shift < 0 || bit_shift > 7) bit_shift = 7;
     uint32_t baud = baud_rate;
-    //На скорость делят
+    // The baud rate is used as a divisor.
     if (r.u("baud_rate", baud) && baud != 0) set_baud_rate(baud);
     m_exact_steps = false;
     r.b("exact", m_exact_steps);
@@ -1137,14 +1133,14 @@ emulator::Result TapeRecorder::load_state(const StateReader &r)
 
     std::vector<uint8_t> tape;
     if (r.blob("data", tape)) { data.swap(tape); data_size = static_cast<unsigned int>(data.size()); }
-    //Длина ленты - производная от данных и скорости, в снимок она не идет
+    // Derive tape length from the data and rate on restore.
     total_seconds = (baud_rate > 0)?(data_size * 8) / baud_rate:0;
     recorded_bytes.clear();
     r.blob("recorded", recorded_bytes);
 
-    //Какой носитель был в лентопротяжке, говорит снимок, а не конфигурация:
-    //у Арго она дает ленту-накопитель, а заряжена могла быть лента Спектрума.
-    //Снимок, снятый старой сборкой, ключа не несет - там остается прежнее
+    // Use the medium saved in the snapshot. Арго defaults to a byte-oriented
+    // drive but may have a Spectrum tape loaded. Older snapshots omit this
+    // key and retain the configured medium.
     if (medium != TapeMedium::Levels)
     {
         unsigned int med = (unsigned int)medium;
@@ -1153,7 +1149,7 @@ emulator::Result TapeRecorder::load_state(const StateReader &r)
         {
             medium = TapeMedium::Pulses;
             m_tape_enc = TapeEnc::ZX;
-            //Единица этой ленты - такт процессора
+            // One tape unit equals one CPU cycle.
             ticks_per_bit = 1;
         }
 
@@ -1168,7 +1164,7 @@ emulator::Result TapeRecorder::load_state(const StateReader &r)
         }
         else
         {
-            //Волна строится заново из тех же байтов - она и есть производная
+            // Rebuild the waveform from the saved bytes.
             m_records.clear();
             m_source.clear();
             if (r.blob("zx", image) && !image.empty())
@@ -1186,8 +1182,8 @@ emulator::Result TapeRecorder::load_state(const StateReader &r)
             }
         }
         r.b("blank", m_blank);
-        //Считается всегда: длина ленты нужна и пустой кассете, у которой
-        //записей нет, а лента есть
+        // Always compute the length. Even a blank cassette with no records
+        // has a finite playing time.
         rebuild_timeline();
         r.b("dirty", m_dirty);
 
@@ -1229,21 +1225,21 @@ emulator::Result TapeRecorder::load_state(const StateReader &r)
         if (medium == TapeMedium::Pulses)
         {
             zx_locate(m_pos);
-            //m_zx_pulse после zx_locate - ОСТАТОК текущего полупериода, а
-            //m_ticks из снимка - его пройденная часть. Сложить их значит
-            //укоротить полупериод вдвое и порвать бит, на котором сняли снимок
+            // zx_locate() leaves only the remaining half-period in m_zx_pulse.
+            // The saved m_ticks counts time already elapsed. Counting it again
+            // could halve the pulse and corrupt the bit in progress.
             m_ticks = 0;
-            //Уровень линии берется с самой линии: zx_locate считает четность
-            //внутри записи, а линия восстановлена базовым классом по всей
-            //ленте. Разойдись они - следующий перепад пришелся бы в то же
-            //значение, и загрузчик не увидел бы фронта
+            // zx_locate() tracks edge parity within one record. Use the line
+            // level restored by the base class, which reflects the entire tape.
+            // If the two disagree, the next toggle would repeat the current
+            // level and the loader would miss an edge.
             if (i_output.value != _FFFF) m_zx_level = i_output.value & 1;
         }
         else locate(m_pos);
 
-        //Несущая выводится из линии, а не вписывается в нее: вести линию из
-        //load_state() нельзя - каскад дойдет до ВВ51 прежде, чем тот
-        //восстановится, и затрет восстановленное значение
+        // Infer the carrier from the restored line. Driving it in load_state()
+        // would propagate the change to the ВВ51 before it finishes restoring
+        // and could overwrite the saved value.
         m_carrier = (i_ready.value != _FFFF) && ((i_ready.value & 1) == 0);
     }
     return emulator::Result::ok();
@@ -1259,8 +1255,8 @@ std::vector<DeviceFieldInfo> TapeRecorder::get_device_fields()
     r.push_back({"baudrate",    "Current baud rate",                false});
     r.push_back({"recording",   "1 if recording is on",             false});
     r.push_back({"recorded",    "Size of the recorded data, bytes", false});
-    //Лента - таймлайн записей у любого носителя, поэтому эти поля есть у всех
-    //машин, а не только у той, ради которой они когда-то появились
+    // All media share a timeline of records, so expose these fields
+    // on every machine.
     r.push_back({"transport", "Transport state: 0 stop, 1 play, 2 record, 3 back, 4 forward", false});
     r.push_back({"records",   "Records on the tape",                                          false});
     r.push_back({"record",    "Record the head is at, and the byte inside it",                false});
@@ -1281,8 +1277,8 @@ void TapeRecorder::get_save_data(std::vector<uint8_t> &out)
     }
     if (medium == TapeMedium::Pulses)
     {
-        //Всегда .tap: в записанном сигнале нет ничего, чего не описал бы он,
-        //а .tzx нес бы паузы и скорости, которых мы не измеряли
+        // TAP represents everything captured in the signal. TZX would
+        // require gap lengths and rates we did not measure.
         zx_tape::build_tap(m_records, out);
         return;
     }
@@ -1349,8 +1345,8 @@ bool TapeRecorder::get_field(const std::string &field, unsigned int from, unsign
     if (field == "bytes")     { out.width = 32; out.values.push_back((unsigned int)m_bytes_read); return true; }
     if (field == "writes")    { out.width = 32; out.values.push_back((unsigned int)m_writes); return true; }
     if (field == "sound")     { out.width = 32; out.values.push_back((unsigned int)m_sound_edges); return true; }
-    //Волна с начала ленты, а не от головки: сценарию нужна проверка того, что
-    //лента построена верно, и она не должна зависеть от того, когда ее сняли
+    // Start at the first record so scripts can check the waveform
+    // independently of the head position at the time of the query.
     if (field == "pulses")
     {
         out.width = 16;
@@ -1373,8 +1369,8 @@ bool TapeRecorder::get_field(const std::string &field, unsigned int from, unsign
     if (field == "size")        { out.values.push_back(data_size);                  return true; }
     if (field == "baudrate")    { out.values.push_back(baud_rate);                  return true; }
     if (field == "recorded")    { out.values.push_back(get_record_size());          return true; }
-    //Мерка, по которой разбирается записываемый сигнал. Своя волна машины
-    //бывает длиннее спектрумовской - на Арго ее растягивает ПДП экрана
+    // Timing reference for decoding a recording. Display DMA on Арго
+    // can stretch pulses beyond the standard Spectrum timings.
     if (field == "pilot")       { out.values.push_back(m_zx_dec.unit); out.width = 16; return true; }
     out.width = 0;
 
@@ -1450,8 +1446,8 @@ emulator::Result TapeRecorder::send_command(const std::string &command, const st
     return ComputerDevice::send_command(command, parameters);
 }
 
-// Лента - один поток: пауза, преамбула с данными, снова пауза. Здесь только
-// пересчитывается общая длина, положение головки не трогается
+// The tape is one stream of gaps alternating with preambles and data.
+// Recompute record offsets and total length without moving the head.
 void TapeRecorder::rebuild_timeline()
 {
     m_total_units = 0;
@@ -1463,23 +1459,22 @@ void TapeRecorder::rebuild_timeline()
     }
     m_records_end = m_total_units;
 
-    //После последней записи на кассете остается ракорд. Без него лента
-    //кончалась бы ровно на последнем байте, а машина этот байт читает уже
-    //после того, как он прошел головку: контрольная сумма блока, записанного
-    //в самом конце ленты, терялась бы всегда
+    // Leave a trailer after the final record. The machine reads the last
+    // byte after it passes the head. Stopping the tape at that byte would
+    // always lose the checksum of a block written at the very end.
     if (medium == TapeMedium::Bytes) m_total_units += (uint64_t)baud_rate * 2;
-    //У ленты Спектрума ракорд тоже нужен, только в тактах: последний блок
-    //кончается ровно на конце ленты, а ПЗУ дочитывает его уже после того, как
-    //последний перепад прошел головку. Без секунды тишины самый большой блок
-    //игры не доходит до конца - ПЗУ отвечает "R Tape loading error"
+    // The Spectrum ROM also finishes reading after the last edge passes
+    // the head. Allow one second of silence in CPU cycles. Without it the
+    // largest game block ends prematurely and the ROM reports
+    // "R Tape loading error".
     else if (medium == TapeMedium::Pulses) m_total_units += m_system_clock;
 
-    //У чистой кассеты длина своя: она не кончается там, где кончилось
-    //записанное, иначе разметка уперлась бы в конец ленты на первом же секторе
+    // A blank cassette keeps its own length as data is added. Otherwise
+    // formatting would hit the end of the tape at the first sector.
     if (m_blank && medium == TapeMedium::Bytes && m_total_units < m_blank_units)
         m_total_units = m_blank_units;
-    //У чистой кассеты Спектрума та же длина, только в тактах: единица этой
-    //ленты - такт процессора, а не битовый интервал
+    // A blank Spectrum tape has the same duration, measured in CPU
+    // cycles instead of bit intervals.
     if (m_blank && medium == TapeMedium::Pulses)
     {
         const uint64_t len = (uint64_t)m_blank_seconds * m_system_clock;
@@ -1500,7 +1495,7 @@ uint64_t TapeRecorder::record_start(size_t index) const
     return p;
 }
 
-// Где стоит головка после перемотки: в паузе или внутри записи
+// Locate the head after winding, either in a gap or inside a record.
 void TapeRecorder::locate(uint64_t pos)
 {
     uint64_t p = 0;
@@ -1525,39 +1520,37 @@ void TapeRecorder::set_transport(TapeTransport t)
 
     m_transport = t;
     m_ticks = 0;
-    //Перемотка двигает только положение головки: какая запись под ней, никто
-    //при этом не считает. Без пересчета лента после отката назад играла бы
-    //в пустоту до той записи, на которой ее остановили в прошлый раз - машина
-    //ждала бы синхросимвола, которого уже не будет.
+    // Winding updates only the head position. Locate the record again
+    // or playback after a rewind will stay silent until the previously
+    // selected record. The machine would miss the sync character.
     //
-    //У ленты Спектрума пересчитывать надо И автомат полупериодов: байтовый
-    //locate() ставит "головка внутри записи", не запустив Pulser, а тот держит
-    //указатель в данные записи. После смены кассеты этот указатель ведет в
-    //освобожденную память, и первый же полупериод читается из нее
+    // Spectrum tapes also need the pulse generator repositioned. The byte
+    // reader's locate() can mark the head as inside a record without
+    // starting Pulser. After a tape change its pointer would still refer
+    // to the old record, so the first pulse would read freed memory.
     if (medium == TapeMedium::Pulses) zx_locate(m_pos); else locate(m_pos);
     if (t == T_RECORD)
     {
         m_write_buf.clear();
         m_write_start = m_pos;
-        //Хвост кассеты стирается один раз за сеанс записи. Взводится признак
-        //здесь, а не в set_recording(): в запись входят и по разъему ДУ
+        // Erase the tail once per recording session. Reset the flag here
+        // because remote recording can bypass set_recording().
         m_zx_erased = false;
     }
 
-    //Несущая снимается сразу: в паузе и на стоящей ленте сигнала нет
+    // Drop the carrier immediately in a gap or when the tape stops.
     if (t != T_RECORD) set_carrier(false);
     else set_carrier(true);
 
-    //Лента стоит - в динамике тишина, а не последний уровень
+    // Silence the speaker when stopped so it does not hold the last level.
     m_bit_out = -1;
     m_write_bits = 0;
     if (t == T_STOP) sound_level(0);
 
-    //Окно магнитофона живет на тех же полях, что и у обычной лентопротяжки:
-    //признак движения плюс признак записи
-    //motor_on говорит окну «лентой командует машина»: закрываясь, оно такую
-    //ленту не останавливает. Это верно для накопителя, но не для ленты,
-    //которую пустил человек, - там движение показывает линия ~motor
+    // The recorder window tracks motion and recording separately.
+    // motor_on tells it to leave a machine-controlled tape running on
+    // close. Set it here for a drive with transport controls. For tapes
+    // started by the user, the ~motor line supplies the motor state.
     if (i_control.linked != 0)
     {
         is_recording = (t == T_RECORD);
@@ -1567,7 +1560,7 @@ void TapeRecorder::set_transport(TapeTransport t)
     notify_state();
 }
 
-// Чем занята лентопротяжка - в тех понятиях, которыми живет окно магнитофона
+// Translate the transport state into the mode shown in the recorder window.
 unsigned int TapeRecorder::tape_mode_of(TapeTransport t)
 {
     switch (t)
@@ -1579,10 +1572,10 @@ unsigned int TapeRecorder::tape_mode_of(TapeTransport t)
     }
 }
 
-// DSR у ВВ51 - это «есть сигнал с ленты», а не «лентопротяжка крутится». На
-// этом держится все чтение: и ПЗУ (FC04 выходит с переносом, когда сигнала
-// нет), и загрузчик TCP/M, который читает запись до пропадания несущей, а не
-// по счетчику. С DSR по движению ленты загрузчик читал бы кассету насквозь
+// The ВВ51 DSR input indicates carrier presence. FC04 in the ROM returns
+// with carry set when the signal is absent. The TCP/M loader reads until
+// the carrier drops, without a byte count. Driving DSR from motor motion
+// would make it read straight through the entire tape.
 void TapeRecorder::set_carrier(bool on)
 {
     if (m_carrier == on) return;
@@ -1601,8 +1594,8 @@ void TapeRecorder::advance_unit()
 
     if (m_transport != T_PLAY) return;
 
-    //Байт отдается приемнику на границе байта внутри записи. Преамбулу ВВ51
-    //отбросит сам: он ищет синхросимвол
+    // Deliver each byte at its boundary within the record. The ВВ51
+    // discards the preamble while hunting for the sync character.
     if (m_rec >= m_records.size()) { set_carrier(false); return; }
     const TapeRecord &r = m_records[m_rec];
     const uint64_t gap_end = record_start(m_rec);
@@ -1627,8 +1620,8 @@ void TapeRecorder::advance_unit()
     }
 }
 
-// Уровень в динамике. Перепады считаются: сценарию нечем услышать ленту, а
-// счетчик перепадов - ровно то, что отличает звучащую ленту от молчащей
+// Count speaker transitions so a script can distinguish an audible tape
+// from a silent one without listening to the output.
 void TapeRecorder::sound_level(unsigned int level)
 {
     if (level == m_sound_level) return;
@@ -1637,8 +1630,8 @@ void TapeRecorder::sound_level(unsigned int level)
     tape_sound(level);
 }
 
-// Бит под головкой - для динамика. Данные машине отдаются байтами, но лента
-// записана битами, и слышно должно быть их
+// The machine receives whole bytes, but the speaker follows the individual
+// bits passing under the head.
 int TapeRecorder::current_bit() const
 {
     if (m_transport != T_PLAY || !m_carrier) return -1;
@@ -1652,8 +1645,8 @@ int TapeRecorder::current_bit() const
     return (r.data[index] >> ((in_rec - 1) % 8)) & 1;
 }
 
-// Бит, который передатчик ВВ51 сейчас кладет на ленту. Запись слышна так же,
-// как чтение: байт разбирается младшим разрядом вперед, как его и шлет ВВ51
+// To monitor recording through the speaker, take the bits in the order
+// the ВВ51 transmitter sends them, least significant bit first.
 int TapeRecorder::next_write_bit()
 {
     if (m_write_bits == 0) return -1;
@@ -1662,13 +1655,13 @@ int TapeRecorder::next_write_bit()
     return bit;
 }
 
-// Записанное ложится на ленту одной записью. Головка стирает то, поверх чего
-// пишет, поэтому заменяются записи, начало которых она прошла уже в записи.
-// Та, что началась раньше, остается: это маркер, который машина только что
-// прочитала, а писать начала после него - без маркера блок стал бы не найти.
+// Commit the buffered bytes as one record, replacing records whose starts
+// the head passed while writing. Keep the preceding record. It holds the
+// marker the machine just read before it started writing, and without that
+// marker the machine could no longer find the block.
 void TapeRecorder::commit_write()
 {
-    //У ленты Спектрума блок собирает декодер сигнала, а не поток байтов
+    // The Spectrum decoder assembles blocks directly from the waveform.
     if (medium == TapeMedium::Pulses) { zx_end_block(); return; }
     if (m_write_buf.size() < 5) { m_write_buf.clear(); return; }
 
@@ -1685,8 +1678,8 @@ void TapeRecorder::commit_write()
 
     const uint64_t ws = m_write_start;
     const uint64_t we = ws + (uint64_t)m_write_buf.size() * 8;
-    //Запас на неточность модели лентопротяжки: машина метит в паузу перед
-    //блоком, а где именно она окажется, зависит от того, когда ее остановили
+    // Allow for transport timing error. The machine aims for the gap
+    // before the block, but its exact position depends on when it stopped.
     const uint64_t slack = (baud_rate > 16)?(baud_rate / 16):1;
 
     size_t first = m_records.size();
@@ -1701,7 +1694,7 @@ void TapeRecorder::commit_write()
 
     if (first == m_records.size())
     {
-        //Голова не задела ни одной записи: новая встает между соседями
+        // No record was overwritten. Insert the new one between its neighbours.
         first = 0;
         while (first < m_records.size() && starts[first] <= ws) first++;
         last = first;
@@ -1722,17 +1715,15 @@ void TapeRecorder::commit_write()
 
     if (has_next)
     {
-        //Конец считается от того места, куда запись ЛЕГЛА, а не от того, где
-        //ее начали писать. Эти точки расходятся, когда головка начала писать
-        //внутри предыдущей записи, а ту оставили маркером: пауза тогда нулевая,
-        //и запись встает на конец предыдущей. Считая от ws, пауза следующей
-        //выходила бы длиннее на эту разницу, и лента удлинялась бы на каждой
-        //такой перезаписи
+        // Compute the end from the actual placement. If writing began inside
+        // the preceding record, we keep that marker and place the new record
+        // immediately after it with a zero gap. Using ws would overestimate
+        // the next gap by the overlap and lengthen the tape on every such
+        // rewrite.
         const uint64_t placed = prev_end + m_records[first].gap;
         const uint64_t new_end = placed + m_records[first].units;
         m_records[first + 1].gap = (next_start > new_end)?(next_start - new_end):(baud_rate / 4);
-        //Пауза следующей записи пересчитана, значит ее числа из файла больше
-        //не описывают ленту
+        // The next gap has changed, so its original file timing is stale.
         m_records[first + 1].from_file = false;
     }
 
@@ -1747,13 +1738,12 @@ void TapeRecorder::bytes_clock(unsigned int counter)
 {
     if (m_transport != T_STOP && ticks_per_bit > 0)
     {
-        //Перемотка идет быстрее воспроизведения во столько же раз, во сколько
-        //у настоящего магнитофона
+        // Use the deck's winding speed multiplier in both directions.
         const unsigned int speed = (m_transport == T_BACK || m_transport == T_FORWARD)?m_fast_speed:1;
-        //Шаг - половина битового интервала: сами данные приходят байтами, но
-        //в динамик уходит уровень, который меняется в середине каждого бита.
-        //Это манчестер, которым лента и записана, и звучит он как у остальных
-        //машин: в паузах тихо, на записи - характерный треск
+        // Advance in half-bit steps. The machine transfers bytes, but the
+        // speaker follows the Manchester signal recorded on tape, which
+        // changes level in the middle of every bit. This gives the familiar
+        // crackle during data and silence in the gaps.
         m_ticks += (uint64_t)counter * speed * 2;
         while (m_ticks >= ticks_per_bit)
         {
@@ -1766,10 +1756,10 @@ void TapeRecorder::bytes_clock(unsigned int counter)
             }
             sound_level((m_bit_out < 0)?0:((unsigned int)m_bit_out ^ (m_half?1u:0u)));
         }
-        //Машина перестала слать байты, а лента идет - на ней пошла пауза, и
-        //записанное до нее кончилось. Так пишет COPY: лентопротяжку в запись
-        //ставит человек, а программа выкладывает блоки один за другим с
-        //паузами между ними. Без этого вся кассета стала бы одной записью
+        // If bytes stop arriving while the tape moves, the gap ends the
+        // record. COPY relies on this. The user starts recording once and
+        // COPY sends successive blocks with gaps between them. Ignoring
+        // the gaps would merge the entire cassette into a single record.
         if (m_transport == T_RECORD && !m_write_buf.empty()
             && m_pos > m_write_last + SILENCE_BITS) commit_write();
 
@@ -1785,8 +1775,8 @@ void TapeRecorder::reset(bool cold)
     if (medium == TapeMedium::Levels) return;
     m_transport = T_STOP;
     m_ticks = 0;
-    //Иначе окно осталось бы с нажатой кнопкой записи, а лента - "ведомой
-    //машиной": закрываясь, окно такую не останавливает
+    // Clear both flags or the window would keep Record pressed and
+    // leave the tape running on close as if the machine controlled it.
     is_recording = false;
     motor_on = false;
     set_tape_mode(TAPE_STOPPED);
@@ -1799,8 +1789,8 @@ void TapeRecorder::reset(bool cold)
     if (medium == TapeMedium::Pulses) zx_locate(m_pos); else locate(m_pos);
 }
 
-// Образ кассеты .bt. Разбор и сборка живут в tape_bt.h, здесь остаются только
-// сообщения: переводы привязаны к устройству, а не к контейнеру
+// tape_bt.h parses and builds .bt images. Keep messages here because
+// translations belong to the device.
 emulator::Result TapeRecorder::parse_bt(const uint8_t * raw, size_t size, const std::string &where)
 {
     std::vector<TapeRecord> recs;
@@ -1828,7 +1818,7 @@ void TapeRecorder::build_bt(std::vector<uint8_t> &out) const
 
 emulator::Result TapeRecorder::bytes_load_file(const std::string &file_name)
 {
-    //Файл из одного заголовка - чистая кассета, ее и размечают с нуля
+    // A four-byte blank .bt image lets the machine format a cassette from scratch.
     const long long fsize = dsk_tools::utf8_file_size(file_name);
     if (fsize < 4)
         return emulator::Result::error(emulator::ErrorCode::FileError,
@@ -1846,8 +1836,8 @@ emulator::Result TapeRecorder::bytes_load_file(const std::string &file_name)
 
     medium = TapeMedium::Bytes;
     m_tape_enc = TapeEnc::UNIOR;
-    //До этой ленты могла стоять лента Спектрума, у которой единица - такт
-    //процессора: без пересчета байтовая лента шла бы во столько раз быстрее
+    // A previously loaded Spectrum tape uses one CPU cycle per unit.
+    // Leaving that value in place would advance one bit per CPU cycle.
     ticks_per_bit = (baud_rate > 0)?(m_system_clock / baud_rate):1;
     if (ticks_per_bit < 1) ticks_per_bit = 1;
     emulator::Result res = parse_bt(image.data(), image.size(), file_name);
@@ -1865,13 +1855,13 @@ emulator::Result TapeRecorder::bytes_load_file(const std::string &file_name)
     return emulator::Result::ok();
 }
 
-//--------------------------- Лента ZX Spectrum -----------------------------//
+//--------------------------- ZX Spectrum tape -----------------------------//
 
 emulator::Result TapeRecorder::zx_load_file(const std::string &file_name, bool tzx)
 {
     const long long fsize = dsk_tools::utf8_file_size(file_name);
-    //Пустой файл - это чистая кассета: на ленту Спектрума теперь пишут, а
-    //взяться пустому .tap больше неоткуда
+    // An empty image represents a blank cassette for recording.
+    // An empty .tap has no other use.
     const bool blank = (fsize == 0);
     if (fsize < 0 || (!blank && fsize < 2))
         return emulator::Result::error(emulator::ErrorCode::FileError,
@@ -1899,8 +1889,8 @@ emulator::Result TapeRecorder::zx_load_file(const std::string &file_name, bool t
 
     medium = TapeMedium::Pulses;
     m_tape_enc = TapeEnc::ZX;
-    //Единица этой ленты - такт процессора: длительности у Спектрума разные, и
-    //общей сетки, на которую легли бы все, нет
+    // Count CPU cycles because the different Spectrum pulse lengths
+    // do not fit a common bit interval.
     ticks_per_bit = 1;
     m_source.swap(image);
     m_records.swap(recs);
@@ -1919,9 +1909,9 @@ emulator::Result TapeRecorder::zx_load_file(const std::string &file_name, bool t
     return emulator::Result::ok();
 }
 
-// Где стоит головка и какой полупериод сейчас на линии. Внутри записи автомат
-// проигрывается с ее начала: перемотка - дело редкое, а держать состояние на
-// каждый импульс незачем
+// Locate the head and the current half-period. Seeking is rare, so replay
+// the pulse generator from the start of the record instead of storing
+// its state for every pulse.
 void TapeRecorder::zx_locate(uint64_t pos)
 {
     m_zx_level = 0;
@@ -1932,8 +1922,8 @@ void TapeRecorder::zx_locate(uint64_t pos)
         const uint64_t rec_end = gap_end + m_records[i].units;
         if (pos < gap_end)
         {
-            //Пауза - это ровный уровень: у линии нет третьего состояния, и
-            //первый перепад пилот-тона приходится на ее конец
+            // Hold the level through the gap. The line has only two states,
+            // and the first edge of the pilot tone marks the end of the gap.
             m_rec = i; m_in_gap = true; m_byte = 0;
             m_zx_pulse = gap_end - pos;
             return;
@@ -1953,7 +1943,7 @@ void TapeRecorder::zx_locate(uint64_t pos)
     m_rec = m_records.size(); m_in_gap = true; m_byte = 0; m_zx_pulse = 0;
 }
 
-// Длительность следующего полупериода. Ноль - лента кончилась
+// Duration of the next half-period, or zero at the end of the tape.
 uint64_t TapeRecorder::zx_next_pulse()
 {
     while (m_rec < m_records.size())
@@ -1969,10 +1959,10 @@ uint64_t TapeRecorder::zx_next_pulse()
         if (m_rec < m_records.size())
         {
             m_in_gap = true;
-            //Блок .tzx с паузой 0 идет вплотную к предыдущему. Вернуть этот
-            //ноль нельзя - он значит «лента кончилась», и лентопротяжка
-            //осталась бы в PLAY без единого перепада. Паузы нет - сразу
-            //первый полупериод следующего блока
+            // A zero gap in a .tzx puts the blocks back to back. Returning
+            // zero would signal the end of the tape and leave the transport
+            // in PLAY without further edges. Continue straight to the first
+            // half-period of the next block.
             if (m_records[m_rec].gap != 0) return m_records[m_rec].gap;
         }
     }
@@ -1981,8 +1971,8 @@ uint64_t TapeRecorder::zx_next_pulse()
 
 void TapeRecorder::zx_clock(unsigned int counter)
 {
-    //Часы записи: длительности полупериодов меряются по ним, а общий clock()
-    //до этого носителя не доходит
+    // Measure recorded half-periods against this counter. The common
+    // clock() path returns early for this medium.
     cycle_counter += counter;
 
     if (m_transport != T_STOP)
@@ -1991,26 +1981,25 @@ void TapeRecorder::zx_clock(unsigned int counter)
         const uint64_t step = (uint64_t)counter * speed;
         if (m_transport == T_BACK)
         {
-            //Пересчитывать автомат на ходу нельзя: zx_locate() внутри записи
-            //проигрывает Pulser от ее начала, а зовется это на КАЖДУЮ
-            //инструкцию. На блоке игры в сорок килобайт - под миллион шагов на
-            //вызов, и поток эмуляции встает намертво. Положение достаточно
-            //пересчитать один раз, когда лентопротяжка сменит режим
+            // Reposition the generator once when the transport changes mode.
+            // Within a record, zx_locate() replays Pulser from the start.
+            // Doing that on every CPU instruction can take nearly a million
+            // steps per call for a 40 KB game block and stall emulation.
             m_pos = (m_pos > step)?(m_pos - step):0;
             if (m_pos == 0) set_transport(T_STOP);
         }
         else
         {
             m_pos += step;
-            //Запись идет и за концом записанного: дальше на кассете чистая
-            //лента, и останавливает ее человек, а не последний блок
+            // Recording continues onto blank tape beyond the last block
+            // until the user stops it.
             if (m_pos >= m_total_units && m_transport != T_RECORD)
             { m_pos = m_total_units; set_transport(T_STOP); }
             else if (m_transport == T_PLAY)
             {
-                //Полупериоды здесь от 667 тактов и длиннее, а слайс - десяток,
-                //так что за вызов кончается самое большее один. Цикл стоит на
-                //случай длинной паузы, которую машина проспала целиком
+                // A half-period lasts at least 667 cycles and a typical call
+                // covers about ten, so at most one normally ends per call.
+                // Loop in case the machine skipped an entire long gap.
                 m_ticks += step;
                 while (m_zx_pulse != 0 && m_ticks >= m_zx_pulse)
                 {
@@ -2021,11 +2010,11 @@ void TapeRecorder::zx_clock(unsigned int counter)
                     m_zx_pulse = zx_next_pulse();
                 }
             }
-            //T_FORWARD: то же самое - пересчет один раз, на смене режима
+            // T_FORWARD also repositions the generator only on a mode change.
         }
 
-        //Машина перестала дрыгать линией - блок кончился. Ждать дольше нечего:
-        //самый длинный полупериод сигнала и есть пилот-тон
+        // Silence ends a block. The pilot tone has the longest half-period
+        // in the signal, so there is no need to wait for a later edge.
         if (m_transport == T_RECORD && has_last_edge && m_zx_dec.active()
             && cycle_counter > last_edge_cycles + zx_tape::SILENCE)
             zx_end_block();
@@ -2033,22 +2022,22 @@ void TapeRecorder::zx_clock(unsigned int counter)
     clock_sound(counter);
 }
 
-// Перепад на линии записи: его длительность и есть полупериод сигнала
+// The interval between successive recording edges is one half-period.
 void TapeRecorder::zx_write_edge(unsigned int len)
 {
-    //Начало блока - первый импульс пилот-тона, а не тот, на котором автомат
-    //тон опознал: от него считается пауза перед записью
+    // Measure the preceding gap up to the first pilot pulse. The decoder
+    // recognises the tone several pulses later.
     if (!m_zx_dec.active()) m_zx_block_pos = (m_pos > len)?(m_pos - len):0;
     if (m_zx_dec.add(len)) zx_end_block();
 }
 
-// Блок кончился. Он ложится туда, где его написала головка, а хвост кассеты
-// за этим местом стирается: лента одна, и вписать блок в середину, ничего не
-// затерев, на ней нельзя
+// Place the block where the head wrote it and erase the tape beyond
+// that point. Recording in the middle of a cassette overwrites existing
+// material.
 void TapeRecorder::zx_end_block()
 {
-    //Автомат мог закрыть блок сам - тогда байты уже лежат в нем, а фаза сброшена;
-    //а мог и не закрыть, если сигнал просто оборвался на тишине
+    // The decoder may already have closed the block, keeping the bytes
+    // and resetting its phase. If the signal fell silent, close it here.
     if (m_zx_dec.phase != zx_tape::Decoder::D_IDLE) m_zx_dec.close();
     std::vector<uint8_t> block;
     block.swap(m_zx_dec.bytes);
@@ -2075,8 +2064,8 @@ void TapeRecorder::zx_end_block()
     TapeRecord r;
     r.gap = (m_zx_block_pos > tail)?(m_zx_block_pos - tail):0;
     r.data.swap(block);
-    //Длительность берется каноническая, а не измеренная: в .tap лежат байты,
-    //и обратно лента играется теми же числами, какими ее читает ПЗУ
+    // Use standard ROM pulse timings for playback. A .tap stores bytes
+    // without the measured durations.
     r.units = zx_tape::block_cycles(r.data.data(), r.data.size());
     m_records.push_back(r);
     m_source.clear();

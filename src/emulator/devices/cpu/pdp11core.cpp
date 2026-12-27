@@ -16,11 +16,11 @@
 // periods a register to register operation is ten periods and EMT 52, the
 // documented 42T + 5tn. The bus cycles and everything built from them are
 // therefore members, see set_reply_delay().
-// These formulas serve timing = legacy only (the УК-НЦ, the ДВК-1/2/3, the
-// КМД board's processor). The БК machines use
-// timing = vm1 (vm1_timing.h): measured on real БК0010s, a register to
-// register operation takes 12 periods in RAM (the ВП1-037 window) and 8 from
-// ROM.
+// These formulas give the legacy timing for the ДВК-1/2/3 and КМД CPU.
+// They also cover instructions with no timing template. Both УК-НЦ CPUs
+// use timing = vm2. The БК uses timing = vm1 (vm1_timing.h). On a real
+// БК0010 a register-to-register instruction takes 12 periods in RAM
+// (the ВП1-037 window) and 8 in ROM.
 namespace {
     // Internal work on top of the bus cycles
     const unsigned int C_ALU      = 1;      // an operation on registers alone
@@ -36,10 +36,10 @@ namespace {
     const unsigned int C_JUMP     = 5;
     const unsigned int C_IDLE     = 8;      // WAIT, idling until an interrupt
     const unsigned int C_RESET    = 30;     // INIT held on the bus
-    // ВМ2 держит INIT долго: на модели кристалла (cpu11, tools/vm2-timing)
-    // RESET идёт 1042 такта CLC от своей выборки до следующей, на УК-НЦ - около
-    // 1060 (тест IRQ Patron: 153 RESET за 20 мс при 8 МГц), у UKNCBTL 1073.
-    // Без выборки команды (12 тактов при reply_delay 5)
+    // The ВМ2 holds INIT for a long time. RESET takes 1042 CLC cycles
+    // from fetch to fetch in cpu11 (tools/vm2-timing), about 1060 on the
+    // УК-НЦ (Patron's IRQ test, 153 RESETs in 20 ms at 8 MHz) and 1073
+    // in UKNCBTL. Subtract the 12-cycle fetch at reply_delay = 5.
     const unsigned int C_RESET_VM2 = 1030;
     // MUL/DIV/ASH/ASHC of the 1801VM2, internal work on top of reading the
     // instruction and its operand. From the timing tables of UKNCBTL (MUL 96,
@@ -130,13 +130,13 @@ void pdp11core::reset()
     }
 
     if (start_from_vector) {
-        // Пуск по вектору у ВМ2: вектор начального пуска читается, как вектор
-        // пультового прерывания, при поднятом SEL - режим выставляется ДО
-        // чтения и сообщается наружу сразу: у машины, где от него зависит
-        // карта памяти, монитор по этому адресу виден только в пульте (ДВК-3).
-        // Дальше режим задаёт разряд 8 взятого PSW (0 - USER, 1 - HALT):
-        // монитор ДВК-3 кладёт туда 740 и работает в пульте, прошивка КЦГД -
-        // 340 и работает обычной программой
+        // The ВМ2 reads its startup vector with SEL asserted, just like a
+        // console interrupt vector. Signal HALT mode to the board before
+        // the first read. On the ДВК-3 the memory map depends on the mode
+        // and only the console map exposes the monitor at this address.
+        // Bit 8 of the fetched PSW then selects USER (0) or HALT (1).
+        // The ДВК-3 monitor uses 740 to stay in HALT mode. The КЦГД
+        // firmware uses 340 and runs in USER mode.
         if (has_console) {
             context.halt_mode = true;
             on_halt_mode(true);
@@ -145,18 +145,18 @@ void pdp11core::reset()
         if (has_console) load_psw_word(read_word(start_address + 2));
         else context.PSW = read_word(start_address + 2);
     } else if (vm1_console) {
-        // Начальный пуск ВМ1 (микрокод 01-22 описания кристалла): чтение
-        // регистра 177716 + 020 * номер процессора, PC - его старший байт,
-        // PSW = 340. Регистр - на плате: у БК в нём 100000 или 140000, у СМК
-        // и А16М старший байт даёт их ПЗУ, у ДВК-1/2 - перемычки (160000), у
-        // платы КМД - 010000
+        // ВМ1 startup (chip description, microcode 01-22). Read the board
+        // register at 177716 + 020 * CPU number. Its high byte supplies the
+        // high byte of the PC, with the low byte zero. PSW starts at 340.
+        // The БК supplies 100000 or 140000, the СМК and А16М use their ROMs,
+        // the ДВК-1/2 jumpers select 160000 and the КМД board supplies 010000.
         m_abort = false;
         const uint16_t sel1 = read_word((uint16_t)(0177716 + 020 * (cpu_number & 3)));
         m_abort = false;
         context.R[PDP11::REG_PC] = (uint16_t)(sel1 & 0177400);
         context.PSW = 0340;
     } else {
-        // Испытательные стенды ВМ2 без вектора пуска: прямо со start_address
+        // ВМ2 test benches without a startup vector start at start_address.
         context.R[PDP11::REG_PC] = start_address;
         context.PSW = 0340;
     }
@@ -201,14 +201,14 @@ void pdp11core::set_latches(const saved_latches &s)
     m_vm2_timeout  = s.vm2_timeout;
 }
 
-// RTI и RTT ВМ2: слово из стека задаёт режим, только когда возврат идёт в
-// 160000-177777, иначе берётся младший байт и режим остаётся прежним. В
-// модели кристалла такая проверка есть - признак dc_b7 (ax[15:13] == 111)
-// уходит в микропрограмму условием br[7]; так же решает и UKNCBTL. Оба
-// заводских случая это подтверждают: дисковый Бейсик УК-НЦ возвращается
-// RTI из обычного режима в пультовый (PSW 000401, PC 166556), а ОС с диска
-// ФОДОС при загрузке на ДВК-3 делает RTI со словом 052404 в стеке на
-// 155654 и в пульт уходить не должна (там 140000-157777 - ПЗУ монитора)
+// On the ВМ2 with SEL, RTI and RTT restore the mode from the stacked PSW
+// only for a return to 160000-177777. Below that range they load the low
+// byte and leave the mode unchanged. The chip model passes dc_b7
+// (ax[15:13] == 111) to the microcode as br[7]. UKNCBTL uses the same test.
+// Two examples from production software exercise both paths. УК-НЦ disk
+// BASIC uses RTI to enter HALT from USER (PSW 000401, PC 166556). Booting
+// ФОДОС on a ДВК-3, RTI to 155654 with 052404 on the stack must stay in
+// USER mode. The console map puts the monitor ROM at 140000-157777.
 void pdp11core::load_psw_return(uint16_t value)
 {
     if (vm2_sel() && context.R[PDP11::REG_PC] < 0160000) context.PSW = (uint16_t)(value & 0377);
@@ -258,13 +258,13 @@ void pdp11core::set_halt(bool state) { halt_pin = state; if (state) is_halt_req 
 
 //----------------------- Bus access -------------------------------//
 
-// Unlike the big PDP-11s, the 1801 series does not trap on an odd word
-// address: the memory ignores the low address bit and the whole word at the
-// even address is transferred. The ROMs rely on it, e.g. the БК0011М БЕЙСИК
-// tests a byte variable with a word TST of its odd address, so a trap here
-// makes every FOR loop end with "СТОП". The address goes to the bus as it
-// is, though: a byte-wide device decoding A0 answers with its odd register
-// (MemoryMapper::read_word_odd()), so read_word() gets it whole
+// On the ВМ1 and ВМ2 an odd word address does not cause a trap. RAM ignores
+// A0 and transfers the word at the even address. The БК0011М БЕЙСИК ROM
+// relies on this when it tests a byte variable at an odd address with a
+// word TST. A trap would end every FOR loop with "СТОП". Pass the full
+// address to read_word() so a byte-wide device that decodes A0 can select
+// its odd register (MemoryMapper::read_word_odd()). The ВМ3 and F-11
+// handle alignment in vm3_read() and vm3_write().
 uint16_t pdp11core::read_word_checked(uint16_t address)
 {
     if (vm3) return vm3_read(address, false);
@@ -281,8 +281,8 @@ uint16_t pdp11core::fetch()
 {
     const bool was = m_abort;
     uint16_t value = read_stream(context.R[PDP11::REG_PC]);
-    // ВМ3 при аварии на выборке оставляет PC на том слове, которое не
-    // прочиталось: ловушка кладёт в стек его адрес
+    // If this fetch faults on the ВМ3, leave PC pointing at the unread
+    // word so the trap pushes that address onto the stack.
     if (!(vm3 && m_abort && !was)) context.R[PDP11::REG_PC] += 2;
     return value;
 }
@@ -454,20 +454,20 @@ uint16_t pdp11core::pop()
 void pdp11core::do_trap(uint16_t vector)
 {
     if (vm3) { vm3_trap(vector); return; }
-    // У ВМ1 тайм-аут при входе в исключение - новое исключение, а не останов.
-    // Зависание шины и резервная команда - те исключения, повторный тайм-аут
-    // в которых кристалл считает двойной ошибкой
+    // A timeout during ВМ1 trap entry raises another exception. The CPU
+    // treats it as a double fault if it occurs while entering the bus
+    // timeout or reserved instruction handler.
     if (vm1_console) {
         vm1_trap(vector, (vector == PDP11::V_BUS_ERROR || vector == PDP11::V_RESERVED) ? 1 : 0);
         return;
     }
 
-    // ВМ2: зависание магистрали в пультовом режиме - переход по вектору пульта
-    // SEL+004 («по зависанию в HALT», так он подписан в исходнике прошивки
-    // КЦГД), без сохранения: пультовая программа работает со стеком прерванной
-    // программы, которого в пультовом пространстве может не быть (эмулятор FIS
-    // монитора ДВК-3 читает операнды по MFPM, и тест 791403 даёт ему адрес
-    // без памяти - запись в стек остановила бы процессор)
+    // In ВМ2 console mode a bus timeout takes vector SEL+004, labelled
+    // "по зависанию в HALT" in the КЦГД firmware source. Skip the stack
+    // frame. The interrupted program's stack may be absent from the
+    // console map. For example, the ДВК-3 monitor emulates FIS using
+    // MFPM to read operands. Test 791403 gives it an unmapped address,
+    // and trying to push the fault frame would stop the CPU.
     if (vm2_sel() && context.halt_mode && vector == PDP11::V_BUS_ERROR) {
         note_trap(vector, context.R[PDP11::REG_PC]);
         enter_halt_mode(004, false);
@@ -515,13 +515,13 @@ void pdp11core::vm2_bus_error()
 void pdp11core::enter_halt_mode(uint16_t vector, bool report)
 {
     if (vm3) { (void)vector; vm3_enter_halt(report); return; }
-    // Пультовый запрос (СТОП у БК, HALT) - до входа, с адресом прерванной
-    // программы: на БК он кончится ловушкой через 004, и отладчик ловит обе
+    // Report the HALT request (СТОП on the БК) with the interrupted PC before
+    // entry. On a plain БК the debugger can catch both HALT and the ensuing 004.
     if (report) report_halt();
     if (!context.halt_mode) snapshot_history();
     if (vm1_console) {
-        // Команда HALT, запрос по nIRQ1 (клавиша СТОП у БК), START/STEP вне
-        // пульта: у всех вектор 0160002, а ловушка через 004 получается сама
+        // HALT and nIRQ1 (the БК СТОП key) use vector 0160002. As with
+        // START/STEP on a plain БК, missing console memory causes trap 004.
         (void)vector;
         m_step_pending = false;
         vm1_console_entry(0160002, 0);
@@ -534,31 +534,31 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
     m_step_pending = false;
 
     if (vm2_sel()) {
-        // Пультовый режим настоящего 1801: состояние прерванной программы
-        // уходит не на стек, а в теневую пару КРСК/КРСП - пультовый монитор
-        // достаёт его оттуда командами MFPC и MFPS. Вектор берётся от вывода
-        // SEL, у УК-НЦ это 0160000
+        // The ВМ2 saves the interrupted program's PC and PSW in the shadow
+        // registers КРСК and КРСП without pushing a stack frame. The console
+        // monitor reads them with MFPC and MFPS. SEL supplies the console
+        // vector base (0160000 on the УК-НЦ).
         if (!was || !(context.PSW & 0200)) {
             context.console_pc = context.R[PDP11::REG_PC];
             context.console_psw = old_psw;
         }
 
-        // Режим сообщается наружу ДО чтения вектора. У машины, где от режима
-        // зависит карта памяти, сам вектор лежит в ОЗУ, которое появляется
-        // только в пультовом режиме: сообщив о смене после чтения, процессор
-        // читал бы вектор по карте обычного режима и получал таймаут шины
+        // Signal the mode change before fetching the vector. On boards
+        // that switch memory maps, the vector can be in RAM visible only
+        // in console mode. Switching later would fetch it through the USER
+        // map and cause a bus timeout.
         if (!was) on_halt_mode(true);
 
-        // Вектор - в пультовом пространстве, от старшего байта SEL. Слово
-        // состояния из вектора задаёт и режим: разряд 8
+        // The high byte of SEL selects the vector page in console space.
+        // Bit 8 of the PSW read from the vector sets the new mode.
         const uint16_t base = (uint16_t)(sel_base() | vector);
         m_abort = false;
         const uint16_t pc = read_word(base);
         const uint16_t psw = read_word(base + 2);
 
-        // Вход в пульт выводит процессор из WAIT, как и любая ловушка: иначе
-        // СТОП во время ожидания оставил бы его стоять, а пультовый монитор
-        // прерываний не принимает, и будить процессор стало бы некому
+        // Console entry ends WAIT just like any trap. Otherwise pressing
+        // СТОП during WAIT would leave the CPU asleep. The console monitor
+        // masks interrupts, so nothing could wake it.
         context.halted = false;
         if (m_abort) {
             if (vector == 0174) context.stop = true;
@@ -568,8 +568,8 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
             load_psw_word(psw);
         }
 
-        // Выборка вектора - действие аппаратуры, а не команды: незакрытый
-        // признак аварии шины от неё свалил бы в ловушку следующую команду
+        // Hardware fetches the vector during entry. Clear any bus fault
+        // here so the next instruction cannot trap on it again.
         m_abort = false;
     } else {
         // VM2 without SEL enters the console via an ordinary trap through
@@ -579,11 +579,11 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
     }
 }
 
-//----------------------- Пультовый режим ВМ1 -------------------------------//
+//----------------------- ВМ1 console mode -------------------------------//
 
-// Ловушка ВМ1 через вектор пользовательского режима: PSW и PC в стек, новые
-// из вектора. depth - сколько исключений по зависанию сейчас обрабатывается:
-// тайм-аут внутри такого исключения - уже двойная ошибка
+// A ВМ1 USER trap pushes the old PSW and PC and loads the new pair from
+// the vector. A nonzero depth marks an entry where a further timeout
+// counts as a double fault (bus timeout or reserved instruction).
 void pdp11core::vm1_trap(uint16_t vector, int depth)
 {
     const uint16_t old_psw = context.PSW;
@@ -595,7 +595,7 @@ void pdp11core::vm1_trap(uint16_t vector, int depth)
     push(old_psw);
     if (!m_abort) push(old_pc);
     if (!m_abort) context.R[PDP11::REG_PC] = read_word_checked(vector);
-    // Разряды 10 и 11 ставит только вектор пультового исключения
+    // Only a console exception vector can set PSW bits 10 and 11.
     if (!m_abort) context.PSW = (uint16_t)(read_word_checked(vector + 2) & ~06000);
     context.halted = false;
 
@@ -605,11 +605,11 @@ void pdp11core::vm1_trap(uint16_t vector, int depth)
     }
 }
 
-// Исключение по зависанию шины. Обычно это ловушка через 004, но при
-// взведенных разрядах 10 или 11 PSW (внутри пультового обработчика) - снова
-// пультовое исключение 0160002, а тайм-аут при обработке зависания - двойная
-// ошибка, 0160006. Кристалл на третьем круге так и крутится вечно; эмулятор,
-// как и прежде при сбое записи в стек, останавливает процессор
+// A bus timeout normally takes vector 004. Inside a console handler,
+// either PSW bit 10 or bit 11 redirects it to console vector 0160002.
+// A timeout during timeout handling is a double fault (0160006).
+// If that entry also times out, the chip loops forever. The emulator
+// stops the CPU as it used to do on a failed stack write.
 void pdp11core::vm1_timeout(int depth)
 {
     if (depth >= 2) {
@@ -624,10 +624,10 @@ void pdp11core::vm1_timeout(int depth)
     else vm1_trap(PDP11::V_BUS_ERROR, 1);
 }
 
-// Вход в пультовое исключение, микрокод из описания кристалла: RMW 0177716 с
-// установкой разряда 3, PSW в 0177676, PC в 0177674, затем PC и PSW из
-// вектора. Стек пользовательского режима не трогается. Адреса не зависят от
-// номера процессора
+// Console entry follows the microcode in the chip description. Set bit 3
+// of 0177716 with a read-modify-write cycle, store PSW at 0177676 and PC
+// at 0177674, then load PC and PSW from the vector. The USER stack stays
+// untouched. These addresses are independent of the CPU number.
 void pdp11core::vm1_console_entry(uint16_t vector, int depth)
 {
     snapshot_history();
@@ -655,9 +655,9 @@ void pdp11core::vm1_console_entry(uint16_t vector, int depth)
     }
 }
 
-// RTI и RTT у ВМ1: разряды 10 и 11 PSW сброшены, и пультового обработчика
-// больше нет. Разряд 3 в 0177716 при этом остается взведенным - его снимают
-// только START и STEP, - но флаг режима эмулятора его и не отражает
+// On the ВМ1, RTI and RTT clear PSW bits 10 and 11 and leave the console
+// handler. Bit 3 of 0177716 stays set until START or STEP clears it.
+// The emulator's mode flag tracks the handler independently of that bit.
 void pdp11core::vm1_leave_console_psw()
 {
     context.PSW &= ~06000;
@@ -667,8 +667,8 @@ void pdp11core::vm1_leave_console_psw()
     }
 }
 
-// START и STEP: PC из 0177674, PSW из 0177676, затем RMW 0177716 со сбросом
-// разряда 3. STEP, как RTT, откладывает ловушку трассировки на команду
+// START and STEP load PC from 0177674 and PSW from 0177676, then clear bit 3
+// of 0177716 by RMW. Like RTT, STEP defers the trace trap by one instruction.
 void pdp11core::vm1_console_return(bool step)
 {
     m_last_console = true;
@@ -686,8 +686,8 @@ void pdp11core::vm1_console_return(bool step)
         vm1_timeout(0);
         return;
     }
-    // STEP, как RTT, кончается выборкой следующей команды без опроса
-    // прерываний (микрокод 7A-6A): ловушка трассировки придёт после неё
+    // STEP and RTT fetch the next instruction without polling interrupts
+    // (microcode 7A-6A). A pending trace trap follows that instruction.
     if (step) m_no_poll = true;
     if (context.halt_mode) {
         context.halt_mode = false;
@@ -699,23 +699,23 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
 {
     if (vm3) return vm3_interrupts(cycles);
 
-    // У ВМ2 запрос берётся, только если он был и на прошлом опросе: тот,
-    // что встал за время последней команды, ждёт ещё одну (m_irq_seen).
-    // Опрос запоминается до аварии сети и пульта: вход по ним - тоже опрос,
-    // и запрос, видный на нём, на следующем уже не новый
+    // The ВМ2 uses the bus sample when available. Otherwise IRQ2, IRQ3 and
+    // VIRQ must also have been present at the previous poll (m_irq_seen),
+    // so a new request waits one more instruction. Save the sample before
+    // handling power failure or HALT. Entry for either counts as a poll.
     const uint8_t now = (uint8_t)((is_irq2 ? 1 : 0) | (is_irq3 ? 2 : 0) | (is_virq ? 4 : 0));
     const uint8_t ready = m_bus_poll ? (m_bus_poll & 7) :
                           has_console ? (now & m_irq_seen) : now;
     const bool halt_ready = m_bus_poll ? (m_bus_poll & 8) != 0 : halt_pin;
     m_irq_seen = now;
 
-    // Разряд 10 PSW, который ставит вектор пультового исключения ВМ1,
-    // запрещает все прерывания, кроме исключений самого процессора
+    // On the ВМ1 a console exception vector can set PSW bit 10 to mask all
+    // external interrupts. The CPU can still take its own exceptions.
     const bool vm1_masked = vm1_console && (context.PSW & 02000) != 0;
 
-    // Авария сети старше пульта и всех устройств. У ВМ1 её запрещает только
-    // разряд 10 PSW (описание кристалла), у ВМ2 - пультовый режим с
-    // приоритетом 7 (qri[1] модели: psw[7] & psw[8])
+    // Power failure has priority over HALT and all devices. Only PSW bit 10
+    // masks it on the ВМ1 (chip description). The ВМ2 masks it in console mode
+    // at priority 7 (qri[1] in the chip model equals psw[7] & psw[8]).
     const bool aclo_masked = vm1_console ? vm1_masked
         : ((context.PSW & 0200) != 0 && (has_console ? context.halt_mode : (context.PSW & 0400) != 0));
     if (is_aclo && !aclo_masked) {
@@ -725,31 +725,31 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
         return true;
     }
 
-    // Внешний запрос пульта. На УК-НЦ его даёт периферийный процессор
-    // разрядом 4 своего регистра 177716.
+    // On the УК-НЦ the peripheral processor requests console entry through
+    // bit 4 of its register 177716.
     //
-    // У процессора с пультом (ВМ2, halt_sel) это уровень, как и в UKNCBTL: он
-    // смотрит на линию перед каждой командой вне пультового режима. В самом
-    // пультовом режиме запрос не обслуживается - там уже работает монитор, и
-    // повторный вход затёр бы теневую пару КРСК/КРСП тем, что монитор
-    // наработал сам (у УК-НЦ монитор ЦП, входя, посылает ПП Esc ГРАФ-], по
-    // которой тот и ставит HALT). Но линия, которая всё ещё прижата, когда
-    // монитор выходит командой RUN, вводит процессор в пульт снова.
+    // The ВМ2 with SEL (including legacy halt_sel) samples the HALT level
+    // before each instruction outside console mode, as in UKNCBTL. Ignore
+    // the request while the monitor runs. Re-entry would overwrite the
+    // shadow pair КРСК/КРСП with the monitor's own PC and PSW. On entry,
+    // the УК-НЦ CPU monitor itself sends Esc ГРАФ-] to the peripheral
+    // processor, which asserts HALT in response. If the line is still
+    // asserted when RUN leaves the console, the CPU enters it again.
     //
-    // У ВМ1 вход nIRQ1 чувствителен к уровню (описание кристалла): пока
-    // линия прижата и разряды 10 и 11 PSW сняты, запрос встаёт снова. Флаг
-    // запроса блок прерываний защёлкивает, когда видит линию, и снимает,
-    // когда запрос обработан: короткий импульс (клавиша СТОП БК - около
-    // 6 мкс, короче иной команды) не теряется.
+    // The ВМ1 nIRQ1 input is level-sensitive (chip description). A held
+    // request recurs whenever PSW bits 10 and 11 are both clear. The
+    // interrupt logic also latches the request until it is serviced, so
+    // even a pulse shorter than an instruction gets through. The СТОП key
+    // on the БК produces a pulse of about 6 us.
     //
-    // Вектор у ВМ2 тот же, что у команды HALT, - 0170, как и в UKNCBTL.
-    // Вектор 004 пультового режима - «зависание» магистрали: монитор УК-НЦ
-    // входит по нему, не сохраняя регистров, и по СТОП печатал «ЗАВИСАНИЕ» с
-    // адресом 000000 вместо адреса прерванной программы
+    // The ВМ2 uses the HALT instruction's vector offset 0170, as in UKNCBTL.
+    // Console vector 004 is for bus timeouts. The УК-НЦ monitor skips saving
+    // the registers on that path, so using it for СТОП printed "ЗАВИСАНИЕ"
+    // with address 000000 in place of the interrupted PC.
     const bool console = vm2_sel();
     if (vm1_console) {
-        // У ВМ1 запрос пульта запрещают разряды 10 и 11 PSW - пока работает
-        // пультовый обработчик. Запрос при этом не теряется: линия ждет
+        // On the ВМ1 either PSW bit 10 or 11 masks console requests during
+        // the handler. The request remains pending until both bits clear.
         if ((is_halt_req || halt_pin) && (context.PSW & 06000) == 0) {
             is_halt_req = false;
             enter_halt_mode(0);
@@ -766,9 +766,9 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
         is_halt_req = false;
     }
 
-    // Принятый запрос снимает свой разряд и в m_irq_seen: новый фронт той же
-    // линии (каналы УК-НЦ поднимают его сразу после подтверждения) - новый
-    // запрос, и ждёт так же
+    // Clear the matching bit in m_irq_seen on acceptance. The УК-НЦ channels
+    // can assert the same line again immediately after acknowledgement.
+    // That new request must wait for the next poll too.
     if ((context.PSW & PDP11::F_MASK) == 0 && !vm1_masked) {
         if (ready & 1)      { is_irq2 = false; m_irq_seen &= (uint8_t)~1; do_trap(PDP11::V_IRQ2); cycles += C_TRAP; return true; }
         else if (ready & 2) { is_irq3 = false; m_irq_seen &= (uint8_t)~2; do_trap(PDP11::V_IRQ3); cycles += C_TRAP; return true; }
@@ -847,8 +847,8 @@ bool pdp11core::execute_double(uint16_t command, unsigned int & cycles)
         m_dest = true;
         dst_op = decode_operand(command & 077, is_byte, cycles);
     }
-    // F-11 берёт регистр-источник после разбора приёмника: MOV R0,(R0)+ пишет
-    // уже увеличенный R0, MOV PC,X(R0) - PC+4 (ТО1, приложение 3, пункты 1, 2)
+    // F-11 reads a register source after decoding the destination (ТО1,
+    // appendix 3, items 1-2). MOV R0,(R0)+ stores R0+2 and MOV PC,X(R0) stores PC+4.
     if (f11 && src_op.is_reg) src = read_operand(src_op, is_byte);
 
     unsigned int kind = op_id & 07;             // 1 MOV, 2 CMP, 3 BIT, 4 BIC, 5 BIS, 6 ADD/SUB
@@ -1440,7 +1440,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
     switch (command) {
     case 0000000:                                       // HALT
         cycles += C_HALT;
-        // Вектор «по команде HALT»: у УК-НЦ 160170, то есть смещение 0170
+        // HALT uses offset 0170, giving vector 160170 on the УК-НЦ.
         enter_halt_mode((uint16_t)(vm2_sel()? 0170 : (halt_vector & 0377)));
         return true;
     case 0000001:                                       // WAIT
@@ -1455,8 +1455,8 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         const uint16_t psw = pop();
         if (m_abort && has_console) return true;
         load_psw_return(psw);
-        // Разряды 10 и 11 ВМ1 RTI и RTT сбрасывают, что бы ни лежало в стеке,
-        // и пультовый обработчик, вышедший так, а не по START, из пульта ушел
+        // On the ВМ1, RTI and RTT clear bits 10 and 11 regardless of the
+        // stacked PSW. Both leave console mode just as START does.
         if (vm1_console) vm1_leave_console_psw();
         return true;
     }
@@ -1493,28 +1493,28 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         break;
     }
 
-    // Пультовые команды. В обычном режиме их нет ни у одного кристалла серии,
-    // а в пультовом ВМ2 выполняет ими всю работу монитора: правит теневую пару
-    // КРСК/КРСП, читает и пишет память прерванной программы и запускает её.
-    // Коды взяты из ПЗУ УК-НЦ, где монитор объявляет их мнемоники:
+    // The ВМ2 monitor uses console instructions in HALT mode to edit the
+    // shadow registers КРСК/КРСП, access the interrupted program's memory
+    // and resume it. These opcodes are reserved in ВМ2 USER mode.
+    // The УК-НЦ monitor ROM defines the following mnemonics and opcodes.
     //   $RUN$ 12  $STEP$ 16  $MFPM$ 21  $MFPC$ 22  $MFPS$ 24
     //   $MTPM$ 31  $MTPC$ 32  $MTPS$ 34
     if (has_console && context.halt_mode) {
-        // У ВМ2 КРСК и КРСП - не отдельная пара: кристалл пишет их вместе с
-        // PC и словом состояния всякий раз, кроме случая, когда в слове
-        // стоят оба разряда, 7 и 8 (модель cpu11, vm2_wb.v: pc_wr и
-        // cpsw_stb). Вход в пульт по вектору со словом 0600 или 0740 их
-        // замораживает - так они и хранят прерванную программу. А в пульте с
-        // приоритетом 0 они повторяют PC и PSW: RCPC читает адрес следующей
-        // команды, START и STEP никуда не переходят, WCPC и WCPS ничего не
-        // оставляют. На этом стоит тест HALT Alex_K (CHLT, PHLT): копии
-        // START подряд в пульте со словом 0400
+        // On the ВМ2, КРСК and КРСП track writes to PC and PSW unless PSW
+        // bits 7 and 8 are both set (cpu11, vm2_wb.v, pc_wr and cpsw_stb).
+        // A console vector with PSW 0600 or 0740 freezes the shadows,
+        // preserving the interrupted program's state. At priority 0 in
+        // console mode the shadows keep tracking PC and PSW. RCPC reads
+        // the next instruction address, START and STEP fall through, and
+        // writes by WCPC and WCPS do not persist. Alex_K's HALT tests
+        // (CHLT and PHLT) rely on this when they execute consecutive
+        // copies of START in console mode with PSW 0400.
         if (vm2_sel() && (context.PSW & 0200) == 0) {
             context.console_pc = context.R[PDP11::REG_PC];
             context.console_psw = (uint16_t)(context.PSW | 0400);
         }
         switch (command) {
-        case 0000010:                                   // RUN (дешифратор: 10-13)
+        case 0000010:                                   // RUN (decoder matches 10-13)
         case 0000011:
         case 0000012:
         case 0000013:
@@ -1522,20 +1522,20 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         case 0000015:
         case 0000016:
         case 0000017:
-            // Запуск прерванной программы: режим снимается, PC и слово
-            // состояния берутся из теневой пары. STEP отличается от RUN, как
-            // RTT от RTI: первая команда выбирается без опроса прерываний, так
-            // что запрос пульта, который ещё держат, не уводит обратно до неё.
-            // В пульт после неё STEP сам не возвращает - так у ВМ1 по описанию,
-            // и на этом стоят загрузчики KCGD81/KCGD82: их код в пульте
-            // ставит КРСК на расшифровщик и уходит в него STEP'ом. Раньше
-            // здесь был возврат в пульт после одной команды (догадка при
-            // добавлении УК-НЦ), и он не давал выполниться даже ей
+            // Resume the interrupted program by restoring PC and PSW from
+            // the shadows. STEP skips the interrupt poll before the first
+            // instruction, just as RTT does on the ВМ1. A held HALT request
+            // therefore cannot preempt that instruction. STEP does not
+            // automatically return to the console afterwards (see the ВМ1
+            // description). The KCGD81/KCGD82 loaders rely on this. Their
+            // console code points КРСК at the decoder and starts it with
+            // STEP. The original УК-НЦ implementation assumed a return after
+            // one instruction and prevented even that instruction from running.
             cycles += C_HALT;
             context.R[PDP11::REG_PC] = context.console_pc;
             m_step_pending = false;
             if ((command & 014) == 014) m_no_poll = true;
-            // Режим - разряд 8 КРСП (у прерванной программы он ноль)
+            // Bit 8 of КРСП restores the mode (zero for a USER program).
             if (vm2_sel()) load_psw_word((uint16_t)context.console_psw);
             else {
                 context.PSW = context.console_psw;
@@ -1545,13 +1545,13 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
             return true;
         case 0000021: {                                 // MFPM: (R5)+ -> R0
             cycles += C_DATI + C_ALU;
-            // ПЗУ УК-НЦ объявляет обе команды как «(R5)+ --> R0 (режим USER)»:
-            // обращение идёт в адресное пространство ПРЕРВАННОЙ программы, а
-            // не пультового режима. Для машины, у которой карта зависит от
-            // режима, это важно: пультовый монитор ЦП через MFPM/MTPM
-            // разговаривает с каналами по 177560-177566, а в пультовом режиме
-            // там ОЗУ. Наружу режим на время обращения снимается - то же, что
-            // делает сам процессор своим выводом
+            // The УК-НЦ ROM describes both instructions as
+            // "(R5)+ --> R0 (USER mode)". MFPM and MTPM access the
+            // interrupted program's address space. On the УК-НЦ the CPU
+            // monitor uses them to reach the channels at 177560-177566.
+            // The same addresses select RAM in console mode. Switch the
+            // external mode signal to USER for the data cycle alone,
+            // just as the CPU does on its mode pin.
             on_halt_mode(false);
             const uint16_t value = read_word_checked(context.R[5]);
             if (!m_abort) context.R[0] = value;
@@ -1560,14 +1560,14 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
             return true;
         }
         case 0000030: {
-            // Нормализация (в мониторе УК-НЦ не объявлена, у cpu11 -
-            // «unknown»). По модели кристалла: R0 - счётчик с нуля; пока
-            // разряд 7 младшего байта R2 ноль и счётчик меньше 0200, младший
-            // байт R2 и R3 сдвигаются влево с C в разряд 0, R1 - с нулём.
-            // После хотя бы одного шага R2 - этот байт с расширением знака.
-            // Признаки: Z - сдвигов не было, N, V, C сброшены. Шаг стоит 24
-            // такта (тест C030 Alex_K на машине и модель); постоянная
-            // часть подобрана по C030 и P030 там же
+            // Normalization. The УК-НЦ monitor has no mnemonic for 030
+            // and cpu11 labels it "unknown". In the chip model R0 counts
+            // shifts from zero. While R2 bit 7 is clear and R0 < 0200,
+            // shift the low byte of R2 and all of R3 left, feeding C into
+            // bit 0 of both. Shift R1 left with zero fill. After any shifts,
+            // sign-extend the byte in R2. Set Z if the count is zero and
+            // clear N, V and C. Alex_K's C030 on hardware and the chip model
+            // give 24 clocks per shift. The fixed cost was fitted to C030 and P030.
             if (vm3) break;
             const unsigned int c = get_flag(PDP11::F_C) ? 1 : 0;
             unsigned int lo = context.R[2] & 0377;
@@ -1595,30 +1595,30 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
             on_halt_mode(true);
             return true;
         }
-        case 0000020:                                   // R0 <- регистр начального пуска
-            // Безадресное чтение: ответ - регистр платы, не память
+        case 0000020:                                   // RSEL, R0 <- startup register
+            // The board register answers this unaddressed read.
             cycles += C_DATI;
             context.R[0] = (uint16_t)una_value;
             return true;
         case 0000022:                                   // MFPC: КРСК -> R0
-        case 0000023:                                   // (дешифратор: 22-23)
+        case 0000023:                                   // (decoder matches 22-23)
             cycles += C_ALU;
             context.R[0] = context.console_pc;
             return true;
         case 0000024:                                   // MFPS: КРСП -> R0
-        case 0000025:                                   // (дешифратор: 24-27)
+        case 0000025:                                   // (decoder matches 24-27)
         case 0000026:
         case 0000027:
             cycles += C_ALU;
             context.R[0] = context.console_psw;
             return true;
         case 0000032:                                   // MTPC: R0 -> КРСК
-        case 0000033:                                   // (дешифратор: 32-33)
+        case 0000033:                                   // (decoder matches 32-33)
             cycles += C_ALU;
             context.console_pc = context.R[0];
             return true;
         case 0000034:                                   // MTPS: R0 -> КРСП
-        case 0000035:                                   // (дешифратор: 34-37)
+        case 0000035:                                   // (decoder matches 34-37)
         case 0000036:
         case 0000037:
             cycles += C_ALU;
@@ -1635,15 +1635,15 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
     // else enters the halt mode as HALT does.
     if (command >= 0000010 && command <= 0000017) {
         cycles += C_HALT;
-        // У ВМ1 это возврат из пультового исключения, аналог RTI и RTT: PC и
-        // PSW из 0177674/0177676 и сброс разряда 3 в 0177716. Где этих ячеек
-        // нет (на простой БК), тайм-аут дает ту же ловушку через 004
+        // The ВМ1 returns from a console exception much like RTI or RTT.
+        // It reads PC and PSW from 0177674/0177676 and clears bit 3 of
+        // 0177716. On a plain БК the missing locations cause timeout trap 004.
         if (vm1_console) {
             vm1_console_return(command >= 0000014);
             return true;
         }
-        // ВМ2: пультовые команды вне пультового режима - резервный код,
-        // ловушка через 010 (bkbtl-doc «1801vm1 vs 1801vm2»)
+        // The ВМ2 treats console instructions in USER mode as reserved
+        // and traps through 010 (bkbtl-doc, "1801vm1 vs 1801vm2").
         if (has_console) {
             cycles += C_TRAP;
             do_trap(PDP11::V_RESERVED);
@@ -1670,20 +1670,20 @@ unsigned int pdp11core::execute()
     m_last_iako_timeout = false;
     if (context.stop) return C_IDLE;
 
-    // У ВМ2 слово состояния - младший байт: признаки, T, приоритет. Разряд 8 -
-    // флаг пультового режима, он у нас отдельный (context.halt_mode), а
-    // старших разрядов у кристалла нет. Слово, загруженное целиком (RTI, вектор,
-    // КРСП при RUN), иначе несло их дальше - в стек ловушки и в КРСП при входе
-    // в пульт: тест FIS 791403 (диск ФОДОС) получал на стеке 004012 вместо 012
+    // On the ВМ2 the low PSW byte holds the condition codes, T and priority.
+    // Bit 8 lives in context.halt_mode. The chip has no higher bits. Without
+    // this mask a full word loaded by RTI, a vector fetch or RUN from КРСП
+    // could leak high bits onto the trap stack or into КРСП on console entry.
+    // FIS test 791403 on the ФОДОС disk found 004012 on the stack instead of 012.
     if (has_console) context.PSW &= 0377;
 
-    // После RTT и STEP (m_no_poll) опрос прерываний перед следующей командой
-    // пропускается; m_step_pending приходит только из старых снимков
+    // STEP and ВМ1 RTT set m_no_poll to skip the next interrupt poll.
+    // Only old snapshots can supply m_step_pending.
     const bool no_poll = m_no_poll;
     m_no_poll = false;
 
-    // F-11: WAIT под T-разрядом ловушки не даёт, а процессор встаёт так, что вывести его
-    // может только короткий импульс АИП (Система команд, 6.5; приложение 3, пункт 8)
+    // F-11 WAIT with T set suppresses the trace trap. Only a short АИП
+    // pulse wakes the CPU (Система команд, section 6.5 and appendix 3, item 8).
     if (f11 && context.halted && !is_aclo && get_flag(PDP11::F_T)) return C_IDLE;
 
     if (!m_step_pending && !no_poll && check_interrupts(cycles)) { m_last_kind = LAST_INTERRUPT; return cycles; }
@@ -1699,7 +1699,7 @@ unsigned int pdp11core::execute()
 
     m_abort = false;
     if (vm3) {
-        // SR2 - адрес команды, пока авария его не заморозила
+        // SR2 tracks the instruction address until an abort freezes it.
         m_mmu_abort = false;
         m_psw_written = false;
         m_yellow = false;
@@ -1711,24 +1711,24 @@ unsigned int pdp11core::execute()
     cycles += C_DATI;                           // reading the instruction
     uint16_t command = fetch();
     if (!m_abort) m_vm2_timeout = false;
-    // SR2 - адрес последней удачно выбранной команды, пока авария его не
-    // заморозила (тест 35 FKTHB0)
+    // Until an abort freezes SR2, it holds the address of the last
+    // successfully fetched instruction (FKTHB0 test 35).
     if (vm3 && !m_abort && (m_sr0 & 0160000) == 0) m_sr2 = fetch_pc;
     m_last_command = command;
 
-    // FADD/FSUB/FMUL/FDIV у ВМ2 не аппаратные: команда уводит процессор в
-    // пультовый режим по вектору 010, и арифметику делает пультовая программа
-    // (у УК-НЦ её кладёт в ОЗУ ЦП периферийный процессор). Разряд 7 вывода SEL
-    // говорит, что такой программы нет - тогда это резервная команда. Без
-    // этого дисковый Бейсик УК-НЦ отвечает «Ошибка» на любое действие
+    // On the ВМ2, FADD/FSUB/FMUL/FDIV enter the console through vector 010
+    // for software emulation. On the УК-НЦ the peripheral processor installs
+    // the handler in CPU RAM. SEL bit 7 indicates that the handler is absent,
+    // making these opcodes reserved. Without software FIS, УК-НЦ disk BASIC
+    // reports "Ошибка" on every operation.
     if (vm2_sel() && (command & 0177740) == 0075000 && !m_abort) {
         cycles += C_TRAP;
         if (halt_sel & 0200) {
-            // Резервный код, как любой другой: шаблон ловушки (timing = vm2)
+            // Use the usual reserved instruction trap template for timing = vm2.
             do_trap(PDP11::V_RESERVED);
             m_last_trapped = true;
         } else {
-            // Арифметика, а не пультовый запрос: catch(halt) на ней не встает
+            // Software FIS enters the console without triggering catch(halt).
             on_fis_entry();
             enter_halt_mode(010, false);
         }
@@ -1743,18 +1743,18 @@ unsigned int pdp11core::execute()
         if (!handled) handled = execute_misc(command, cycles, trace);
     }
     if (vm3 && m_psw_written && !m_abort) context.PSW = m_psw_value;
-    // ВМ2 и ВМ3, как PDP-11: разряд T, поставленный командой RTI, даёт
-    // ловушку сразу после неё; RTT откладывает её на команду. Для ВМ2 это
-    // проверяет заводской тест КЦГД (KC.SAV, ошибка 15), для ВМ3 - FKABD0
-    // ВМ1 так же: RTI кончается опросом прерываний (микрокод 2F-11), а RTT
-    // и STEP - без него
+    // On the ВМ2 and ВМ3, as on the PDP-11, RTI restoring T triggers a trace
+    // trap immediately. RTT defers it by one instruction. The КЦГД factory
+    // test (KC.SAV, error 15) checks this on the ВМ2 and FKABD0 on the ВМ3.
+    // The ВМ1 follows the same rule. RTI ends with an interrupt poll
+    // (microcode 2F-11), which RTT and STEP skip.
     if ((vm3 || has_console || vm1_console) && command == 0000002 && get_flag(PDP11::F_T) && !context.halt_mode) trace = true;
     // VM2: RTT also suppresses the old T. The next instruction checks
     // the restored T itself, so do not set m_no_trace for it.
     if (has_console && command == 0000006) trace = false;
-    // Команда-ловушка (BPT, IOT, EMT, TRAP) ловушку трассировки за собой не
-    // тянет (у ВМ3 тест 101 FKABD0, у ВМ2 - 060 теста 791404 диска ФОДОС:
-    // RTT, затем IOT)
+    // BPT, IOT, EMT and TRAP suppress the following trace trap. See FKABD0
+    // test 101 on the ВМ3 and case 060 of test 791404 on the ФОДОС disk
+    // for the ВМ2 (RTT followed by IOT).
     if (vm3 && (command == 0000003 || command == 0000004 || (command & 0177000) == 0104000)) trace = false;
     // VM2: decoding may already have taken 004 (register JMP/JSR) or 010.
     // Check entry itself, including a fault while saving the frame.
@@ -1799,11 +1799,11 @@ unsigned int pdp11core::execute()
         m_last_trapped = true;
     }
 
-    // Только для старых снимков (m_step_pending сейчас не ставится).
-    // Команда, запущенная по STEP, выполнена - процессор возвращается под
-    // управление пультового монитора тем же вектором, которым входит по
-    // команде HALT: обработчик у монитора общий на все векторы 160xxx и сам
-    // разбирает, был это шаг или останов
+    // Compatibility with old snapshots only. STEP no longer sets
+    // m_step_pending. In those snapshots the instruction started by
+    // STEP has now finished. Return to the console through the HALT
+    // vector. The monitor uses one handler for all 160xxx vectors
+    // and determines whether a step or a halt caused the entry.
     if (m_step_pending) {
         m_step_pending = false;
         cycles += C_HALT;

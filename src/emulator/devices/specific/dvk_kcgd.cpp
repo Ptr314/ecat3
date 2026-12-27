@@ -26,7 +26,7 @@
 #define CTRL_INV_REQA   0100
 #define CTRL_LORES      0200
 
-#define WINDOW_END      0100000     // окно видеопамяти 000000-077777
+#define WINDOW_END      0100000     // Video RAM window at 000000-077777
 #define REG_RA_BASE     0160000
 #define REG_RA_END      0164000
 #define REG_PIC_BASE    0167770
@@ -44,7 +44,7 @@ KCGD::KCGD(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_init(this, im, 1, "init", MODE_R, CALLBACK_INIT)
     , i_evnt(this, im, 1, "evnt", MODE_W)
 {
-    m_clocked = true;   // развёртка
+    m_clocked = true;   // Raster scan
     can_read = true;
     can_write = true;
     addresable_size = 0200000;
@@ -65,7 +65,7 @@ emulator::Result KCGD::load_config(SystemData *sd)
             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                 "{KCGD|" + std::string(QT_TRANSLATE_NOOP("KCGD", "KCGD mouse device is expected")) + "} " + mouse);
     }
-    // Развёртка - из образов ПЗУ D61, D62, D63 (по 256 тетрад)
+    // Build the scan tables from the D61, D62 and D63 PROM dumps (256 nibbles each).
     std::vector<uint8_t> prom[3];
     static const char * const names[3] = {"image_d61", "image_d62", "image_d63"};
     for (unsigned i = 0; i < 3; i++) {
@@ -80,23 +80,25 @@ emulator::Result KCGD::load_config(SystemData *sd)
                 "{KCGD|" + std::string(QT_TRANSLATE_NOOP("KCGD", "A scan PROM image must be 256 bytes")) + "} " + name);
         prom[i].assign(data.begin(), data.end());
     }
-    // Какой выход D63 идёт на EVNT: по нетлисту V9 (разряд 1)
+    // The netlist connects D63 output V9 (bit 1) to EVNT. V9 stays high in the
+    // supplied dump, so the ДВК configs select vertical sync V8 (bit 2).
     m_evnt_bit = read_confg_value(cd, "evnt_bit", false, (unsigned int)1) & 3;
     res = build_scan(prom[0], prom[1], prom[2]);
     if (!res) return res;
-    // Свою видеопамять плата отдаёт процессору в окнах развёртки
+    // The scan logic grants the КЦГД CPU access to video RAM in time slots.
     wait_source = this;
     i_virq.change(1);
     i_evnt.change(1);
     return emulator::Result::ok();
 }
 
-// Прогон развёртки по полузнакоместам (8 тактов 30,8 МГц = 2 такта
-// процессора). Выходы ПЗУ - открытый коллектор с подтяжкой: невыбранная
-// микросхема отдаёт единицы. Разряд 0 тетрады образа - вывод 12 микросхемы,
-// разряд 3 - вывод 9: только так строб строки D62 (V6, вывод 10) приходится
-// на её конец, а не на всю строку. Защёлки берут выходы ПЗУ в конце
-// полузнакоместа (D68, D69 по U31n) или знакоместа (D70 по U33)
+// Simulate the scan half a character cell at a time (8 clocks at 30.8 MHz,
+// or 2 CPU clocks). Pull-ups on the open-collector PROM outputs make an
+// unselected chip read as all ones. Bit 0 of each dump nibble is pin 12
+// and bit 3 is pin 9. Only this order puts the D62 line strobe (V6, pin 10)
+// at the end of the line instead of keeping it high throughout the line.
+// D68 and D69 latch the outputs at the end of each half-cell on U31n.
+// D70 latches them at the end of each full cell on U33.
 emulator::Result KCGD::build_scan(const std::vector<uint8_t> &d61, const std::vector<uint8_t> &d62,
                                   const std::vector<uint8_t> &d63)
 {
@@ -105,8 +107,8 @@ emulator::Result KCGD::build_scan(const std::vector<uint8_t> &d61, const std::ve
             "{KCGD|" + std::string(what) + "} " + name);
     };
 
-    // Строка: знакоместа до первого V6 (D62, разряд 2). Защёлкнутый в конце
-    // знакоместа, он сбрасывает счётчик Q1-Q7 (U41) и считает строку
+    // Count cells up to the first V6 (D62 bit 2). Latched at the end of the
+    // cell, V6 resets Q1-Q7 and advances the line counter via U41.
     unsigned line = 0;
     for (unsigned q = 0; q < 128 && line == 0; q++) {
         if (d62[q * 2] & 4) return fail(QT_TRANSLATE_NOOP("KCGD", "The line ends in the middle of a character cell"));
@@ -115,29 +117,29 @@ emulator::Result KCGD::build_scan(const std::vector<uint8_t> &d61, const std::ve
     if (line == 0) return fail(QT_TRANSLATE_NOOP("KCGD", "The scan PROM never ends a line"));
     m_line_clocks = line * 4;
 
-    // Окно процессора: D70 в конце знакоместа берёт U37 - разряд 3 D61, на
-    // открытом коллекторе вместе со стробом данных и выбором видеопамяти.
-    // Взятая единица (U1) отдаёт память процессору, а RPLY (D30 по U38)
-    // встаёт в конце знакоместа, где взят снова ноль
+    // At the end of each cell D70 samples U37, the open-collector line shared
+    // by D61 bit 3, the data strobe and the video RAM select signal. A high
+    // sample (U1) grants the CPU access. D30 asserts RPLY on U38 at the end
+    // of the first cell where D70 samples a low again.
     std::vector<bool> win(line);
     bool any = false;
     for (unsigned s = 0; s < line; s++) any |= (win[s] = (d61[s * 2 + 1] & 8) != 0);
     if (!any) return fail(QT_TRANSLATE_NOOP("KCGD", "The scan PROM gives the processor no memory window"));
     m_reply.assign(m_line_clocks, 0);
     for (unsigned t = 0; t < m_line_clocks; t++) {
-        const unsigned s = t / 4;           // его конец - первый после строба
+        const unsigned s = t / 4;           // First cell to end after the strobe
         unsigned n = 0;
         while (!win[(s + n) % line]) n++;
         while (win[(s + n) % line]) n++;
         m_reply[t] = (uint16_t)(4 * (s + n + 1) - t);
     }
 
-    // Поле. D59/D60 считают строки (по U41, загрузка 061 по U45), D85.1
-    // переключается переносом (Q16 - его инверсный выход) и ставится в 1 по
-    // U45, D85.2 переключается фронтом D85.1 (Q17 - инверсный выход). D63
-    // выбран, пока D85.1 в нуле; адрес - Q7, Q8-Q13, Q17. В конце знакоместа
-    // D70 берёт его V10 (U45, загрузка) и выход на EVNT. Прогон - с
-    // чересстрочной развёрткой, чтобы получить поля обоих полукадров
+    // D59/D60 count lines on U41 and reload 061 on U45. Carry toggles D85.1
+    // and U45 sets it. A rising edge on D85.1 toggles D85.2. Q16 and Q17 are
+    // their respective inverted outputs. D85.1 low selects D63, addressed by
+    // Q7, Q8-Q13 and Q17. At each cell end D70 latches V10 (U45, reload) and
+    // the selected EVNT output from D63. Run with interlace enabled to build
+    // the tables for both field parities.
     const unsigned max_steps = line * 2 * 2048;
     std::vector<uint8_t> ev(max_steps), rb(max_steps), qq(max_steps), vis(max_steps);
     std::vector<uint16_t> hp(max_steps);
@@ -146,9 +148,9 @@ emulator::Result KCGD::build_scan(const std::vector<uint8_t> &d61, const std::ve
     for (unsigned k = 0; k < max_steps && loads.size() < 3; k++) {
         hp[k] = (uint16_t)((q * 2 + half) * 2);
         const unsigned v63 = ff1 ? 0xF : (d63[((q >> 6) & 1) | ((c & 63) << 1) | (q17 << 7)] & 0xF);
-        // Гашение - V7: выходы D62 (вывод 11) и D63 (вывод 9) на открытом
-        // коллекторе соединены, D69 берёт их в U48 к сдвиговым регистрам
-        // изображения. 1 - изображение
+        // D62 pin 11 and D63 pin 9 share the open-collector blanking line V7.
+        // D69 latches V7 onto U48 for the video shift registers. High enables
+        // the picture.
         vis[k] = (uint8_t)((d62[q * 2 + half] >> 1) & (v63 >> 3) & 1);
         bool load = false;
         if (half) {
@@ -177,8 +179,8 @@ emulator::Result KCGD::build_scan(const std::vector<uint8_t> &d61, const std::ve
     }
     if (loads.size() < 3) return fail(QT_TRANSLATE_NOOP("KCGD", "The scan PROM never ends a field"));
 
-    // Поле - от загрузки до загрузки; смена в конце шага k действует с
-    // момента 2 * (k - начало поля)
+    // A field runs from one reload to the next. A change at the end of
+    // half-cell k takes effect at CPU clock 2 * (k - a) within the field.
     for (unsigned f = 0; f < 2; f++) {
         const unsigned a = loads[f], b = loads[f + 1];
         std::vector<ScanStep> &steps = m_field[qq[a]];
@@ -189,8 +191,8 @@ emulator::Result KCGD::build_scan(const std::vector<uint8_t> &d61, const std::ve
                 steps.push_back({2 * (k - a), ev[k], rb[k]});
         m_field_clocks[qq[a]] = 2 * (b - a);
         if (qq[a] == 0) m_field_hpos = hp[a + 1];
-        // Видимые строки: с начала изображения в строке (полузнакоместо 31
-        // из 246, дальше 100 знакомест - 100 слов) после защёлки D69
+        // Record the start of active video after the D69 latch. In the supplied
+        // dumps it starts at half-cell 31 of 246 and spans 100 cells (100 words).
         std::vector<uint32_t> &lines = m_lines[qq[a]];
         lines.clear();
         for (unsigned k = a + 1; k <= b; k++)
@@ -212,7 +214,7 @@ void KCGD::scan_apply(unsigned evnt, unsigned reqb)
     }
 }
 
-// Найти место в таблице поля по m_fpos; apply - выставить линии, как там
+// Locate m_fpos in the field tables. If apply is set, also update EVNT and REQB.
 void KCGD::scan_seek(bool apply)
 {
     const std::vector<ScanStep> &f = m_field[m_q17];
@@ -225,9 +227,9 @@ void KCGD::scan_seek(bool apply)
     if (apply) scan_apply(f[i].evnt, f[i].reqb);
 }
 
-// Обращение процессора КЦГД: offset - его строб данных от точки, до
-// которой развёртка досчитана. Видеопамять отвечает в окне, остальное -
-// как обычно (0)
+// offset counts CPU clocks from the current scan position to the КЦГД CPU's
+// data strobe. The video RAM window and data register 160002 (including its
+// aliases) wait for a slot. Other registers add no delay here.
 unsigned int KCGD::wait_states(unsigned int address, MAYBE_UNUSED bool write, unsigned int offset)
 {
     const unsigned a = address & 0177776;
@@ -254,7 +256,7 @@ void KCGD::reset(bool cold)
         m_out = 0;
         m_reqa = false;
         m_csr = 0;
-        // Развёртку INIT не трогает; при включении она - в начале поля
+        // Power-up starts at a field boundary. INIT leaves the scan running.
         m_q17 = 0;
         m_fpos = 0;
         m_hpos = m_field_hpos;
@@ -281,7 +283,7 @@ void KCGD::clock(unsigned int counter)
         if (m_fpos < m_field_clocks[m_q17]) break;
         m_fpos -= m_field_clocks[m_q17];
         m_fields++;
-        // Без чересстрочной развёртки D85.2 держится установленным (Q17 = 0)
+        // With interlace off, D85.2 stays set (Q17 = 0).
         m_q17 = interlace() ? (m_q17 ^ 1) : 0;
         m_step = 0;
         m_line = 0;
@@ -309,16 +311,17 @@ void KCGD::update_irq()
     m_irq.offer(VirqLine::chain(own, i_virq_in, i_vector_in));
 }
 
-// REQA - 17-й разряд последнего слова, прочитанного через 160002, исключающее
-// ИЛИ с разрядом 6 управления в тот момент, когда его смотрят: заводской тест
-// KC.SAV (ошибка 130) переключает разряд 6 и сразу ждёт другое REQA
+// REQA is the latched bit 16 of the last word read through 160002 XOR
+// the current value of control bit 6. The factory test KC.SAV (error 130)
+// toggles bit 6 and expects REQA to change immediately.
 bool KCGD::reqa() const
 {
     return m_reqa != ((m_control & CTRL_INV_REQA) != 0);
 }
 
-// Запрос - по появлению условия «разрешено и поднято», в том числе когда
-// разрешают при уже поднятом REQA (ошибка 132 того же теста); запрет снимает
+// Latch each interrupt on the rising edge of (enabled AND asserted).
+// This includes enabling A while REQA is high (KC.SAV error 132).
+// IAKO clears the pending request, as does disabling the interrupt.
 void KCGD::update_requests()
 {
     const bool a = (m_csr & CSR_IEA) && reqa();
@@ -332,6 +335,8 @@ void KCGD::update_requests()
     update_irq();
 }
 
+// Even byte writes take bit 16 from control bit 7. The mask selects which
+// of the low 16 bits to replace.
 void KCGD::write_vram(unsigned index, unsigned value, unsigned mask)
 {
     uint32_t &w = m_vram[index & (VRAM_WORDS - 1)];
@@ -352,17 +357,19 @@ unsigned int KCGD::get_value_word(unsigned int address)
     }
     switch (address & 7) {
     case 0: return (m_csr & CSR_WRITE) | (reqa() ? CSR_REQA : 0) | (m_reqb ? CSR_REQB : 0);
-    // Младший байт - управление, старший - регистр палитры, номер которого
-    // в управлении: регистры читаются (заводской тест KC.SAV, ошибки 40-43)
+    // The low byte holds the control bits. The high byte reads back the
+    // palette register selected by bits 2-5 (KC.SAV errors 40-43).
     case 2: return (m_control & 0xFF) | (m_palette[(m_control >> 2) & 15] << 8);
     case 4:
-        // Мышь - на AD08-AD11, ось выбирает разряд 2 управления
+        // Control bit 2 selects the mouse axis on AD08-AD11.
         return (m_mouse != nullptr) ? (m_mouse->read((m_control >> 2) & 1) << 8) : 0;
     default: return 0;
     }
 }
 
-// Отладчик и LOG: регистр данных - без REQA, мышь - без отметки, что её читали
+// Byte reads by the debugger and LOG kcgd.value leave REQA and mouse.used
+// untouched. LOG kcgd.value16 goes through get_value_word(), so a read of
+// 160002 latches bit 16 and a read of 167774 marks the mouse as used.
 unsigned KCGD::get_direct(unsigned address)
 {
     unsigned w;
@@ -410,15 +417,15 @@ void KCGD::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSED
     }
 }
 
-// Байтовая запись: в видеопамять - половина слова; в 167772 - только своя
-// половина (младший байт - управление, старший - регистр палитры по номеру
-// из управления), так её и пишет прошивка
-// Окно видеопамяти; регистры - нет
+// The debugger can write only to the video RAM window.
 bool KCGD::debug_writable(unsigned int address) const
 {
     return address < WINDOW_END;
 }
 
+// A byte write changes one half of the video data word. The firmware also
+// writes the two halves of 167772 separately. The low byte sets the control
+// bits and the high byte writes the palette register selected by those bits.
 void KCGD::set_value(unsigned int address, unsigned int value, bool force)
 {
     const unsigned a = address & 0177776;
@@ -549,10 +556,10 @@ ComputerDevice * create_kcgd(InterfaceManager *im, EmulatorConfigDevice *cd)
     return new KCGD(im, cd);
 }
 
-//================================ Мышь ======================================//
+//================================ Mouse =====================================//
 
-// Больше стольких шагов в запасе не копится: рывок хоста не должен потом
-// долго дотягиваться
+// Limit queued steps per axis so a sudden host movement cannot keep the
+// emulated mouse moving long after the host stops.
 #define KCGD_MOUSE_MAX_PENDING  64
 
 KCGDMouse::KCGDMouse(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -571,12 +578,12 @@ emulator::Result KCGDMouse::load_config(SystemData *sd)
 {
     emulator::Result res = ComputerDevice::load_config(sd);
     if (!res) return res;
-    // Шаг - время, за которое шар даёт один импульс; столько же программа
-    // должна успеть опросить счётчик хотя бы раз за 4 шага
+    // One step is the time between pulses from the ball. The guest needs
+    // time to poll the three visible counter bits at least once every four steps.
     const unsigned us = read_confg_value(cd, "step_us", false, (unsigned int)4000);
     m_period = (unsigned)((uint64_t)m_system_clock * us / 1000000);
     if (m_period == 0) m_period = 1;
-    // Мышь включена с пуска; кнопка на панели её выключает
+    // The mouse starts enabled by default. The toolbar button can disconnect it.
     m_on = read_confg_value(cd, "plugged", false, true);
     m_icon = str_trim(cd->get_parameter("icon", false).value);
     return emulator::Result::ok();
@@ -587,8 +594,8 @@ DeviceOptions KCGDMouse::get_device_options()
     return { mouse_switch_option(0, m_icon, m_on) };
 }
 
-// Поток эмуляции. Выключенная мышь ничего не держит: ни шагов, ни кнопок;
-// счётчики остаются, где были
+// On the emulation thread, toggling the mouse discards queued steps and
+// releases the buttons. The counters keep their values.
 void KCGDMouse::set_device_option(unsigned option_id, unsigned value_id)
 {
     if (option_id != 0) return;
@@ -602,7 +609,7 @@ void KCGDMouse::reset(bool cold)
 {
     ComputerDevice::reset(cold);
     if (cold) { m_x = m_y = 0; m_ticks = 0; }
-    // Программа, которая читала мышь, кончилась: щелчок снова просто щелчок
+    // Clicks can capture the pointer again once the guest reads the mouse.
     m_used = false;
 }
 
@@ -625,13 +632,13 @@ void KCGDMouse::move(int dx, int dy, int buttons)
     if (dy != 0) add_pending(m_dy, dy);
 }
 
-// Поток эмуляции: шаг по каждой оси, не чаще одного за период
+// The emulation thread advances each axis by at most one step per period.
 void KCGDMouse::clock(unsigned int counter)
 {
     m_ticks += counter;
     if (m_ticks < m_period) return;
     m_ticks -= m_period;
-    if (m_ticks >= m_period) m_ticks = 0;   // простой не копит шаги
+    if (m_ticks >= m_period) m_ticks = 0;   // Discard missed periods while idle.
     const int dx = m_dx.load(), dy = m_dy.load();
     if (dx > 0) { m_x = (m_x + 1) & 15; add_pending(m_dx, -1); }
     if (dx < 0) { m_x = (m_x - 1) & 15; add_pending(m_dx, 1); }
@@ -681,7 +688,7 @@ bool KCGDMouse::get_field(const std::string &field, unsigned int from, unsigned 
     return ComputerDevice::get_field(field, from, to, out);
 }
 
-// Шаги в запасе и кнопки - ввод хоста, в снимок не идут
+// Pending steps and button states are host input. Omit them from snapshots.
 void KCGDMouse::save_state(StateWriter &w)
 {
     ComputerDevice::save_state(w);
@@ -708,7 +715,7 @@ ComputerDevice * create_kcgd_mouse(InterfaceManager *im, EmulatorConfigDevice *c
     return new KCGDMouse(im, cd);
 }
 
-//=========================== Изображение ===================================//
+//=========================== Display =======================================//
 
 #define KCGD_WIDTH      800
 #define KCGD_HEIGHT     480
@@ -735,7 +742,7 @@ emulator::Result KCGDDisplay::load_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{KCGDDisplay|" + std::string(QT_TRANSLATE_NOOP("KCGDDisplay", "KCGD device is expected")) + "} " + name);
 
-    // Шрифт прошивки - для поля text: 256 знаков 8 x 10 с этого места ПЗУ
+    // The text field uses 256 glyphs of 8 x 10 pixels starting at font_offset in ROM.
     const std::string font = cd->get_parameter("font", false).value;
     if (!font.empty()) {
         m_font_rom = dynamic_cast<Memory*>(im->dm->get_device_by_name(font, false));
@@ -744,13 +751,13 @@ emulator::Result KCGDDisplay::load_config(SystemData *sd)
                 "{KCGDDisplay|" + std::string(QT_TRANSLATE_NOOP("KCGDDisplay", "Character generator device is expected")) + "} " + font);
         m_font_offset = read_confg_value(cd, "font_offset", false, (unsigned int)012236);
         m_font_column = read_confg_value(cd, "font_column", false, (unsigned int)2);
-        // Таблица КОИ-7 Н0 прошивки: код 040-0177 -> номер знака шрифта
+        // The firmware's КОИ-7 Н0 table maps codes 040-0177 to glyph indices.
         m_font_map_offset = read_confg_value(cd, "font_map", false, (unsigned int)017236);
-        // Таблица КОИ-7 Н1 (кириллица): код 0100-0177 -> номер знака
+        // The КОИ-7 Н1 table maps Cyrillic codes 0100-0177 to glyph indices.
         m_font_map_h1_offset = read_confg_value(cd, "font_map_h1", false, (unsigned int)017576);
     }
 
-    // Выходы U55, U56, U57 - какие это цвета: строка из букв R, G, B
+    // The letters R, G and B specify the channel order on U55, U56 and U57.
     const std::string rgb = str_tolower(read_confg_value(cd, "rgb", false, std::string("rgb")));
     if (rgb.size() != 3)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
@@ -766,15 +773,16 @@ emulator::Result KCGDDisplay::load_config(SystemData *sd)
 void KCGDDisplay::reset(bool cold)
 {
     GenericDisplay::reset(cold);
-    // KCGD объявлен раньше и уже сброшен: рисовать с того места, где луч
+    // KCGD precedes the display and has already reset. Resume at the beam position.
     m_field = m_kcgd->fields();
     m_half = m_kcgd->half_frame();
     m_drawn = m_kcgd->lines_passed();
 }
 
-// Шрифт копируется при чтении текста, а не в load_config: ПЗУ, объявленное
-// после дисплея, к load_config ещё не прочло образ, а переключатель машины
-// меняет прошивку уже после сброса
+// Read the font and code tables on each request for text. A ROM declared
+// after the display has yet to load its image when the display runs
+// load_config(). The machine's ROM selector can also change the firmware
+// after reset. get_direct() reads the ROM without issuing CPU bus cycles.
 void KCGDDisplay::load_font() const
 {
     m_font.assign(KCGD_FONT_SIZE, 0);
@@ -789,7 +797,7 @@ void KCGDDisplay::load_font() const
     }
 }
 
-// Двухразрядный ЦАП канала: 0, 85, 170, 255
+// Each channel's two-bit DAC produces levels 0, 85, 170 and 255.
 void KCGDDisplay::set_renderer(VideoRenderer &vr)
 {
     GenericDisplay::set_renderer(vr);
@@ -801,11 +809,11 @@ void KCGDDisplay::set_renderer(VideoRenderer &vr)
     m_surface_lines = (unsigned)vr.height();
 }
 
-// Без чересстрочной развёртки поверхность - 240 строк, по строке таблицы на
-// две строки растра: высота окна идёт за числом строк поверхности, и с 480
-// повторёнными строками окно ДВК-4 было почти вдвое выше, чем у других машин
-// при том же масштабе. 480 - только с чересстрочной, где все строки свои.
-// Высота меняется здесь, на потоке отрисовки, как режим у БК
+// Without interlace each pair of raster lines shares one line table entry.
+// Use a 240-row surface because window height follows surface height. Doubling
+// the rows made the ДВК-4 window nearly twice as tall as those of other machines
+// at the same scale. Only interlace needs 480 distinct rows. As on the БК, the
+// render thread handles the mode change here.
 void KCGDDisplay::get_screen_constraints(unsigned int * sx, unsigned int * sy)
 {
     const unsigned lines = (m_kcgd != nullptr && m_kcgd->interlace()) ? KCGD_HEIGHT : KCGD_HEIGHT / 2;
@@ -824,9 +832,10 @@ void KCGDDisplay::clock(MAYBE_UNUSED unsigned int counter)
     if (m_kcgd->lines_passed() != m_drawn || m_kcgd->fields() != m_field) follow_scan();
 }
 
-// Строки, до которых дошёл луч. Поле, кончившееся внутри одного clock()
-// (строк гашения 26, так что только при долгом шаге процессора),
-// дорисовывается теми же данными
+// Draw the lines the beam has reached. If one clock() call crosses the field
+// boundary with lines still pending, finish them with the same video data.
+// Only a long CPU step can span the nearly 26 line periods from the start of
+// the last visible line to the field reload.
 void KCGDDisplay::follow_scan()
 {
     if (m_kcgd->fields() != m_field) {
@@ -841,21 +850,21 @@ void KCGDDisplay::follow_scan()
     }
     const unsigned to = m_kcgd->lines_passed();
     if (to <= m_drawn) return;
-    // Выключенная посреди поля 1 чересстрочная развёртка переводит KCGD на поле 0
+    // Turning off interlace during field 1 switches KCGD to field 0 immediately.
     m_half = m_kcgd->half_frame();
     while (m_drawn < to) render_line(m_drawn++, m_half);
-    // Последняя видимая строка на поверхности: кадр цел
+    // The frame is complete as soon as the beam draws the last visible line.
     if (m_drawn == KCGD::LINES) {
         was_updated = true;
         frame_complete();
     }
 }
 
-// Видимая строка v поля с полукадром half. С чересстрочной развёрткой
-// поверхность - 480 строк, и поле кладёт свои через одну; без неё - 240,
-// по чётным строкам таблицы. Пока окно не догнало смену режима (высота
-// поверхности меняется на потоке отрисовки), строка не кладётся: новую
-// поверхность целиком нарисует render_all()
+// Draw visible line v. With interlace, half (Q17) selects the even or odd
+// rows of a 480-row surface. Without interlace the even raster lines in
+// the table fill a 240-row surface. Skip the line if the render thread
+// has yet to resize the surface after a mode change. render_all() will
+// paint the new surface in full.
 void KCGDDisplay::render_line(unsigned v, unsigned half)
 {
     compat_lock_guard guard(m_surface_mutex);
@@ -864,16 +873,25 @@ void KCGDDisplay::render_line(unsigned v, unsigned half)
     const bool interlace = m_kcgd->interlace();
     if (m_surface_lines != (interlace ? KCGD_HEIGHT : KCGD_HEIGHT / 2)) return;
     const unsigned y = interlace ? 2 * v + (half & 1) : v;
+    // Sample the six DAC bits of each palette entry as the beam reaches
+    // the line. The read-only palette() accessor leaves the CPU's register
+    // selection in 167772 intact.
     uint32_t pal[16];
     for (unsigned i = 0; i < 16; i++) pal[i] = m_colors[m_kcgd->palette(i)];
     draw_row(reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(render_pixels) + y * line_bytes),
              interlace ? y : 2 * v, pal);
-    // Луч рисовал на этой поверхности: render_all() не должен рисовать её
-    // заново одной палитрой (см. BKDisplay::render_line())
+    // Keep render_all() from repainting the beam's work with a single
+    // palette (see BKDisplay::render_line()).
     screen_valid = true;
 }
 
-// Слово видеопамяти, с которого идёт строка растра y
+// The display reads the КЦГД's own video RAM via vram(). Each indexed read
+// returns all 17 bits, including the pixel format bit, and saves a mapper
+// lookup for each of the 100 words per line. A CPU read returns only 16 data
+// bits and reading through 160002 would also update the REQA latch.
+//
+// The line table runs backwards. Look up the starting video RAM word address
+// for raster line y on the selected page.
 unsigned KCGDDisplay::line_address(unsigned y) const
 {
     const unsigned table = m_kcgd->page() ? KCGD_TABLE_1 : KCGD_TABLE_0;
@@ -881,18 +899,18 @@ unsigned KCGDDisplay::line_address(unsigned y) const
     return m_kcgd->vram(table + (KCGD_HEIGHT - 1) - row) & 0xFFFF;
 }
 
-// Строку кладёт луч (render_line()). Здесь рисуется целиком только
-// поверхность, которой луч ещё не касался: первый кадр, смена высоты,
-// загруженный снимок - чтобы картинка была и при стоящем процессоре.
-// Принудительная перерисовка пропускается, как у БК: кадр, нарисованный
-// палитрой одного момента, заменил бы полосы. validate() держит замок
+// render_line() follows the beam. Paint the whole surface here only if the
+// beam has yet to draw on it (first frame, resize or snapshot restore), so
+// the picture appears even when the CPU is stopped. As on the БК, ignore
+// forced repaints once the beam has drawn. Applying the current palette to
+// the whole frame would erase colour bands. validate() holds the surface lock.
 void KCGDDisplay::render_all(MAYBE_UNUSED bool force_render)
 {
     if (!screen_valid && m_kcgd != nullptr && render_pixels != nullptr) {
         uint32_t pal[16];
         for (unsigned i = 0; i < 16; i++) pal[i] = m_colors[m_kcgd->palette(i)];
-        // По поверхности, а не по sy: пока окно не догнало смену режима,
-        // поверхность ещё прежней высоты
+        // Use the actual surface height. After a mode change sy can already
+        // describe the new mode while the window still has the old surface.
         const unsigned lines = (m_surface_lines < KCGD_HEIGHT) ? m_surface_lines : KCGD_HEIGHT;
         const unsigned step = (lines == KCGD_HEIGHT) ? 1 : 2;
         for (unsigned y = 0; y < lines; y++)
@@ -903,7 +921,8 @@ void KCGDDisplay::render_all(MAYBE_UNUSED bool force_render)
     was_updated = true;
 }
 
-// Строка растра row (0-479) в p: 100 слов по 8 точек
+// Draw raster line row (0-479) into p. Each of the 100 words gives eight
+// output pixels, either eight 2-bit pixels or four doubled 4-bit pixels.
 void KCGDDisplay::draw_row(uint32_t * p, unsigned row, const uint32_t * pal) const
 {
     unsigned a = line_address(row);
@@ -921,7 +940,7 @@ void KCGDDisplay::draw_row(uint32_t * p, unsigned row, const uint32_t * pal) con
     }
 }
 
-// Точка x строки растра, начинающейся со слова a: номер регистра палитры
+// Return the palette index at x on the raster line starting at word a.
 unsigned KCGDDisplay::pixel(unsigned a, unsigned x) const
 {
     const uint32_t w = m_kcgd->vram(a + x / 8);
@@ -929,12 +948,12 @@ unsigned KCGDDisplay::pixel(unsigned a, unsigned x) const
     return 5 * ((w >> (14 - 2 * (x % 8))) & 3);
 }
 
-// Экран текстом - то, что сценарий сравнивает вместо снимка. Знакоместо
-// 10 x 10 точек (80 знаков в строке, 4 знака на 5 слов), знак 8 x 10 с
-// font_column точки; узор сличается со шрифтом прошивки. Строка знаков - 10
-// соседних строк таблицы (каждая вторая строка растра), так что прокрутка
-// таблицей не мешает. Кириллица показывается латиницей того же кода КОИ-7.
-// Не найденное в шрифте - точка, пустое место - пробел
+// Scripts can compare the screen as text in place of a screenshot. Each row
+// has 80 cells of 10 x 10 pixels (four cells per five words). Match the 8 x 10
+// glyph starting at font_column against the firmware font. Use the line table
+// for all ten scan lines in a character row (every other raster line) so that
+// scrolling via the table preserves the text. A blank glyph gives a space
+// and an unknown glyph a dot.
 std::string KCGDDisplay::screen_text() const
 {
     load_font();
@@ -956,8 +975,8 @@ std::string KCGDDisplay::screen_text() const
             char c = ' ';
             if (!empty) {
                 c = '.';
-                // Сначала латиница (Н0); кириллица (Н1) - латиницей того же
-                // кода, как поле text у КСМ
+                // Try Latin (Н0) first. As in the КСМ text field, report
+                // Cyrillic (Н1) as the Latin character with the same КОИ-7 code.
                 for (unsigned ch = 041; ch < 0177 && c == '.'; ch++)
                     if (memcmp(&m_font[m_font_map[ch - 040] * 10], glyph, 10) == 0) c = (char)ch;
                 for (unsigned ch = 0100; ch < 0177 && c == '.'; ch++)
@@ -994,8 +1013,8 @@ bool KCGDDisplay::get_field(const std::string &field, unsigned int from, unsigne
     return GenericDisplay::get_field(field, from, to, out);
 }
 
-// Где рисовать - по развёртке KCGD; поверхность целиком перерисует поток
-// отрисовки
+// Resume at the restored KCGD scan position. The render thread handles
+// the full repaint.
 void KCGDDisplay::state_restored()
 {
     GenericDisplay::state_restored();

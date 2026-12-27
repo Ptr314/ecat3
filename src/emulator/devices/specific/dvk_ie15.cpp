@@ -10,15 +10,15 @@
 
 #define CALLBACK_RXD    1
 
-// Развёртка в тактах МПУ
-#define IE15_LINE_TICKS     200     // 1000 точек
-#define IE15_HBLANK_TICKS   40      // 200 точек гашения в начале линии
+// Raster timing in МПУ clock ticks
+#define IE15_LINE_TICKS     200     // 1,000 dots per scan line
+#define IE15_HBLANK_TICKS   40      // 200 blanked dots at the start of each line
 #define IE15_TOTAL_LINES    (28 * 11)
 #define IE15_FIRST_LINE     (2 * 11)
 
 #define IE15_TRUE           0x80
 
-//--------------------------- Клавиатура 15ВВВ ------------------------------//
+//--------------------------- 15ВВВ keyboard --------------------------------//
 
 static const char * const IE15_SWITCHES[] = {"key_dup", "key_lin", "key_red", "key_pch", "key_sdv"};
 
@@ -30,14 +30,14 @@ emulator::Result IE15Keyboard::load_config(SystemData *sd)
 {
     emulator::Result res = MapKeyboard::load_config(sd);
     if (!res) return res;
-    // Переключатели в таблице клавиш не описаны: она общая с Иришей, где
-    // они никуда не подключены
+    // The key table is shared with the Ириша, where the mode switches
+    // are unwired. Register them here as toggles with no key codes.
     for (size_t i = 0; i < sizeof(IE15_SWITCHES) / sizeof(IE15_SWITCHES[0]); i++)
         register_key_id(IE15_SWITCHES[i], KEY_ROLE_TOGGLE);
-    // РУС и ЛАТ в рабочем режиме (SA1 в 1-2) только шлют $0E и $0F, как
-    // клавиши основного поля, с автоповтором; регистр и лампу ведёт прошивка
-    // флагом 4. У Ириши те же клавиши переключают регистр сами, поэтому роли
-    // из общей таблицы здесь снимаются
+    // On the Ириша, РУС and ЛАТ switch alphabets directly. Remove those
+    // roles here. With SA1 in its normal position (1-2), the keys send
+    // $0E and $0F and repeat like other keys in the main block. Terminal
+    // firmware controls the alphabet and the ЛАТ lamp through flag 4.
     for (size_t i = 0; i < m_key_roles.size(); )
         if (m_key_roles[i].second == KEY_ROLE_RUS_ON || m_key_roles[i].second == KEY_ROLE_RUS_OFF
             || m_key_roles[i].second == KEY_ROLE_RUS_TOGGLE)
@@ -47,10 +47,11 @@ emulator::Result IE15Keyboard::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Переключатели и регистры - на терминале, не в ДВК: тёплый сброс машины их не
-// трогает. Регистр РУС/ЛАТ не трогает и холодный: его ставит прошивка (флаг 4,
-// IE15IO::reset()). При включении питания терминал на линии, в дуплексе и с
-// нажатым РЕД (без него управляющие коды не исполняются, а пишутся на экран)
+// A warm reset of the ДВК leaves the terminal's switches, case latch and
+// alphabet alone. Even on a cold reset the keyboard leaves РУС/ЛАТ to
+// IE15IO::reset() and firmware flag 4. The terminal powers up online,
+// in full duplex, with РЕД down. Releasing РЕД makes the firmware store
+// control codes for display instead of acting on them.
 void IE15Keyboard::reset(bool cool)
 {
     const bool rus = rus_mode;
@@ -78,10 +79,11 @@ void IE15Keyboard::send_key(unsigned int value, bool alt)
     if (m_terminal != nullptr) m_terminal->key_press(m_token, (uint8_t)(value & 0x7F), m_dk);
 }
 
-// Линия ДК: блок курсора (столбцы Y22-Y24 матрицы) и цифровой блок (Y14-Y16),
-// MAME ie15_kbd.cpp. По ней прошивка в режиме VT52 отдаёт стрелки как ESC
-// A/B/C/D, 026/002/022 - как ESC P/Q/R, цифры блока - кодами дополнительной
-// клавиатуры
+// The cursor block (matrix columns Y22-Y24) and numeric keypad (Y14-Y16)
+// assert ДК (MAME ie15_kbd.cpp). In VT52 mode the firmware uses ДК to send
+// the arrows as ESC A/B/C/D and octal 026/002/022 as ESC P/Q/R. Keypad
+// digits use application sequences after ESC = and plain digit codes
+// after ESC >.
 static bool is_dk_id(const std::string &id)
 {
     static const char * const DK[] = {"key_begin", "key_up", "key_left", "key_home", "key_right", "key_del",
@@ -108,9 +110,9 @@ void IE15Keyboard::send_id(const std::string &id, bool press)
     m_dk = false;
 }
 
-// Переключатели режимов на клавишах хоста F6-F10. Кода у них нет, поэтому и
-// места в 15vvv.map (она переводит клавиши в коды); нажатие переключает,
-// как щелчок по рисунку, отпускание ничего не делает
+// F6-F10 operate the terminal's mode switches. These have no codes
+// to put in 15vvv.map. A press toggles the switch like a click on
+// the keyboard drawing. Releasing the key leaves the switch alone.
 static const char * host_switch(unsigned int key)
 {
     switch (key) {
@@ -123,8 +125,8 @@ static const char * host_switch(unsigned int key)
     }
 }
 
-// Backspace хоста - ЗБ ($177): общая с Иришей раскладка даёт ему $08, а RT-11
-// и мониторы ДВК стирают знак по DEL
+// Host Backspace acts as ЗБ (DEL, $7F, octal 177). The shared Ириша map
+// gives it $08, but RT-11 and the ДВК monitors erase a character on DEL.
 void IE15Keyboard::key_down(unsigned int key)
 {
     if (const char * sw = host_switch(key)) {
@@ -137,8 +139,8 @@ void IE15Keyboard::key_down(unsigned int key)
         note_id("key_bksp", true);
         return;
     }
-    // РУС/ЛАТ хоста - одна клавиша на две: та из них, что сменит регистр,
-    // каким его показывает прошивка; держится до отпускания
+    // The host has one РУС/ЛАТ key. Choose the key that changes the
+    // alphabet reported by the firmware and hold it until release.
     if (key == code_ruslat) {
         if (!m_caps_id.empty()) return;
         m_caps_id = rus_mode ? "key_lat" : "key_rus";
@@ -174,7 +176,7 @@ void IE15Keyboard::key_up(unsigned int key)
     if (m_terminal != nullptr) m_terminal->key_release("h" + std::to_string(key));
 }
 
-// Порядок - как у IE15_SWITCHES, разряды SW_*
+// Each index in IE15_SWITCHES matches the bit position of its SW_* mask.
 void IE15Keyboard::toggles_changed()
 {
     unsigned v = 0;
@@ -201,8 +203,8 @@ std::vector<Keyboard::Indicator> IE15Keyboard::indicators() const
     return r;
 }
 
-// В 4.4.0 РЕД был наоборот: выключенный значил нормальную работу. Снимок без
-// red_on оттуда, его РЕД переворачивается
+// Version 4.4.0 used the opposite РЕД polarity (off for normal operation).
+// Use the absence of red_on to identify those snapshots and invert РЕД.
 void IE15Keyboard::save_state(StateWriter &w)
 {
     MapKeyboard::save_state(w);
@@ -223,7 +225,7 @@ ComputerDevice * create_ie15_keyboard(InterfaceManager *im, EmulatorConfigDevice
     return new IE15Keyboard(im, cd);
 }
 
-//--------------------------- Изображение -----------------------------------//
+//--------------------------- Display ---------------------------------------//
 
 IE15Display::IE15Display(InterfaceManager *im, EmulatorConfigDevice *cd):
     GenericDisplay(im, cd)
@@ -244,7 +246,7 @@ emulator::Result IE15Display::load_config(SystemData *sd)
             "{IE15Display|" + std::string(QT_TRANSLATE_NOOP("IE15Display", "Character generator device is expected")) + "} " + name);
     m_font.assign(2048, 0);
 
-    // Цвет люминофора, $RRGGBB
+    // Phosphor color in $RRGGBB format
     const unsigned int color = read_confg_value(cd, "color", false, (unsigned int)0x33FF66);
     m_palette[1][0] = (color >> 16) & 0xFF;
     m_palette[1][1] = (color >> 8) & 0xFF;
@@ -252,8 +254,8 @@ emulator::Result IE15Display::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Знакогенератор копируется при сбросе: ПЗУ, объявленное после изображения, к
-// load_config своего образа ещё не прочло
+// Copy the character generator on reset. A ROM declared after the
+// display has yet to load its image when the display runs load_config().
 void IE15Display::reset(bool cold)
 {
     GenericDisplay::reset(cold);
@@ -288,8 +290,8 @@ void IE15Display::draw_line(unsigned y, unsigned line, const uint16_t * cells, u
     if (!has_valid_renderer() || render_pixels == nullptr || m_vram == nullptr) return;
     if ((int)(WIDTH * 4) > line_bytes || y >= HEIGHT) return;
 
-    // Луч нарисовал линию: render_all() кадр больше не стирает (иначе под
-    // -j 8 снимок выходил чёрным)
+    // Once the beam has drawn a line, keep render_all() from clearing
+    // the frame. Otherwise screenshots could come out black under -j 8.
     screen_valid = true;
 
     uint32_t * p = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(render_pixels) + y * line_bytes);
@@ -297,9 +299,10 @@ void IE15Display::draw_line(unsigned y, unsigned line, const uint16_t * cells, u
     for (unsigned x = 0; x < 80; x++) {
         const uint16_t cell = cells[x];
         unsigned chr = cell & 0xFF;
-        // Служебный знак - разряды 5 и 6 кода нули (ГС, D21): знакогенератор
-        // получает ещё и разряд 6, то есть большую латинскую букву, и знак
-        // мигает - или не виден вовсе
+        // On the ГС board, D21 detects control codes when bits 5 and 6
+        // are both clear. Set bit 6 for the character generator (uppercase
+        // Latin for $01-$1A). CELL_CTRL makes these glyphs visible only
+        // during the active blink phase.
         const bool ctrl = (chr & 0x60) == 0;
         if (ctrl) chr |= 0x40;
         if (cell & CELL_FL7) chr = (chr & 0x7F) | ((chr & 0x20) << 2);
@@ -317,7 +320,7 @@ void IE15Display::end_frame()
     frame_complete();
 }
 
-// Только поверхность, на которой луч ещё не рисовал
+// Clear the surface only if the beam has yet to draw on it.
 void IE15Display::render_all(MAYBE_UNUSED bool force_render)
 {
     if (!screen_valid && render_pixels != nullptr) {
@@ -341,7 +344,7 @@ std::vector<DeviceFieldInfo> IE15Display::get_device_fields()
 bool IE15Display::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
     if (field == "text" || field == "status") {
-        // Кириллица знакогенератора, КОИ-8: строчные с 300, заглавные с 340
+        // КОИ-8 Cyrillic glyphs start at octal 300 (lowercase) and 340 (uppercase).
         static const char * const CYR[64] = {
             "ю","а","б","ц","д","е","ф","г","х","и","й","к","л","м","н","о",
             "п","я","р","с","т","у","ж","в","ь","ы","з","ш","э","щ","ч","ъ",
@@ -353,13 +356,15 @@ bool IE15Display::get_field(const std::string &field, unsigned int from, unsigne
         const unsigned last = (field == "status") ? 1 : ROWS;
         for (unsigned r = first; r < last; r++) {
             std::string s;
+            // Read live VRAM at the row start sampled by the beam.
+            // A read through port 00 would change the address and latch.
             if (m_row_addr[r] != _FFFF && m_vram != nullptr)
                 for (unsigned x = 0; x < 80; x++) {
                     uint8_t g = m_vram[(m_row_addr[r] + x) & 0xFFF];
                     if ((g & 0x60) == 0) { s += '.'; continue; }
                     if (m_fl7) g = (uint8_t)((g & 0x7F) | ((g & 0x20) << 2));
-                    // Во втором наборе (SO) прошивка хранит коды с разрядом 7:
-                    // 240-277 знакогенератора повторяют 040-077
+                    // In the second set (SO), firmware stores codes with bit 7 set.
+                    // Glyphs 240-277 duplicate 040-077 in the ROM (octal).
                     if (g >= 0xC0) s += CYR[g - 0xC0];
                     else if ((g & 0x7F) >= 0x20 && (g & 0x7F) < 0x40) s += (char)(g & 0x7F);
                     else if (g >= 0x20 && g < 0x7F) s += (char)g;
@@ -373,7 +378,8 @@ bool IE15Display::get_field(const std::string &field, unsigned int from, unsigne
     return GenericDisplay::get_field(field, from, to, out);
 }
 
-// Откуда показана каждая строка - для полей text и status до первого кадра
+// Keep row addresses and the last ФЛ7 sample so text and status work
+// before the beam completes the first frame after a restore.
 void IE15Display::save_state(StateWriter &w)
 {
     GenericDisplay::save_state(w);
@@ -395,7 +401,7 @@ ComputerDevice * create_ie15_display(InterfaceManager *im, EmulatorConfigDevice 
     return new IE15Display(im, cd);
 }
 
-//--------------------------- Блок логики -----------------------------------//
+//--------------------------- Terminal logic --------------------------------//
 
 IE15IO::IE15IO(InterfaceManager *im, EmulatorConfigDevice *cd):
       AddressableDevice(im, cd)
@@ -419,6 +425,8 @@ emulator::Result IE15IO::load_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{IE15IO|" + std::string(QT_TRANSLATE_NOOP("IE15IO", "Display of type ie15-display is expected")) + "} " + name);
 
+    // Direct access assumes plain writable RAM without callbacks.
+    // load_config() checks only for a Memory device of at least 4 KiB.
     m_vram_dev = dynamic_cast<Memory*>(im->dm->get_device_by_name(cd->get_parameter("vram").value, false));
     if (m_vram_dev == nullptr || m_vram_dev->get_size() < 0x1000)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
@@ -435,9 +443,15 @@ emulator::Result IE15IO::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Терминал - отдельный блок: тёплый сброс ЭВМ до него не доходит
+// The terminal is a separate unit. A warm reset of the computer
+// leaves it running.
 void IE15IO::reset(bool cold)
 {
+    // The ДВК-1 and ДВК-2 each give the terminal 4 KiB of private RAM.
+    // IE15IO handles the address and write latch. Borrow the buffer
+    // after configuration to avoid a virtual call for every cell
+    // (up to 80 x 275 per frame at 50 Hz). RAM owns the bytes and
+    // restores them in place. Refresh both pointers even on warm reset.
     m_vram = m_vram_dev->get_buffer();
     m_display->set_vram(m_vram);
     if (!cold) return;
@@ -475,7 +489,8 @@ void IE15IO::reset(bool cold)
     m_events_waiting.store(0, std::memory_order_release);
 }
 
-// Время символа: 10 посылок; скорость 9600 >> код (делитель на ГС, ТО 6.1.3)
+// Each character takes ten bit periods. The ГС divider sets
+// the baud rate to 9600 >> m_speed (ТО 6.1.3).
 uint64_t IE15IO::char_ticks() const
 {
     const uint64_t t = (uint64_t)m_system_clock * 10 / (9600u >> (m_speed & 7));
@@ -502,7 +517,7 @@ void IE15IO::key_press(const std::string &token, uint8_t c, bool dk)
     m_events_waiting.store((unsigned)m_key_events.size(), std::memory_order_release);
 }
 
-// Отпускание клавиши без кода (Shift, переключатель) ничего не находит
+// A key with no code (Shift or a switch) has no matching entry in m_held.
 void IE15IO::key_release(const std::string &token)
 {
     compat_lock_guard lock(m_key_mutex);
@@ -526,7 +541,7 @@ void IE15IO::key_events()
         if (!e.press) {
             if (i < m_held.size()) m_held[i].released = true;
         } else if (i < m_held.size() && !e.token.empty()) {
-            // Та же клавиша ещё нажата: другой код - тот же контакт матрицы
+            // A new code can come from the same closed matrix contact.
             m_held[i].code = e.code;
             m_held[i].dk = e.dk;
         } else {
@@ -537,8 +552,8 @@ void IE15IO::key_events()
     m_keys_held.store((unsigned)m_held.size(), std::memory_order_relaxed);
 }
 
-// Счётчик клавиатуры остановился на первой нажатой: её код, флаг, автоповтор
-// через секунду
+// The matrix counter has stopped on the first held key. Latch its
+// code and ДК bit, set ready and arm the first repeat for one second later.
 void IE15IO::strobe_first()
 {
     m_kb_code = m_held[0].code;
@@ -551,7 +566,8 @@ void IE15IO::strobe_first()
 
 void IE15IO::keyboard(unsigned int counter)
 {
-    // 40 мс; деление - раз на частоту, а не на каждом такте с нажатой клавишей
+    // Recompute the 40 ms minimum hold only when the clock rate changes.
+    // This saves a division on each tick while a key is down.
     if (m_min_hold_clock != m_system_clock) {
         m_min_hold_clock = m_system_clock;
         m_min_hold = m_system_clock / 25;
@@ -568,10 +584,10 @@ void IE15IO::keyboard(unsigned int counter)
             m_keys_held.store((unsigned)m_held.size(), std::memory_order_relaxed);
         } else i++;
     }
-    // Клавиша отпущена: флаг снят, счётчик снова идёт по матрице (64 позиции
-    // на 10 кГц) и следующую нажатую находит не сразу. Без этой паузы клавиша,
-    // нажатая в тот же миг, когда отпущена прошлая, при выключенном автоповторе
-    // пропадала бы: прошивка не успела бы увидеть флаг снятым
+    // Releasing the selected key clears ready. Allow a full matrix
+    // scan (64 positions at 10 kHz) before selecting another key.
+    // With repeat disabled, the firmware must see ready clear or it
+    // will miss a key pressed just as the previous one is released.
     if (first_gone) {
         m_kb_ready = false;
         m_kb_on = false;
@@ -594,7 +610,7 @@ void IE15IO::interface_callback(unsigned int callback_id, unsigned int new_value
     if (callback_id == CALLBACK_RXD) receive((uint8_t)(new_value & 0xFF));
 }
 
-// Линия растра m_line: кончилось её строчное гашение
+// Horizontal blanking has just ended on scan line m_line.
 void IE15IO::begin_line()
 {
     const unsigned L = m_line;
@@ -606,12 +622,12 @@ void IE15IO::begin_line()
     m_cells_on = m_cells_off = false;
 }
 
-// Конец линии: луч прошёл её всю
+// Finish sampling the cells at the end of the scan line.
 void IE15IO::end_line()
 {
     render_to(80);
     m_line_on = false;
-    // Межстрочье тёмное и так, снег виден только на линиях знака
+    // Count snow on glyph lines only (0-7). The gap can show only the cursor.
     if (m_cells_on && m_cells_off && (m_line - IE15_FIRST_LINE) % IE15Display::CELL_H < 8) m_snow++;
     const unsigned y = m_line - IE15_FIRST_LINE;
     m_display->draw_line(y, y % IE15Display::CELL_H, m_cells, m_row_start);
@@ -621,27 +637,27 @@ void IE15IO::end_line()
     }
 }
 
-// Знакоместа до x_end - при нынешних флагах и адресе
+// Sample cells up to but excluding x_end with the current flags and address.
 void IE15IO::render_to(unsigned int x_end)
 {
     if (m_draw_x >= x_end) return;
     const unsigned y = m_line - IE15_FIRST_LINE;
     const bool blink = (m_frame % 10) > 4;
-    // Линии 8-10 - межстрочье: там виден только маркер (флаг 1), мигающий.
-    // Служебная строка гаснет флагом 3
+    // Only the blinking cursor (flag 1) can appear in the gap between
+    // rows (lines 8-10). Flag 3 blanks the entire status row.
     uint16_t attr = 0;
     if (!(y < IE15Display::CELL_H && m_status_off) && (y % IE15Display::CELL_H < 8 || (m_cursor && !blink)))
         attr |= IE15Display::CELL_SHOW;
-    // РЕД отжат - управляющие коды не исполнены, а записаны в ЗУ: они мигают.
-    // При нажатом не видны, в том числе метки служебной строки (MAME
-    // показывает их при включённом RED и погашенной служебной строке). Мигают
-    // они в фазе с маркером: в ГС обоих гасит одна и та же фаза 5 Гц (yursav,
-    // zx-pk.ru, тема 20744)
+    // With РЕД released, the firmware stores control codes in VRAM
+    // for display as blinking glyphs. Pressing РЕД hides them, including
+    // the status row markers. MAME shows them with RED on and the status
+    // row blanked. The ГС uses the same 5 Hz phase to blank both the
+    // control glyphs and the cursor (yursav, zx-pk.ru thread 20744).
     if (m_keyboard != nullptr && !m_keyboard->switch_on(IE15Keyboard::SW_RED) && !blink)
         attr |= IE15Display::CELL_CTRL;
     if (m_fl7) attr |= IE15Display::CELL_FL7;
     for (; m_draw_x < x_end; m_draw_x++) {
-        // Без показа счётчик стоит, знакоместо тёмное
+        // With РИН clear the cell stays dark and the counter holds.
         if (!m_video) {
             m_cells[m_draw_x] = 0;
             m_cells_off = true;
@@ -654,7 +670,8 @@ void IE15IO::render_to(unsigned int x_end)
     }
 }
 
-// Луч - до нынешнего такта: знакоместо x берётся на такте 40 + 2x
+// Cell x is fetched at tick 40 + 2x. Process only cells fetched before
+// the current tick so a port access can still affect the next fetch.
 void IE15IO::video_sync()
 {
     if (!m_line_on || m_pos <= IE15_HBLANK_TICKS) return;
@@ -668,7 +685,7 @@ void IE15IO::clock(unsigned int counter)
     if (!m_held.empty() || m_scan_left != 0) keyboard(counter);
 
     if (m_beep_left != 0) {
-        // 2400 Гц: полупериод - 1/4800 секунды
+        // At 2400 Hz each half-cycle lasts 1/4800 second.
         m_beep_phase += (uint64_t)counter * 4800;
         while (m_beep_phase >= m_system_clock) {
             m_beep_phase -= m_system_clock;
@@ -722,8 +739,8 @@ unsigned int IE15IO::read_flag(unsigned int n)
         case 0: return m_pos < IE15_HBLANK_TICKS;
         case 1: return m_marker;
         case 2: return m_line >= IE15_FIRST_LINE && m_line < IE15_FIRST_LINE + IE15Display::HEIGHT;
-        // Вход флага 3 - выход ФЛ7: прошивка смотрит, стоит ли он, прежде чем
-        // поставить или снять
+        // Flag input 3 reads back ФЛ7. The firmware tests it before
+        // setting or clearing flag 7.
         case 3: return m_fl7;
         case 4: return m_lat;
         default: return 0;
@@ -770,7 +787,7 @@ unsigned int IE15IO::get_value(unsigned int address)
     }
 }
 
-// Без побочных действий: ЗУ и приёмник не сдвигаются
+// Debugger reads leave the VRAM counter, write latch and receiver intact.
 unsigned int IE15IO::get_direct(unsigned int address)
 {
     const bool kbd = m_keyboard != nullptr;
@@ -795,7 +812,8 @@ void IE15IO::set_value(unsigned int address, unsigned int value, MAYBE_UNUSED bo
     if (address <= 005) video_sync();
     switch (address) {
         case 000:
-            // Обращение к ЗУ - две команды; пишет вторая
+            // Only the second OTA 00 of a pair stores its byte and advances
+            // the counter. A port 00 read cancels an incomplete pair.
             m_latch = !m_latch;
             if (!m_latch) {
                 m_vram[m_ptr] = (uint8_t)value;
@@ -924,7 +942,8 @@ emulator::Result IE15IO::load_state(const StateReader &r)
     if (m_line >= IE15_TOTAL_LINES) m_line = 0;
     r.b("line_drawn", m_line_drawn);
     r.b("marker", m_marker);
-    // Снимок без линии по знакоместам: эта линия пропадает
+    // Older snapshots lack the cells for the line in progress.
+    // Skip the rest of that line if line_on is absent.
     m_line_on = false;
     r.b("line_on", m_line_on);
     r.u("draw_x", m_draw_x);
@@ -932,6 +951,8 @@ emulator::Result IE15IO::load_state(const StateReader &r)
     r.u("row_start", m_row_start);
     r.array("cells", m_cells, 80);
     r.u("frame", m_frame);
+    // The snapshot saves the snow count but omits m_cells_on and
+    // m_cells_off. Restoring mid-line can miss that line in the count.
     r.u("snow", m_snow);
     r.u("rx_char", m_rx_char);
     r.b("rx_full", m_rx_full);
@@ -952,8 +973,8 @@ emulator::Result IE15IO::load_state(const StateReader &r)
     r.b("beep_level", m_beep_level);
     r.u("kb_code", m_kb_code);
     r.b("kb_dk", m_kb_dk);
-    // Нажатые клавиши - ввод хоста, в снимок не входят: после загрузки ни одна
-    // не нажата, и флаг готовности снят, как его сняло бы отпускание
+    // Held keys are host input and stay out of snapshots. Keep the
+    // latched code and ДК bit but clear ready as on a key release.
     m_kb_ready = m_kb_on = false;
     m_scan_left = 0;
     m_held.clear();

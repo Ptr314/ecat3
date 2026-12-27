@@ -8,14 +8,15 @@
 #include "uknc_hdd.h"
 #include "emulator/utils.h"
 #include "dsk_tools/core.h"
-//Часть помощников dsk_tools объявлена в его внутреннем заголовке, и звать
-//его надо по полному пути: короткий "utils.h" из dsk_tools.h у MSVC попадает
-//в emulator/utils.h - он ищет кавычечный include и по цепочке включающих
+// get_file_ext() lives in the internal dsk_tools header. Use an explicit
+// path, as dsk_tools/core.h now does. MSVC searches the directories of
+// including files too, so a bare "utils.h" in dsk_tools.h used to pick up
+// emulator/utils.h.
 #include "libs/dsk_tools/src/utils.h"
 
 #define SECTOR_SIZE         512
 
-// Регистры накопителя, номер - разряды 1-3 адреса в обратном коде
+// Inverted address bits 1-3 select the drive register.
 #define REG_DATA            0
 #define REG_ERROR           1
 #define REG_SECTOR_COUNT    2
@@ -42,22 +43,22 @@
 #define ERR_NONE            0x00
 #define ERR_BAD_SECTOR      0x80
 
-// Отложенные события
+// Pending drive events
 #define EVT_NONE            0
 #define EVT_RESET_DONE      1
 #define EVT_READ_DONE       2
 #define EVT_WRITE_DONE      3
 
-// Разряд 6 регистра головки выбирает линейную адресацию вместо
-// цилиндр-головка-сектор, разряды 4 и ниже - накопитель и головку
+// Bit 6 of the drive/head register selects LBA when set and CHS when clear.
+// Bit 4 selects the drive and bits 0-3 hold the head number in CHS mode.
 #define HEAD_LBA            0x40
 #define HEAD_MASK           0x0F
 
-// Сколько накопитель тратит на сектор и на поиск дорожки, мкс. У винчестера
-// тех лет оборот 16,7 мс и 63 сектора на дорожке - это около 265 мкс на
-// сектор, здесь круглые 256; поиск дорожки - 1 мс. UKNCBTL держит гораздо большие выдержки
-// (256 тактов кадра по 4 мкс на сектор), и драйверы с коротким собственным
-// ожиданием разряда «буфер готов» на них не укладываются
+// Default sector and seek times in microseconds. A typical drive of the time
+// took 16.7 ms per revolution. At 63 sectors per track that works out to about
+// 265 us per sector. Allow 256 us per sector and 1 ms per seek. UKNCBTL waits
+// 256 frame ticks of 4 us each per sector. Some drivers time out polling the
+// buffer ready bit during that longer delay.
 #define DEFAULT_SECTOR_US   256
 #define DEFAULT_SEEK_US     1000
 
@@ -68,7 +69,7 @@ UKNCHDD::UKNCHDD(InterfaceManager *im, EmulatorConfigDevice *cd):
     m_clocked = true;
     can_read = true;
     can_write = true;
-    addresable_size = 020000;   // верхняя половина окна кассеты, 110000-117777
+    addresable_size = 020000;   // Upper half of the ROM cartridge window (110000-117777)
     memset(m_buffer, 0, sizeof(m_buffer));
     memset(m_passport, 0, sizeof(m_passport));
 }
@@ -78,12 +79,13 @@ UKNCHDD::~UKNCHDD()
     unload();
 }
 
-//--------------------------- Образ винчестера ------------------------------//
+//--------------------------- Hard disk image -------------------------------//
 
 emulator::Result UKNCHDD::load_image(const std::string &file_name)
 {
-    // Образ открывается на чтение и запись - машина пишет прямо в него, как
-    // настоящая в свой диск. Неудача оставляет гнездо пустым
+    // Guest writes normally go straight to the image file. HddImage tries
+    // read/write access first and falls back to read-only. Eject the old
+    // image first so that a failed load leaves the slot empty.
     unload();
 
     std::string error;
@@ -107,9 +109,9 @@ emulator::Result UKNCHDD::load_image(const std::string &file_name)
     bool inverted = false;
     const uint16_t * w = (const uint16_t *)first;
 
-    // *.hdi: первые 512 байт - паспорт накопителя (IDENTIFY), сектора - после
-    // него. Геометрия паспорта - слова 1 (цилиндры), 3 (головки) и 6 (секторы),
-    // как читает такие образы bkemu
+    // The first 512 bytes of an HDI file hold the IDENTIFY block. Sector 0
+    // follows it. As in bkemu, words 1, 3 and 6 give the cylinder count,
+    // head count and sectors per track.
     uint64_t base = 0;
     unsigned int hdi_cylinders = 0, hdi_heads = 0, hdi_sectors = 0;
     {
@@ -123,10 +125,10 @@ emulator::Result UKNCHDD::load_image(const std::string &file_name)
     }
 
     if (m_bk) {
-        // Винчестер СМК БК: геометрия - из таблицы разделов в блоке 7, а без
-        // нее - 16 головок по 63 сектора, как у bkemu. Образ хранит то, что
-        // лежит на накопителе, и машина через свою магистраль видит его в
-        // обратном коде
+        // On the БК СМК-512, use the partition table in block 7, then the
+        // .hdi geometry if available, then bkemu's default of 16 heads and
+        // 63 sectors per track. The image holds the bytes as stored on the
+        // drive, so the CPU sees their bitwise complement on the 1801 bus.
         inverted = true;
         if (!altpro_geometry(size, table_cylinders, heads, sectors, base)) {
             if (hdi_sectors != 0 && hdi_heads != 0 && hdi_cylinders != 0) {
@@ -139,8 +141,9 @@ emulator::Result UKNCHDD::load_image(const std::string &file_name)
             }
         }
     } else {
-        // Разметку программы кладут в сектор 0 диска, а у *.hdi он лежит за
-        // паспортом. Обрезанный *.hdi может кончаться и раньше него
+        // УК-НЦ utilities record the disk layout in sector 0, which follows
+        // the IDENTIFY block in .hdi files. A trimmed file may end before
+        // the whole sector is available.
         uint8_t boot[SECTOR_SIZE];
         bool marked = true;
         if (base == 0) memcpy(boot, first, SECTOR_SIZE);
@@ -148,19 +151,19 @@ emulator::Result UKNCHDD::load_image(const std::string &file_name)
         const uint16_t * b = (const uint16_t *)boot;
 
         if (!marked) {
-            // Разметки нет - геометрия будет из паспорта
+            // If sector 0 cannot be read, fall back to the .hdi geometry below.
         } else if ((b[0] == 0x54A9 && b[1] == 0xFFEF && b[2] == 0xFEFF)
             || (b[0] == 0xAB56 && b[1] == 0x0010 && b[2] == 0x0100)) {
-            // Разметка HD: число секторов и их общее число на цилиндр лежат
-            // словами, обратный код узнаётся по заголовку
+            // HD stores sectors per track and per cylinder in words 4 and 5.
+            // The signature tells us whether the bits are inverted.
             inverted = (b[0] == 0xAB56);
             uint16_t nsec = b[4], ncyl = b[5];
             if (inverted) { nsec = ~nsec; ncyl = ~ncyl; }
             sectors = nsec;
             if (sectors != 0) heads = (ncyl / sectors) & 0xFF;
         } else {
-            // Разметка WD и ID: первый байт - секторы, второй - головки.
-            // Образ в обратном коде узнаётся по пустому месту в конце сектора
+            // WD and ID store sectors per track in byte 0 and heads in byte 1.
+            // All ones in the unused bytes at 0x1F0-0x1FB indicate inversion.
             uint8_t test = 0xFF;
             for (int i = 0x1F0; i <= 0x1FB; i++) test &= boot[i];
             inverted = (test == 0xFF);
@@ -168,10 +171,11 @@ emulator::Result UKNCHDD::load_image(const std::string &file_name)
             heads   = inverted? (uint8_t)~boot[1] : boot[1];
         }
 
-        // Разметка главнее паспорта *.hdi, как таблица разделов у БК: по ней
-        // адресует драйвер диска. Паспорт дает геометрию неразмеченному диску,
-        // а размеченному так же - число цилиндров: обрезанный образ короче
-        // накопителя, и по длине файла их вышло бы меньше
+        // As with the БК partition table, the disk layout takes precedence
+        // because the driver uses it for addressing. Use the .hdi geometry
+        // if the disk has no layout. If heads and sectors per track agree,
+        // take the cylinder count from the header too. The file length would
+        // underestimate it on a trimmed image.
         if (hdi_sectors != 0 && hdi_heads != 0 && hdi_cylinders != 0) {
             if (sectors == 0 || heads == 0) {
                 sectors = hdi_sectors;
@@ -201,9 +205,9 @@ emulator::Result UKNCHDD::load_image(const std::string &file_name)
     m_heads = heads;
     m_cylinders = cylinders;
 
-    // Образ бывает обрезан по последнему занятому сектору (так раздают
-    // образы для bkemu): накопитель такой, как говорит геометрия, а сектора
-    // за концом файла - пустые, в обратном коде это единицы
+    // Images distributed for bkemu may end at the last used sector. Expose
+    // the full capacity given by the geometry. Missing bytes read as zeros
+    // in a plain image and as all ones in an inverted image.
     m_image.extend(base + (uint64_t)cylinders * heads * sectors * SECTOR_SIZE,
                    inverted ? 0xFF : 0x00);
 
@@ -212,10 +216,12 @@ emulator::Result UKNCHDD::load_image(const std::string &file_name)
     return emulator::Result::ok();
 }
 
-// Таблица разделов АльтПро: блок 7, слова в обратном коде идут от конца
-// блока вниз - цилиндры (776), головки (774), секторы (772), число логических
-// дисков в младшем байте 770, дальше по два слова на диск. Над ними лежит
-// контрольная сумма: она минус сумма всех слов таблицы дает 012701
+// The АльтПро partition table runs backwards from the end of block 7.
+// Its words are bitwise inverted. Octal byte offsets 776, 774 and 772
+// hold cylinders, heads and sectors per track. The low byte at 770 gives
+// the logical drive count, followed towards lower addresses by two words
+// per drive and the checksum. Subtracting all the table words from the
+// checksum must leave 012701 modulo 65536.
 bool UKNCHDD::altpro_geometry(uint64_t size, unsigned int &cylinders,
                               unsigned int &heads, unsigned int &sectors, uint64_t base)
 {
@@ -253,22 +259,21 @@ emulator::Result UKNCHDD::load_config(SystemData *sd)
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
 
-    files = cd->get_parameter("files", false).value;     // подпись окна выбора, как написана
+    files = cd->get_parameter("files", false).value;     // Verbatim file dialog filter
     m_bk = read_confg_value(cd, "board", false, std::string("uknc")) == "bk";
     m_image.set_write_protect(read_confg_value(cd, "write_protect", false, false));
     m_image.set_volatile(read_confg_value(cd, "volatile", false, false));
 
-    // Время в микросекундах: у машины оно своё у каждого накопителя, а
-    // драйверы ждут готовности со своими выдержками
+    // Each drive has its own timings in microseconds. Drivers also vary
+    // in how long they wait for the drive to become ready.
     m_sector_us = read_confg_value(cd, "sector_time", false, (unsigned int)DEFAULT_SECTOR_US);
     m_seek_us   = read_confg_value(cd, "seek_time",   false, (unsigned int)DEFAULT_SEEK_US);
 
-    // Образ винчестера - файл на сотни мегабайт, его не кладут рядом с
-    // машиной и не возят с эмулятором. Поэтому его отсутствие не ошибка:
-    // гнездо просто пустое, а образ вставляют командой load
-    // Как написано: read_confg_value() приводит строку к нижнему регистру, и
-    // образ с заглавными буквами в имени не находился там, где регистр
-    // в именах файлов важен (Linux, веб-версия)
+    // Hard disk images can take hundreds of megabytes and ship separately
+    // from the machine. A missing file leaves the slot empty so the user
+    // can attach an image later with the load command.
+    // Preserve the filename's case. read_confg_value() lowercases strings,
+    // which broke mixed-case paths on Linux and in the web build.
     const std::string image = str_trim(cd->get_parameter("image", false).value);
     if (!image.empty()) {
         const std::string file = find_file_location(sd, image);
@@ -281,7 +286,7 @@ emulator::Result UKNCHDD::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-//--------------------------- Обмен с образом -------------------------------//
+//--------------------------- Image I/O -------------------------------------//
 
 void UKNCHDD::invert_buffer()
 {
@@ -295,15 +300,15 @@ bool UKNCHDD::lba_mode() const
 
 uint64_t UKNCHDD::sector_offset() const
 {
-    // Линейная адресация: те же четыре регистра несут одно 28-разрядное
-    // число - разряды 0-7 в номере сектора, 8-23 в цилиндре, 24-27 в младшей
-    // тетраде регистра головки. Геометрия при этом ни при чём
+    // LBA packs one 28-bit address into four registers, independent of
+    // geometry. The sector number holds bits 0-7, the two cylinder bytes
+    // hold bits 8-23 and the low nibble of the head register holds bits 24-27.
     if (lba_mode())
         return m_data_offset + (uint64_t)(((uint32_t)(m_curheadreg & HEAD_MASK) << 24)
                           | ((m_curcylinder & 0xFFFF) << 8)
                           | (m_cursector & 0xFF)) * SECTOR_SIZE;
 
-    // Цилиндр-головка-сектор: сектора на дорожке нумеруются с единицы
+    // CHS sector numbers start at 1 on each track.
     const uint64_t sector = ((uint64_t)m_curcylinder * m_heads + m_curhead) * m_sectors
                           + (m_cursector > 0? m_cursector - 1 : 0);
     return m_data_offset + sector * SECTOR_SIZE;
@@ -323,7 +328,7 @@ bool UKNCHDD::write_sector()
     return true;
 }
 
-//--------------------------- Ход операции ----------------------------------//
+//--------------------------- Command execution -----------------------------//
 
 void UKNCHDD::schedule(unsigned int event, unsigned int us)
 {
@@ -350,8 +355,8 @@ void UKNCHDD::clock(unsigned int counter)
 {
     if (m_event == EVT_NONE || m_system_clock == 0) return;
 
-    // Такты домена в микросекунды: на 6,25 МГц микросекунда - это 6,25 такта,
-    // поэтому копится дробь
+    // Keep the fractional remainder when converting clock domain ticks
+    // to microseconds. At 6.25 MHz one microsecond spans 6.25 ticks.
     m_acc += (uint64_t)counter * 1000000ull;
     const uint64_t step = m_system_clock;
     while (m_acc >= step && m_timeout > 0) {
@@ -414,8 +419,8 @@ void UKNCHDD::write_sector_done()
 
 void UKNCHDD::next_sector()
 {
-    // В линейной адресации регистры после передачи показывают следующий
-    // адрес тем же числом, разложенным по тем же местам
+    // For a multi-sector LBA transfer, increment the address as a single
+    // number and split it back across the same registers.
     if (lba_mode()) {
         const uint32_t lba = (((uint32_t)(m_curheadreg & HEAD_MASK) << 24)
                               | ((m_curcylinder & 0xFFFF) << 8)
@@ -445,7 +450,7 @@ void UKNCHDD::continue_read()
 
     if (m_sectorcount > 0) {
         m_status |= ST_BUSY;
-        schedule(EVT_READ_DONE, m_sector_us);        // переход на следующий сектор
+        schedule(EVT_READ_DONE, m_sector_us);        // Advance to the next sector.
     }
 }
 
@@ -465,11 +470,11 @@ void UKNCHDD::handle_command(unsigned int command)
         case CMD_READ1:
             m_status |= ST_BUSY;
             m_status &= ~ST_BUFFER_READY;
-            schedule(EVT_READ_DONE, m_seek_us);      // поиск дорожки
+            schedule(EVT_READ_DONE, m_seek_us);      // Seek to the track.
             break;
 
         case CMD_SET_CONFIG:
-            // Программа разметки сама объявляет геометрию накопителя
+            // The formatting utility supplies the drive geometry.
             if (m_sectorcount != 0) m_sectors = m_sectorcount;
             m_heads = m_curhead + 1;
             break;
@@ -483,9 +488,8 @@ void UKNCHDD::handle_command(unsigned int command)
         case CMD_IDENTIFY:
             identify_drive();
             m_bufferoffset = 0;
-            // Паспорт - единственный буфер команды: прочитанный до конца, он
-            // не должен запускать чтение сектора, как запустил бы его остаток
-            // счетчика у READ
+            // IDENTIFY returns exactly one buffer. Clear any remaining READ
+            // count so draining this buffer cannot start a sector read.
             m_sectorcount = 0;
             m_status |= ST_BUFFER_READY | ST_SEEK_COMPLETE | ST_DRIVE_READY;
             m_status &= ~(ST_BUSY | ST_ERROR);
@@ -496,7 +500,7 @@ void UKNCHDD::handle_command(unsigned int command)
     }
 }
 
-// Строка в поле паспорта накопителя: байты в слове переставлены
+// IDENTIFY strings store the two bytes of each word in reverse order.
 static void swap_strncpy(uint8_t * dst, const char * src, int words)
 {
     int i;
@@ -504,14 +508,14 @@ static void swap_strncpy(uint8_t * dst, const char * src, int words)
     for (; i < words * 2; i++) dst[i ^ 1] = ' ';
 }
 
-// Паспорт из заголовка *.hdi с геометрией накопителя. Адрес цилиндр-головка-
-// сектор здесь переводится одной геометрией - той, что взята при загрузке (у
-// платы БК - из таблицы разделов) или задана командой 0x91, - и паспорт
-// называет ее: программа, которая адресует по нему, иначе попала бы в другие
-// сектора. У снятых с машины образов геометрия в заголовке та же, и паспорт
-// остается как был. Слова 54-58 правятся, только когда слово 53 объявляет их,
-// а 60-61 - когда в заголовке есть число секторов; контрольная сумма в слове
-// 255 (младший байт 0xA5) пересчитывается
+// Use the same CHS geometry in the .hdi IDENTIFY reply and in sector_offset().
+// Otherwise a program relying on the header would address the wrong sectors.
+// The active geometry comes from the image at load time (normally from the
+// partition table on the БК) or from command 0x91. A valid header from a real
+// drive with matching geometry stays unchanged.
+// Update words 54-58 only if bit 0 of word 53 marks them valid, and words
+// 60-61 only if the header supplies a sector count there. Recompute the
+// checksum in word 255 when its low byte carries the 0xA5 signature.
 void UKNCHDD::fit_passport_geometry()
 {
     const uint32_t total = (uint32_t)m_cylinders * m_heads * m_sectors;
@@ -546,19 +550,22 @@ void UKNCHDD::identify_drive()
         build_passport();
     }
 
-    // Паспорт отдаёт сам накопитель, через ту же магистраль, что и сектор, и
-    // процессор получает его в обратном коде при любом образе. Буфер хранит
-    // данные так, как они лежат в образе: у образа в обратном коде (у платы
-    // БК - всегда) это и есть вид накопителя, у прямого - перевёрнутый.
-    // Заголовок *.hdi всегда в виде накопителя. Загрузчик MKDOS 3.18 читает
-    // модель из 177756 через SWAB и COM: паспорт прямым кодом печатался после
-    // «HDD:» мусором, а байт 0214 из него переключал монитор БК0010 в режим
-    // расширенной памяти. UKNCBTL переворачивает паспорт всегда, и у образов
-    // в обратном коде он у него доходит до машины прямым кодом
+    // IDENTIFY travels over the same inverting bus as sector data. The CPU
+    // must see the complement of the drive's reply for every image format.
+    // The .hdi header holds the drive's bytes, but the transfer buffer
+    // follows the image format. Inverted images (including all БК images)
+    // already use the drive's representation. For plain images, invert the
+    // reply here to cancel the inversion in read_port() before bus transfer.
+    //
+    // The MKDOS 3.18 loader reads the model at 177756 using SWAB and COM.
+    // An uncomplemented reply printed garbage after "HDD:" and byte 0214
+    // switched the БК0010 monitor into extended memory mode. UKNCBTL always
+    // inverts the IDENTIFY block, so with inverted images its CPU receives
+    // the original drive bytes.
     if (!m_inverted) invert_buffer();
 }
 
-// Паспорт образа без заголовка: геометрия и модель эмулятора
+// For a headerless image, build IDENTIFY data from the geometry and emulator model.
 void UKNCHDD::build_passport()
 {
     const uint32_t total = (uint32_t)m_cylinders * m_heads * m_sectors;
@@ -566,25 +573,25 @@ void UKNCHDD::build_passport()
     memset(m_buffer, 0, SECTOR_SIZE);
 
     uint16_t * w = (uint16_t *)m_buffer;
-    w[0]  = 0x045A;                     // несъёмный накопитель
+    w[0]  = 0x045A;                     // Fixed disk
     w[1]  = (uint16_t)m_cylinders;
     w[3]  = (uint16_t)m_heads;
     w[6]  = (uint16_t)m_sectors;
-    swap_strncpy((uint8_t*)(w + 10), "0000000000", 10);     // заводской номер
-    swap_strncpy((uint8_t*)(w + 23), "1.0", 4);             // версия прошивки
-    swap_strncpy((uint8_t*)(w + 27), "eCat3 Hard Disk", 20);// модель
+    swap_strncpy((uint8_t*)(w + 10), "0000000000", 10);     // Serial number
+    swap_strncpy((uint8_t*)(w + 23), "1.0", 4);             // Firmware revision
+    swap_strncpy((uint8_t*)(w + 27), "eCat3 Hard Disk", 20);// Model
     w[47] = 0x8001;
     w[49] = 0x2F00;
     w[53] = 1;
     w[54] = (uint16_t)m_cylinders;
     w[55] = (uint16_t)m_heads;
     w[56] = (uint16_t)m_sectors;
-    memcpy(w + 57, &total, 4);          // ёмкость в текущей геометрии, секторов
+    memcpy(w + 57, &total, 4);          // Capacity in sectors at the current geometry
     memcpy(w + 60, &total, 4);
     memcpy(w + 100, &total, 4);
 }
 
-//--------------------------- Регистры накопителя ---------------------------//
+//--------------------------- Drive registers -------------------------------//
 
 unsigned int UKNCHDD::read_port(unsigned int reg, bool peek)
 {
@@ -605,7 +612,7 @@ unsigned int UKNCHDD::read_port(unsigned int reg, bool peek)
         case REG_CYLINDER_LSB:  return 0xFF00 | (m_curcylinder & 0xFF);
         case REG_CYLINDER_MSB:  return 0xFF00 | ((m_curcylinder >> 8) & 0xFF);
         case REG_HEAD_NUMBER:
-            // У платы БК в старшем байте - дополнительное состояние
+            // The БК board returns alternate status in the high byte.
             return (m_bk ? (m_status << 8) : 0xFF00) | (m_curheadreg & 0xFF);
         default:
             return (m_bk ? (drive_address() << 8) : 0xFF00) | m_status;
@@ -625,7 +632,7 @@ void UKNCHDD::set_port(unsigned int reg, unsigned int value)
             break;
         }
         case REG_ERROR:
-            // Запись предкомпенсации накопителю не нужна
+            // The drive ignores the write precompensation setting.
             break;
         case REG_SECTOR_COUNT:
             m_sectorcount = (value & 0xFF) == 0? 256 : (value & 0xFF);
@@ -649,17 +656,17 @@ void UKNCHDD::set_port(unsigned int reg, unsigned int value)
     }
 }
 
-//--------------------------- Обращения с шины ------------------------------//
+//--------------------------- Bus access ------------------------------------//
 
-// Разряды 1-3 адреса выбирают регистр в обратном коде: 110000 - состояние,
-// 110016 - данные
+// Inverted address bits 1-3 select the register. On the УК-НЦ, 110000
+// selects status/command and 110016 selects data.
 static inline unsigned int address_to_reg(unsigned int address)
 {
     return (~(address >> 1)) & 7;
 }
 
-// Регистр адреса накопителя (3F7 у IDE): выбранные головка и накопитель,
-// оба в обратном коде
+// The IDE drive address register (0x3F7) reports the selected head and
+// drive on active-low lines.
 unsigned int UKNCHDD::drive_address() const
 {
     const unsigned int drive = (m_curheadreg >> 4) & 1;
@@ -668,16 +675,18 @@ unsigned int UKNCHDD::drive_address() const
 
 unsigned int UKNCHDD::get_value_word(unsigned int address)
 {
-    // Пустое гнездо: на магистрали никто не отвечает, и линии стоят в нуле.
-    // У платы БК регистры отвечают и без накопителя, а линии данных ИДЕ
-    // стянуты к нулю (так и задумано в ИДЕ: занятым пустой канал не выглядит),
-    // что через инвертирующую магистраль читается единицами
+    // With an empty slot on the УК-НЦ, no drive responds and the lines
+    // stay low. The БК board still decodes the registers. IDE data lines
+    // are pulled low so an empty channel cannot appear busy. The inverting
+    // bus presents these lows to the CPU as all ones.
     if (!m_image.attached()) return m_bk ? 0xFFFF : 0;
-    // Магистраль 1801 несёт данные в обратном коде, и плата их не переворачивает
+    // The board passes the inverted data on the 1801 bus straight through.
     return (~read_port(address_to_reg(address))) & 0xFFFF;
 }
 
-// Отладчик и LOG видят слово буфера, не продвигаясь по нему
+// Byte reads via the debugger or LOG mapper.value leave the buffer position
+// unchanged. LOG mapper.value16 calls get_value_word() and consumes a word
+// from the data register, as in boot-uknc-hdd.ecat.
 unsigned UKNCHDD::get_direct(unsigned address)
 {
     if (!m_image.attached()) return m_bk ? 0xFF : 0;
@@ -693,18 +702,18 @@ void UKNCHDD::set_value_word(unsigned int address, unsigned int value, MAYBE_UNU
 
 unsigned int UKNCHDD::get_value(unsigned int address)
 {
-    // Байтовое чтение регистра данных забирает целое слово, как и у UKNCBTL:
-    // накопитель отдаёт буфер словами, половинки у него нет
+    // As in UKNCBTL, a CPU byte read of the data register consumes a
+    // whole word. The drive can only transfer complete words.
     const unsigned int w = get_value_word(address & ~1u);
     return (address & 1)? ((w >> 8) & 0xFF) : (w & 0xFF);
 }
 
 void UKNCHDD::set_value(unsigned int address, unsigned int value, bool force)
 {
-    // Байт становится словом со своей половины, как и в UKNCBTL: на шине
-    // 1801 обмен всё равно идёт словами, а половину выбирает разряд 0 адреса
-    // У платы БК байт по 177743 - регистр управления: сброс накопителя
-    // разрядом 2
+    // As in UKNCBTL, the 1801 bus transfers a word even for a byte write.
+    // Address bit 0 selects the half that carries the byte.
+    // On the БК board a byte write at 177743 targets the control register.
+    // Bit 2 resets the drive when asserted (low on the CPU side).
     if (m_bk && (address & 1) && address_to_reg(address & ~1u) == REG_HEAD_NUMBER) {
         if (m_image.attached() && ((~value) & 0x04)) reset(false);
         return;
@@ -713,12 +722,12 @@ void UKNCHDD::set_value(unsigned int address, unsigned int value, bool force)
     set_value_word(address & ~1u, w, force);
 }
 
-//--------------------------- Поля и команды --------------------------------//
+//--------------------------- Fields and commands ---------------------------//
 
 ConfigFields UKNCHDD::get_config_fields()
 {
-    //A link only: the image is written through as the machine works with it,
-    //and a copy unpacked from the configuration would lose every change
+    // Link to the image file. With write-through enabled, changes to a
+    // temporary copy extracted from the configuration would be lost.
     ConfigField f;
     f.name = "image";
     f.title = QT_TRANSLATE_NOOP("ConfigFields", "Hard disk image");
@@ -765,8 +774,7 @@ void UKNCHDD::save_state(StateWriter &w)
     w.n("heads", m_heads);
     w.n("sectors", m_sectors);
 
-    //The image with the written sectors already merged in: the file on disk
-    //never had those writes
+    // Save the live image including any sectors held only in memory.
     m_image.save_state(w, "image", name);
 }
 
@@ -813,8 +821,8 @@ emulator::Result UKNCHDD::load_state(const StateReader &r)
     r.u("curhead", m_curhead);
     r.u("curheadreg", m_curheadreg);
     r.u("bufferoffset", m_bufferoffset);
-    //Обмен идет словами, и смещение - индекс в буфере сектора: нечетное или
-    //лежащее за ним вывело бы memcpy за буфер
+    // Transfers use whole words. Align the restored byte offset and make
+    // sure both bytes fit in the sector buffer before memcpy uses it.
     m_bufferoffset &= ~1u;
     if (m_bufferoffset > SECTOR_SIZE - 2) m_bufferoffset = 0;
     r.hex("buffer", m_buffer, sizeof(m_buffer));
@@ -923,7 +931,7 @@ emulator::Result UKNCHDD::send_command(const std::string &command, const std::st
     }
 
     if (command == "volatile") {
-        // Выключение забывает записанное в память
+        // Turning volatile mode off discards the in-memory writes.
         m_image.set_volatile((p.empty() || p[0].empty()) ? !m_image.is_volatile()
                                                           : parse_numeric_value(p[0], 10) != 0);
         return emulator::Result::ok();

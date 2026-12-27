@@ -5,48 +5,53 @@
 
 #include "pdp11core.h"
 
-// К1801ВМ3 ближе всего к PDP-11/34 (так считают и авторы реконструкции
-// кристалла, github.com/1801BM1/cpu11, vm3): режимы ядра и пользователя со
-// своими указателями стека, приоритет 0-7 в разрядах 7-5 слова состояния,
-// диспетчер памяти KT11-D (по восемь пар PAR/PDR на режим) и 22-разрядный
-// адрес, как у F-11 (SR3, разряд 4). Регистры диспетчера и слово состояния
-// по адресу 177776 - внутри кристалла, на магистраль обращения к ним не идут.
+// The К1801ВМ3 most closely resembles the PDP-11/34, as the authors of
+// the chip reconstruction also observe (github.com/1801BM1/cpu11, vm3).
+// Kernel and user modes have separate stack pointers. PSW bits 7-5 hold
+// priority levels 0-7. The KT11-D MMU has eight PAR/PDR pairs per mode.
+// As on the F-11, SR3 bit 4 enables 22-bit addressing. The MMU registers
+// and the PSW at 177776 are on the chip, so accesses to them never reach
+// the external bus.
 //
-// Пультовый режим свой, не как у ВМ2. Вход - команда HALT в режиме ядра,
-// запрос по линии HALT или двойная ошибка: указатель стека пульта ставится
-// на 100000, туда уходят PSW и PC, и выполнение идёт с адреса 0. В пульте
-// адреса 000000-077777 - теневая память платы (вывод SEL, здесь разряд 22
-// физического адреса), 100000-137777 - через регистр HPAR (172512),
-// 140000-177777 - страница ввода-вывода. Прерывания в пульте замаскированы,
-// зависание магистрали берёт вектор 4 теневой памяти, ничего не кладя в стек.
-// Выход - RTI или RTT. Так это видно по тесту haltm.mac и по исходнику ядра
-// (hdl/vm3/vm3_wb.v реплики forth32: wb_adr[22] <= hmod & ~ba[15], parh_sel).
+// The ВМ3 enters console mode differently from the ВМ2. A kernel HALT,
+// a request on the HALT line or a double bus fault sets the console SP
+// to 100000, pushes PSW and PC and starts execution at 0. Addresses
+// 000000-077777 select the board's shadow memory via SEL (physical address
+// bit 22 here).
+// The HPAR window (register 172512) spans 100000-137777 and the I/O page
+// spans 140000-177777. Each range maps its 8 KiB window twice. Interrupts
+// are masked. A bus timeout takes vector 004 in shadow memory without
+// pushing a stack frame. RTI or RTT returns to the program. See haltm.mac
+// and hdl/vm3/vm3_wb.v in the forth32 replica (wb_adr[22] <= hmod & ~ba[15],
+// parh_sel).
 //
-// КМ1811ВМ1 (F-11, f11) отличается по ТО1 Э-85, приложение 3, и ТО2, раздел
-// 4.2.2. Теневой памяти, HPAR и режима обслуживания нет, SR3 читается нулями
-// вне своих разрядов, нечётный адрес слова не прерывает, разряды 8-11 PSW не
-// хранятся, двойная ошибка - новое прерывание через 4 со стеком в 0/2. Его
-// пульт - микропрограмма ODT на линии 177560; пока её нет, HALT в режиме ядра
-// и запрос на линии останова просто останавливают процессор. Вектор команды
-// JMP R - 4, как у ВМ3: приложение 3 называет 10, но автотест ПЗУ ждёт 4.
+// For the КМ1811ВМ1 (F-11, f11), see the Э-85 manuals, ТО1 appendix 3
+// and ТО2 section 4.2.2. The F-11 has no shadow memory, HPAR or maintenance
+// mode. Unused SR3 bits read as zero. Odd word addresses do not trap and
+// PSW bits 8-11 are discarded. A double bus fault while stacking a trap
+// frame takes vector 004 and saves PC at 0 and PSW at 2. The F-11 uses
+// ODT microcode on the serial line at 177560. Until ODT is emulated, a
+// kernel HALT or an external halt request simply stops the CPU. Appendix 3
+// lists vector 010 for JMP R. The ROM self-test expects 004, so the core
+// uses the same vector as on the ВМ3.
 
 namespace {
-    // Те же, что в pdp11core.cpp
+    // Keep these cycle counts in sync with pdp11core.cpp.
     const unsigned int C_ALU   = 1;
     const unsigned int C_RESET = 30;
 }
 
-#define VM3_IO      017760000u      // страница ввода-вывода 22-разрядного адреса
-#define VM3_SEL     020000000u      // теневая память пультового режима
+#define VM3_IO      017760000u      // base of the I/O page in the 22-bit address space
+#define VM3_SEL     020000000u      // SEL selects console shadow memory
 
-#define SR0_NR      0100000         // страница не загружена
-#define SR0_PL      0040000         // выход за длину страницы
-#define SR0_RO      0020000         // запись в страницу только для чтения
+#define SR0_NR      0100000         // nonresident page
+#define SR0_PL      0040000         // page length violation
+#define SR0_RO      0020000         // write to a read-only page
 #define SR0_ABORTS  (SR0_NR | SR0_PL | SR0_RO)
-#define SR0_WRITE   0160401         // что программа пишет в SR0: аварии, обслуживание, включение
-#define SR0_WRITE_F11 0160001       // у F-11 разряды 7-12 резервные
-#define PDR_WRITE   0077416         // длина, направление, доступ
-#define PDR_W       0000100         // в страницу писали
+#define SR0_WRITE   0160401         // writable SR0 bits for aborts, maintenance and MMU enable
+#define SR0_WRITE_F11 0160001       // the F-11 reserves bits 7-12
+#define PDR_WRITE   0077416         // page length, expansion direction and access control
+#define PDR_W       0000100         // page written
 
 void pdp11core::get_vm3(uint16_t * out) const
 {
@@ -68,8 +73,8 @@ void pdp11core::set_vm3(const uint16_t * in)
     m_hsp = in[n++];
 }
 
-// Виртуальный адрес в физический. probe - для отладчика: без аварий и без
-// отметки записи
+// Translate a virtual address to a physical address. Debugger probes
+// neither raise faults nor update SR0 or the page's write status.
 uint32_t pdp11core::vm3_translate(uint16_t va, bool write, bool probe)
 {
     if (context.halt_mode) {
@@ -78,7 +83,7 @@ uint32_t pdp11core::vm3_translate(uint16_t va, bool write, bool probe)
         return VM3_IO + (va & 017777);
     }
 
-    // Режим обслуживания переводит одни лишь обращения к приёмнику
+    // With the MMU off, maintenance mode relocates only destination data accesses.
     if ((m_sr0 & 1) == 0 && !((m_sr0 & 0400) && m_dest && !m_stream))
         return (va >= 0160000) ? VM3_IO + (va & 017777) : va;
 
@@ -88,11 +93,12 @@ uint32_t pdp11core::vm3_translate(uint16_t va, bool write, bool probe)
     unsigned int set = 0;
     if (mode == 0) set = 0;
     else if (mode == 3) set = 1;
-    else reason = SR0_NR;                   // режимов 1 и 2 у кристалла нет
+    else reason = SR0_NR;                   // the chip implements neither mode 1 nor mode 2
 
     if (reason == 0) {
-        // Проверки независимы: незагруженная страница короче адреса даёт
-        // в SR0 оба признака (тест 11/34 FKABD0 ждёт 140003)
+        // Check each condition independently. A reference beyond the end
+        // of a nonresident page sets both NR and PL in SR0. The PDP-11/34
+        // diagnostic FKABD0 expects 140003.
         const uint16_t pdr = m_pdr[set][page];
         const unsigned int acf = (pdr >> 1) & 3;
         const unsigned int block = (va >> 6) & 0177;
@@ -104,8 +110,8 @@ uint32_t pdp11core::vm3_translate(uint16_t va, bool write, bool probe)
 
     if (reason != 0) {
         if (!probe) {
-            // Первая авария замораживает SR0 и SR2, пока программа не снимет
-            // разряды аварии
+            // The first abort freezes SR0 and SR2 until software clears
+            // the abort bits in SR0.
             if ((m_sr0 & SR0_ABORTS) == 0)
                 m_sr0 = (uint16_t)((m_sr0 & 0000401) | reason | (mode << 5) | (page << 1));
             m_mmu_abort = true;
@@ -114,11 +120,11 @@ uint32_t pdp11core::vm3_translate(uint16_t va, bool write, bool probe)
         return 0;
     }
 
-    // Страница и режим последнего обращения видны в SR0, пока авария его не
-    // заморозила (тест 44 FKTHB0 ждёт в SR0 страницу 7 после чтения самого SR0)
+    // Until an abort freezes SR0, it records the page and mode of the last
+    // translated access. In FKTHB0 test 44, reading SR0 itself reports page 7.
     if (!probe && (m_sr0 & SR0_ABORTS) == 0)
         m_sr0 = (uint16_t)((m_sr0 & ~0156) | (mode << 5) | (page << 1));
-    // Отладчик спрашивает из своего потока: запомненную страницу не трогать
+    // A probe from the debugger thread must preserve the pending write's PDR.
     if (!probe) m_w_pdr = write ? &m_pdr[set][page] : nullptr;
     uint32_t pa = ((uint32_t)m_par[set][page] << 6) + (va & 017777);
     if (m_sr3 & 020)
@@ -130,11 +136,11 @@ uint32_t pdp11core::vm3_translate(uint16_t va, bool write, bool probe)
     return pa;
 }
 
-// Регистры внутри кристалла. true - адрес их, обмен сделан
+// Return true if an on-chip register handled the access.
 bool pdp11core::vm3_register(uint32_t pa, bool write, bool byte, uint16_t &value)
 {
     if (pa < VM3_IO || pa >= VM3_SEL) return false;
-    const unsigned int a = (pa - VM3_IO) | 0160000;      // как 16-разрядный адрес
+    const unsigned int a = (pa - VM3_IO) | 0160000;      // 16-bit I/O page address
     uint16_t * reg = nullptr;
     uint16_t wmask = 0177777;
     uint16_t cur = 0;
@@ -151,7 +157,7 @@ bool pdp11core::vm3_register(uint32_t pa, bool write, bool byte, uint16_t &value
     else if (!f11 && (a & ~1u) == 0172512) { reg = &m_hpar; par = true; }
     else if ((a & ~1u) == 0172516) {
         if (!write) {
-            // Неиспользуемые разряды ВМ3 читает единицами, F-11 - нулями
+            // Unused SR3 bits read as ones on the ВМ3 and zeros on the F-11.
             value = (uint16_t)((f11 ? 0 : 0177717) | (m_sr3 & 060));
             return true;
         }
@@ -163,8 +169,9 @@ bool pdp11core::vm3_register(uint32_t pa, bool write, bool byte, uint16_t &value
 
     cur = psw ? context.PSW : *reg;
     if (!write) {
-        // PAR и HPAR без 22-разрядного режима отдают только 12 разрядов;
-        // пульт этот режим включает сам
+        // In 18-bit mode the ВМ3 returns only the low 12 bits of PAR and
+        // HPAR. Console mode always exposes all 16 bits, as does the F-11
+        // for its PARs.
         if (par && !f11 && (m_sr3 & 020) == 0 && !context.halt_mode) cur &= 07777;
         value = cur;
         return true;
@@ -174,23 +181,24 @@ bool pdp11core::vm3_register(uint32_t pa, bool write, bool byte, uint16_t &value
     if (byte) v = (a & 1) ? (uint16_t)((cur & 0x00FF) | ((value & 0xFF) << 8))
                           : (uint16_t)((cur & 0xFF00) | (value & 0xFF));
     if (psw) {
-        // Разряд T так не ставится
+        // Writing the PSW at 177776 preserves the trace bit (T).
         vm3_set_psw((uint16_t)((v & ~PDP11::F_T) | (context.PSW & PDP11::F_T)));
         m_psw_written = true;
         m_psw_value = context.PSW;
         return true;
     }
     *reg = (uint16_t)((cur & ~wmask) | (v & wmask));
-    // Запись в PDR снимает признак записи в страницу
+    // Writing a PDR clears its W bit.
     if (wmask == PDR_WRITE) *reg &= ~PDR_W;
     return true;
 }
 
 uint16_t pdp11core::vm3_read(uint16_t va, bool byte)
 {
-    // Команда, у которой обращение уже сорвалось, магистраль больше не трогает
+    // Once an access fails, the instruction issues no further bus cycles.
     if (m_abort) return 0;
-    // ВМ3, в отличие от ВМ1, ВМ2 и F-11, нечётный адрес слова не прощает
+    // Only the ВМ3 traps on odd word addresses. The F-11 clears bit 0 here.
+    // The ВМ1 and ВМ2 pass the address to the bus in read_word_checked().
     if (!byte && (va & 1)) {
         if (!f11) { m_abort = true; return 0; }
         va &= ~1u;
@@ -220,18 +228,18 @@ void pdp11core::vm3_write(uint16_t va, uint16_t value, bool byte)
     if (m_abort) return;
     m_abort = was;
     uint16_t v = value;
-    // Признак записи в страницу ставится до самой записи (запись в PDR его
-    // снимает), кроме записи в SR0 (тест 32 FKTHB0; PSW - ставит, тест 30)
+    // Set W in the mapping PDR before the write. A write to a PDR then
+    // clears its own W bit. A PSW write sets W (FKTHB0 test 30), while an
+    // SR0 write leaves it unchanged (test 32).
     if (m_w_pdr != nullptr && (pa & ~1u) != VM3_IO + (0177572 - 0160000)) *m_w_pdr |= PDR_W;
     if (vm3_register(pa, true, byte, v)) return;
     if (byte) write_byte(pa, (uint8_t)value);
     else write_word(pa, value);
 }
 
-// Смена режима меняет и указатель стека - и в пульте: SP в его командах -
-// SP режима из слова состояния, свой стек пульта (m_hsp) отдельно.
-// Указателей у кристалла два, выбирает разряд 15: у режима 01 стек ядра, у 10 -
-// пользователя
+// PSW bit 15 selects the stack pointer. Modes 00 and 01 use the kernel
+// SP, while 10 and 11 use the user SP. In console mode an explicit SP
+// operand still follows the PSW. Implicit stack operations use m_hsp.
 void pdp11core::vm3_set_psw(uint16_t value)
 {
     if (f11) value &= 0170377;
@@ -244,10 +252,11 @@ void pdp11core::vm3_set_psw(uint16_t value)
     context.PSW = value;
 }
 
-// Ловушка или прерывание. Вектор читается в пространстве ядра; новый режим
-// берётся из вектора, прежний режим запоминается в разрядах 13-12. Авария
-// при записи в стек - двойная ошибка, она уводит в пульт (слово состояния к
-// этому времени уже взято из вектора)
+// For traps and interrupts outside console mode, read the vector in
+// kernel space. A failed vector fetch enters the console on the ВМ3 and
+// stops the F-11. Otherwise the new PSW selects the mode and stack. Save
+// the old mode in bits 13-12 before pushing the interrupted program's
+// PSW and PC. A fault on either push is a double fault.
 void pdp11core::vm3_trap(uint16_t vector)
 {
     note_trap(vector, context.R[PDP11::REG_PC]);
@@ -255,7 +264,7 @@ void pdp11core::vm3_trap(uint16_t vector)
     m_dest = false;
 
     if (context.halt_mode) {
-        // В пульте вектор берётся из теневой памяти, в стек ничего не идёт
+        // In console mode fetch the vector from shadow memory and skip the pushes.
         m_abort = false;
         const uint16_t pc = vm3_read(vector, false);
         const uint16_t psw = vm3_read((uint16_t)(vector + 2), false);
@@ -289,9 +298,10 @@ void pdp11core::vm3_trap(uint16_t vector)
     if (!m_abort) push(old_pc);
     m_in_trap = false;
     if (m_abort) {
-        // Двойная ошибка. Авария диспетчера при записи в стек - его ловушка
-        // через 250 со словом состояния, уже взятым из вектора (тест 45
-        // FKTHB0); зависание магистрали - вход в пульт
+        // The first MMU abort while pushing a frame takes vector 250
+        // with the PSW already loaded from the original vector (FKTHB0
+        // test 45). A second such abort or a bus timeout during a push
+        // sends the ВМ3 to the console.
         const bool mmu = m_mmu_abort;
         m_abort = false;
         m_mmu_abort = false;
@@ -300,8 +310,9 @@ void pdp11core::vm3_trap(uint16_t vector)
             vm3_trap(PDP11::V_MMU);
             m_trap_depth--;
         } else if (f11) {
-            // Двойная ошибка F-11: новое прерывание через 4, стек в 0/2
-            // (ТО1, приложение 3, пункт 9)
+            // The F-11 takes vector 004 and sets SP to 4, leaving PC at 0
+            // and PSW at 2 (ТО1, appendix 3, item 9). Fetching 004 here
+            // bypasses note_trap(), so scripts still see the original vector.
             m_space = 0;
             const uint16_t pc4 = vm3_read(PDP11::V_BUS_ERROR, false);
             const uint16_t psw4 = vm3_read((uint16_t)(PDP11::V_BUS_ERROR + 2), false);
@@ -321,9 +332,9 @@ void pdp11core::vm3_trap(uint16_t vector)
     }
     context.R[PDP11::REG_PC] = pc;
 
-    // Вход в ловушку сам загнал стек ядра в жёлтую зону: следом - ловушка
-    // через 4, обработчик первой не успевает начаться. Своя ловушка жёлтой
-    // зоны повторно не проверяется
+    // If the frame takes the kernel stack into the yellow zone below 0400,
+    // take vector 004 before the first handler runs. Skip this check while
+    // entering the yellow zone trap itself.
     if (!m_yellow_trap && vm3_mode() == 0 && context.R[PDP11::REG_SP] < 0400) {
         m_yellow_trap = true;
         vm3_trap(PDP11::V_BUS_ERROR);
@@ -333,17 +344,17 @@ void pdp11core::vm3_trap(uint16_t vector)
 
 void pdp11core::vm3_enter_halt(bool report)
 {
-    // Для отладчика: ОСТ пульта, HALT, двойная ошибка (пуск в пульте после
-    // сброса не сообщается)
+    // Report the panel's ОСТ switch, HALT and double faults to the
+    // debugger. Starting in console mode after reset is silent.
     if (report) report_halt();
     snapshot_history();
     m_step_pending = false;
-    // ODT F-11 нет: PC стоит на следующей команде, как и у него
+    // Without F-11 ODT, HALT leaves the PC at the next instruction.
     if (f11) {
         context.stop = true;
         return;
     }
-    // Слово состояния пульта - 340, режим ядра: SP его команд - SP ядра
+    // PSW 0340 selects kernel mode, so an explicit SP names the kernel SP.
     const uint16_t psw = context.PSW;
     const uint16_t pc = context.R[PDP11::REG_PC];
     vm3_set_psw(0340);
@@ -351,8 +362,8 @@ void pdp11core::vm3_enter_halt(bool report)
         context.halt_mode = true;
         on_halt_mode(true);
     }
-    // Повторный вход (HALT в пульте) тоже начинает стек пульта заново: PSW и
-    // PC ложатся в 77776 и 77774 теневой памяти, там их и читает монитор
+    // Even HALT inside the console resets the console stack. The monitor
+    // reads the saved PSW at 077776 and PC at 077774 in shadow memory.
     m_abort = false;
     m_hsp = 0100000;
     m_in_trap = true;
@@ -365,8 +376,8 @@ void pdp11core::vm3_enter_halt(bool report)
     context.halted = false;
 }
 
-// RTI и RTT. Из пульта - назад в программу, с её указателем стека. В режиме
-// пользователя слово состояния не может ни поднять режим, ни сменить приоритет
+// RTI and RTT leave console mode and restore the program's stack pointer.
+// In user mode the saved PSW cannot raise privilege or change priority.
 void pdp11core::vm3_return(uint16_t pc, uint16_t psw)
 {
     context.R[PDP11::REG_PC] = pc;
@@ -398,7 +409,7 @@ bool pdp11core::vm3_interrupts(unsigned int & cycles)
         return true;
     }
 
-    // Таймер - уровень 6, устройства на магистрали - уровень 4
+    // The timer (IRQ2) has priority 6 and bus devices (VIRQ) have priority 4.
     const unsigned int priority = (context.PSW >> 5) & 7;
     if (is_irq2 && priority < 6) {
         is_irq2 = false;
@@ -430,12 +441,14 @@ void pdp11core::vm3_reset()
     m_space = -1;
     context.PSW = 0340;
     context.R[PDP11::REG_PC] = start_address;
-    // Плата держит процессор в пульте, пока переключатель стоит на «пульт»:
-    // монитор в теневом ПЗУ получает управление сразу
+    // With the board switch set to console, reset starts the monitor
+    // in shadow ROM immediately.
     if (start_in_halt) vm3_enter_halt(false);
 }
 
-// Команды, которые у ВМ3 ведут себя иначе, чем у ВМ1 и ВМ2. true - сделано
+// Handle opcodes unique to the ВМ3 or F-11 and those whose behavior
+// differs from the ВМ1 and ВМ2 versions. Return false to pass the
+// opcode to the shared decoder.
 bool pdp11core::vm3_execute(uint16_t command, unsigned int & cycles)
 {
     const bool kernel = context.halt_mode || vm3_mode() == 0;
@@ -445,7 +458,7 @@ bool pdp11core::vm3_execute(uint16_t command, unsigned int & cycles)
     switch (command) {
     case 0000000:                                       // HALT
         cycles += C_HALT;
-        // Кристалл смотрит только на разряд 15: в режиме 01 HALT выполняется
+        // HALT tests only PSW bit 15, so it also executes in mode 01.
         if (context.halt_mode || (context.PSW & 0100000) == 0) vm3_enter_halt();
         else do_trap(PDP11::V_RESERVED);
         return true;
@@ -455,8 +468,8 @@ bool pdp11core::vm3_execute(uint16_t command, unsigned int & cycles)
         const uint16_t pc = pop();
         const uint16_t psw = pop();
         if (m_abort) return true;
-        // RTT: ловушка T - после следующей команды; это и так выходит, потому
-        // что признак трассировки команды берётся в её начале
+        // execute() samples T at the start of each instruction, so a T bit
+        // restored by RTT triggers a trace trap after the next instruction.
         vm3_return(pc, psw);
         return true;
     }
@@ -464,7 +477,7 @@ bool pdp11core::vm3_execute(uint16_t command, unsigned int & cycles)
         cycles += C_RESET;
         if (kernel) {
             on_bus_init();
-            // INIT выключает диспетчер памяти и 22-разрядный режим
+            // INIT disables the MMU and 22-bit addressing.
             m_sr0 = 0;
             m_sr3 = 0;
         }
@@ -473,23 +486,26 @@ bool pdp11core::vm3_execute(uint16_t command, unsigned int & cycles)
         break;
     }
 
-    // MFPT: номер типа процессора, у F-11 - 3
+    // MFPT returns processor type 3 in R0 on the F-11.
     if (f11 && command == 0000007) {
         cycles += C_ALU;
         context.R[0] = 3;
         return true;
     }
 
-    // 000007-000077 у ВМ3 резервные: пультовых START, STEP и команд ВМ2 нет
+    // The ВМ3 reserves 000007-000077, including START, STEP and the
+    // other ВМ2 console instructions.
     if (command >= 0000007 && command <= 0000077) {
         cycles += C_HALT;
         do_trap(PDP11::V_RESERVED);
         return true;
     }
 
-    // MFPI/MFPD (0065SS/1065SS) и MTPI/MTPD (0066DD/1066DD): данные - в
-    // предыдущем режиме, адрес считается в текущем. Отдельного пространства
-    // данных у кристалла нет, D и I - одно и то же
+    // MFPI/MFPD (0065SS/1065SS) and MTPI/MTPD (0066DD/1066DD) compute
+    // the effective address in the current mode and transfer the operand
+    // in the previous mode. I and D share one address space. An explicit
+    // SP operand selects the previous mode's SP, while push and pop use
+    // the current stack.
     const unsigned int op = command & 0077700;
     if (op == 0006500 || op == 0006600) {
         const unsigned int prev = (context.PSW >> 12) & 3;
@@ -531,8 +547,8 @@ bool pdp11core::vm3_execute(uint16_t command, unsigned int & cycles)
         return true;
     }
 
-    // MTPS: в режиме пользователя меняются только признаки, режим и
-    // предыдущий режим не меняются никогда
+    // In user mode MTPS changes only NZVC. In kernel mode it can also
+    // change priority. It always preserves T and both mode fields.
     if ((command & 0177700) == 0106400) {
         pdp11operand o = decode_operand(command & 077, true, cycles);
         cycles += single_op_cycles(o, OP_READ);

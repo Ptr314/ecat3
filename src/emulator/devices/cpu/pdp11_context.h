@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2023-2025 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Common definitions for the PDP-11 compatible CPU core (К1801ВМ1, ВМ2, ВМ3)
+// Description: Common definitions for the PDP-11 compatible CPU core (К1801ВМ1, ВМ2, ВМ3, F-11)
 
 #pragma once
 
@@ -10,7 +10,7 @@
 #define PDP11_FAMILY_1801VM1  0
 #define PDP11_FAMILY_1801VM2  1
 #define PDP11_FAMILY_1801VM3  2
-#define PDP11_FAMILY_F11      3     // КМ1811ВМ1 (DEC F-11), Электроника МС 0585
+#define PDP11_FAMILY_F11      3     // КМ1811ВМ1 (DEC F-11) in the Электроника МС 0585
 
 #pragma pack(1)
 
@@ -20,13 +20,16 @@ struct pdp11context
     uint16_t PSW;
     bool halted;                // WAIT executed, idling until an interrupt
     bool halt_mode;             // running in the halt (console) mode
-    bool stop;                  // double bus error, dead until INIT
+    // CPU reset clears stop. The RESET instruction drives INIT on the bus.
+    bool stop;                  // execution stopped by a double bus error or F-11 HALT
     int type;                   // PDP11_FAMILY_*, what this chip is
 
-    // Копия счётчика команд (КРСК) и копия слова состояния (КРСП): теневая
-    // пара, в которую процессор прячет состояние прерванной программы при
-    // входе в пультовый режим. Пультовый монитор читает и правит её
-    // командами MFPC/MFPS/MTPC/MTPS, а RUN и STEP по ней запускаются
+    // On the ВМ2 with SEL, console entry saves the interrupted program's
+    // PC (КРСК) and PSW (КРСП). With PSW bits 7 and 8 both set (e.g. 0600),
+    // the copies retain those values until the monitor edits them. At 0400
+    // they track the monitor's own PC and PSW.
+    // MFPC/MFPS read the copies into R0. MTPC/MTPS write them from R0.
+    // RUN and STEP restore PC and PSW from the copies.
     uint16_t console_pc;
     uint16_t console_psw;
 };
@@ -52,15 +55,17 @@ namespace PDP11
     const uint16_t F_T    = 1 << 4;
     const uint16_t F_ALL  = F_C | F_V | F_Z | F_N;
 
-    // The 1801 series uses a single interrupt mask bit instead of the
-    // three-bit priority field of the big PDP-11 machines
+    // On the ВМ1 and ВМ2, PSW bit 7 masks IRQ2, IRQ3 and VIRQ.
+    // The ВМ3 and F-11 use the three-bit priority field in PSW bits 7-5.
     const uint16_t F_MASK = 0200;
 
     const unsigned int REG_SP = 6;
     const unsigned int REG_PC = 7;
 
     // Trap vectors
-    const uint16_t V_BUS_ERROR  = 0004;     // bus timeout (non-existent memory); the 1801 ignores odd word addresses
+    // Only the ВМ3 traps on an odd word address. The ВМ1 and ВМ2 pass
+    // the address to the bus, and the F-11 clears bit 0.
+    const uint16_t V_BUS_ERROR  = 0004;     // bus timeout (e.g. missing memory) or ВМ3 alignment fault
     const uint16_t V_ILLEGAL    = 0004;     // illegal instruction: JMP or JSR to a register
     const uint16_t V_RESERVED   = 0010;     // reserved instruction
     const uint16_t V_BPT        = 0014;     // BPT and T-bit trace trap
@@ -68,7 +73,7 @@ namespace PDP11
     const uint16_t V_POWER_FAIL = 0024;
     const uint16_t V_EMT        = 0030;
     const uint16_t V_TRAP       = 0034;
-    const uint16_t V_MMU        = 0250;     // К1801ВМ3: abort of the memory management unit
+    const uint16_t V_MMU        = 0250;     // MMU abort on the К1801ВМ3 and F-11
 
     // Fixed vectors of the 1801 series interrupt inputs
     const uint16_t V_IRQ2       = 0100;
