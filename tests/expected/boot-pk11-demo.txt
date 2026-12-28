@@ -1,8 +1,9 @@
+[fdd0.file] SOUZ-NEON_DEMO_.dsk
 [fdd0.protected] &000001
 [storage.fd_cmd] &106 &000 &000 &000 &001 &002 &037 &005 &377
 [mmu.ur] &000140 &000200 &000240 &000340 &000040 &000100 &000000 &000000
 [mapper.crc32] &36143564011
-[cpu.registers] R0=102226 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=010000 PC=000000 PSW=000000
+[cpu.registers] R0=101626 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=010000 PC=000000 PSW=000000
 [mmu.ur] &000340 &000400 &000440 &000500 &000540 &000600 &000640 &000000
 [mapper.crc32] &36143564011
 [storage.fd_cmd] &106 &000 &000 &000 &003 &002 &037 &005 &377
@@ -21,7 +22,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &13760650510
+[display.frame_crc] &36747501511
 [storage.tc] &00000000204
 [storage.fd_counts] &00000442000 &00000000442 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -36,7 +37,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &36471306362
+[display.frame_crc] &13456057363
 [storage.tc] &00000000274
 [storage.fd_counts] &00000672000 &00000000672 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -51,4 +52,4 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &06721623553
+[display.frame_crc] &15442226122

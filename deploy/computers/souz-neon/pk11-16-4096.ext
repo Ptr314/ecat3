@@ -6,4 +6,6 @@
 @protected
 @version 4096 KiB
 
+system:debug = 0
 ram:size = _4096k
+fdd0:image = SOUZ-NEON_DEMO_.dsk

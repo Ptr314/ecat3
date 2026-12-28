@@ -6,4 +6,5 @@
 @protected
 @version 2048 KiB
 
+system:debug = 1
 ram:size = _2048k

@@ -117,13 +117,22 @@ def pk11_profiles(root):
     rom = folder / "files" / "pk11.rom"
     if hashlib.sha256(rom.read_bytes()).hexdigest() != "9f7b303605c91469144e92b94a663cc95d667f878c34c983e3a91d76025f8a16":
         raise ValueError(f"{rom}: expected PK-11/16 series 1 firmware")
+    demo = root / "software" / "souz-neon" / "SOUZ-NEON_DEMO_.dsk"
+    if hashlib.sha256(demo.read_bytes()).hexdigest() != "0d93dc08d71fb1f60d53fa8dc756e2726cbcccd608404066c8115f8669272523":
+        raise ValueError(f"{demo}: expected PK-11/16 RT-11 demo disk")
     expected = {rom}
     for size in (512, 1024, 2048, 4096):
         stem = "pk11-16" if size == 1024 else f"pk11-16-{size}"
         profile = folder / (stem + (".cfg" if size == 1024 else ".ext"))
         source = text(profile)
-        if re.search(r"(?m)^\s*(?:system:)?debug\s*=\s*1\b|@script|\{base64:", source):
-            raise ValueError(f"{profile}: hidden profile, startup script or embedded data")
+        if re.search(r"@script|\{base64:", source):
+            raise ValueError(f"{profile}: startup script or embedded data")
+        public = size in (512, 4096)
+        key = "debug" if size == 1024 else "system:debug"
+        if not re.search(rf"(?m)^\s*{key}\s*=\s*{int(not public)}\s*$", source):
+            raise ValueError(f"{profile}: unexpected debug setting")
+        if public and not re.search(rf"(?m)^fdd0:image\s*=\s*{re.escape(demo.name)}\s*$", source):
+            raise ValueError(f"{profile}: expected demo disk in FD0")
         expected.add(profile)
         for suffix in (".md", ".en.md", ".bg.md"):
             doc = folder / (stem + suffix)

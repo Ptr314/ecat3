@@ -3,9 +3,9 @@
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
 # Description: boot-pk11-demo on RT-11SJ, series 1.
 # @timeout 240
-MACHINE "souz-neon/pk11-16.cfg"
+MACHINE "souz-neon/pk11-16-512.ext"
 LOGDEFS _16,_8
-COMMAND fdd0.load("../library/souz-neon/SOUZ-NEON_DEMO_.dsk")
+LOG fdd0.file
 COMMAND fdd0.protect(1)
 LOG fdd0.protected
 WAITFOR storage.tc == 1, _48000
