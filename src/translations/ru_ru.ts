@@ -1010,6 +1010,11 @@
         <source>Keyboard layout</source>
         <translation>Раскладка клавиатуры</translation>
     </message>
+    <message>
+        <location filename="../emulator/devices/common/mc146818.cpp" line="+366"/>
+        <source>Fixed year (00-99, blank for automatic)</source>
+        <translation>Фиксированный год (00–99, пусто — автоматически)</translation>
+    </message>
 </context>
 <context>
     <name>Connector</name>

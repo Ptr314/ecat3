@@ -86,8 +86,12 @@ The library has two 32 MB images with systems for the DEC Professional:
 - `rt11v53.rd`: RT-11 V5.3 with the XM monitor, the prompt comes after 40 seconds;
 - `venix2.rd`: VENIX/PRO 2.0, the Unix that came with Xhomer. After a minute and a half,
   once the file systems are checked, `login:` appears. User `root` gets a shell, `demo` the
-  colour demo; neither has a password. VENIX shows the year as 1988: it does not take years
-  after 1999 from the clock.
+  colour demo. Neither has a password.
+
+VENIX accepts the clock only for years 70 through 99. Otherwise it sets the date
+to January 1, 1988. For VENIX, copy this configuration and enter `98` in the
+“Fixed year” field for `rtc` in the extension editor. VENIX will use the current
+month, day and time with the year 1998. Clear the field to use the clock's own year.
 
 DEC programs take a character by the place of the key on the LK201 keyboard, while the Latin
 letters of MS7004 are laid out as ЙЦУКЕН, so for them choose the LK201 layout in the extension

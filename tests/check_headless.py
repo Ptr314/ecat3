@@ -115,6 +115,33 @@ EXIT
                          f"{(t.tm_wday + 1) % 7 + 1} {t.tm_mday} {t.tm_mon} {t.tm_year % 100}")
         self.assertIn(log, expected)
 
+    def test_rtc_force_year(self):
+        base = self.config + """rtc : mc146818 {
+    battery = 1
+    ~osc_enable = 0
+    force_year = YEAR
+}
+"""
+        for year, binary, bcd in (("-1", 26, 0x26), ("00", 0, 0),
+                                  ("78", 78, 0x78), ("_99", 99, 0x99)):
+            with self.subTest(year=year):
+                self.config = base.replace("YEAR", year)
+                log = self.script("""COMMAND rtc.set(_18,_26)
+LOG rtc.time
+LOG rtc.value(_18)
+COMMAND rtc.set(_22,2)
+COMMAND rtc.set(_18,$26)
+LOG rtc.time
+SAVESTATE "year.ecats" """)
+                self.assertIn(f"[rtc.time] 0 0 0 0 0 0 6 1 1 {binary}\n", log)
+                self.assertIn(f"[rtc.value] 18: {binary}\n", log)
+                expected = f"[rtc.time] 0 0 0 0 0 0 6 1 1 {bcd}\n"
+                self.assertIn(expected, log)
+                self.assertIn(expected, self.script("LOG rtc.time", "year.ecats"))
+        for year in ("-2", "100"):
+            self.put("computers/bad.cfg", base.replace("YEAR", year))
+            self.cli("--config", "bad.cfg", error="force_year")
+
     def test_vm1_static(self):
         self.config = self.config.replace("vm2", "vm1").replace("_7700000", "_3000000")
         for opcode, clocks in (("020102", 8), ("021102", 18), ("010112", 26)):

@@ -81,6 +81,16 @@ emulator::Result MC146818::load_config(SystemData *sd)
     m_battery = read_confg_value(cd, "battery", false, false);
     m_valid = m_battery;
     const bool host_time = read_confg_value(cd, "host_time", false, false);
+    // Calendar years in the editor are decimal even on octal machines.
+    const std::string year = cd->get_parameter("force_year", false).value;
+    if (!year.empty() && year != "-1") {
+        const unsigned value = parse_numeric_value(year, 10);
+        if (value > 99)
+            return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                "mc146818: force_year must be -1 or 0..99");
+        m_force_year = (int)value;
+    }
+
     // Seed a powered chip once, in its initial binary, 24-hour mode.
     // Resets preserve guest writes and the divider keeps emulated time.
     if (m_battery && host_time && sd->use_host_time) {
@@ -263,6 +273,10 @@ void MC146818::update_irq()
 unsigned int MC146818::read_register(unsigned int index, bool direct)
 {
     switch (index) {
+    case REG_YEAR:
+        // Xhomer-style Y2K workaround. Keep writes, leap years and rollover
+        // on the underlying calendar, overriding only the value on the bus.
+        return m_force_year < 0 ? m_regs[REG_YEAR] : from_binary(m_force_year);
     case REG_C: {
         const unsigned int v = m_regs[REG_C];
         if (!direct) {
@@ -345,6 +359,15 @@ void MC146818::set_value(unsigned int address, unsigned int value, bool force)
     set_value_word(address, value, force);
 }
 
+ConfigFields MC146818::get_config_fields()
+{
+    ConfigField f;
+    f.name = "force_year";
+    f.title = QT_TRANSLATE_NOOP("ConfigFields", "Fixed year (00-99, blank for automatic)");
+    f.type = CONFIG_FIELD_STRING;
+    return {f};
+}
+
 std::vector<DeviceFieldInfo> MC146818::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = AddressableDevice::get_device_fields();
@@ -370,7 +393,7 @@ bool MC146818::get_field(const std::string &field, unsigned int from, unsigned i
     if (field == "writes") { out.values.push_back(m_writes); return true; }
     out.width = 8;
     if (field == "time") {
-        for (unsigned int i = REG_SEC; i <= REG_YEAR; i++) out.values.push_back(m_regs[i]);
+        for (unsigned int i = REG_SEC; i <= REG_YEAR; i++) out.values.push_back(read_register(i, true));
         return true;
     }
     if (field == "control") {

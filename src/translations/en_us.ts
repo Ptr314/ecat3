@@ -898,6 +898,11 @@
         <source>Into the files of the folder</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <location filename="../emulator/devices/common/mc146818.cpp" line="+366"/>
+        <source>Fixed year (00-99, blank for automatic)</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Connector</name>

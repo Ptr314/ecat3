@@ -4,14 +4,20 @@
 # под 8 головок по 16 секторов и ошибок контроллера не проверяет: при 4 головках он ждёт
 # данных вечно. fsck обоих разделов, вход root без пароля, каталог корня
 # @timeout 150
-MACHINE "../../tests/files/e85-rt11.ext"
+MACHINE "../../tests/files/e85-venix.ext"
 COMMAND knmd.load("../library/e85/venix2.rd")
 COMMAND knmd.volatile(1)
+# 28 Dec 2026, 12:34:00. VENIX should see 1998 and keep the time of day.
+COMMAND rtc.set16(0,0,0,_34,0,_12,0,2,_28,_12,_26)
+LOGDEFS _16,_10
+LOG rtc.time
 LOGDEFS _16,_8
 LOG sys.id
 WAIT _90000
 TYPE "root\n"
 WAIT _15000
+TYPE "date\n"
+WAIT _2000
 TYPE "ls /\n"
 WAIT _5000
 SCREEN "../results/boot-e85-venix.png"

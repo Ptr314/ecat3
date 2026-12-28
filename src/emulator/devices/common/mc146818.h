@@ -27,6 +27,7 @@ private:
     uint8_t m_regs[64] = {};
     bool m_valid = false;           // VRT, bit 7 of register D
     bool m_battery = false;
+    int m_force_year = -1;          // Optional read override, independent of the calendar
 
     uint64_t m_fraction = 0;        // of a 32768 Hz tick, in clocks * 32768
     uint32_t m_second_ticks = 0;    // ticks of the second under way
@@ -60,6 +61,7 @@ public:
     unsigned int get_value_word(unsigned int address) override;
     void set_value_word(unsigned int address, unsigned int value, bool force=false) override;
 
+    ConfigFields get_config_fields() override;
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) override;
     void save_state(StateWriter &w) override;
