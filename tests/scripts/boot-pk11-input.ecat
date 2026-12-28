@@ -110,4 +110,44 @@ LOG mmu.value16(013024,013117)
 LOG cpu.iako_count
 LOG d25.unsupported
 LOG cpu.registers
+# Back to Latin. Compare the drawing with US Shift+2. The next letter
+# must still see NR, even if both host Shift keys were held initially.
+COMMAND cpu.go()
+KEY _14,_14,shift+f6
+KEY _14,_14,f6
+KEYDOWN key_at
+WAIT _14
+LOG d25.rows
+KEYUP key_at
+WAIT _14
+COMMAND keyboard.host("shift",1)
+COMMAND keyboard.host("shift",1)
+WAIT _14
+COMMAND keyboard.host("@",1)
+WAIT _14
+LOG d25.rows
+COMMAND keyboard.host("shift",0)
+COMMAND keyboard.host("@",0)
+WAIT _14
+LOG d25.rows
+KEY _14,_14,A
+# Release the last Shift before the symbol. NR must stay open.
+COMMAND keyboard.host("@",1)
+WAIT _14
+COMMAND keyboard.host("shift",0)
+WAIT _14
+COMMAND keyboard.host("@",0)
+WAIT _14
+LOG d25.rows
+KEY _14,_14,A
+KEY _14,_14,shift+colon
+KEY _14,_14,=
+KEY _14,_14,shift+circum
+KEY _14,_14,shift+under
+KEY _14,_14,shift+!
+KEY _14,_14,'
+WAIT _24
+COMMAND cpu.pause()
+LOG mmu.value16(013120,013221)
+LOG d25.rows
 EXIT

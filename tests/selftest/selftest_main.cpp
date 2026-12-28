@@ -1460,6 +1460,7 @@ bool check_host_key_thread(const std::string &work_path, const std::string &data
     });
     if (!e.dm->add_device(&interfaces, &config)) return false;
     Probe *probe = static_cast<Probe *>(e.dm->get_device_by_name(config.name));
+    ScriptRecorder *recorder = e.script_recorder();
     e.init_video(nullptr);
     e.run();
     e.invoke([] {});
@@ -1467,8 +1468,24 @@ bool check_host_key_thread(const std::string &work_path, const std::string &data
     e.host_key(EmuKey::Left, 0, 0, false);
     e.host_key(EmuKey::Right, 0, 0, true);
     e.release_host_keys();
+
+    // Two physical Shifts are one logical press. On focus loss the remaining
+    // scan code differs from the first, but the recorder must pair them now.
+    recorder->begin(e.clock_now(), e.ticks_per_ms(), "");
+    auto shift = [&](unsigned scan, bool down) {
+        e.host_key(EmuKey::Shift, scan, 0, down);
+        e.record_key(EmuKey::Shift, scan, down);
+    };
+    shift(42, true);
+    shift(54, true);
+    shift(42, false);
+    e.release_host_keys();
+    const auto &commands = e.script_engine()->get_commands();
+    const bool paired = commands.size() == 1 && commands[0].verb == SCRIPT_CMD_KEY
+                        && commands[0].args.size() == 3 && commands[0].args[2] == "shift";
+    recorder->end(e.clock_now());
     e.stop_emulation();
-    return probe->events == "DUDU" && probe->owner != std::this_thread::get_id();
+    return paired && probe->events == "DUDUDU" && probe->owner != std::this_thread::get_id();
 }
 
 int run_selftest(const std::string &work_path, const std::string &data_path, const std::string &exe)

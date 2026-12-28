@@ -1084,6 +1084,8 @@ void Emulator::record_key(unsigned int code, unsigned int native, bool press)
         native = 0;
         press = false;
     }
+    // Keyboard merges both Shifts. The last release can have the other scan code.
+    if (code == EmuKey::Shift) native = 0;
     //Remember the press, so a held-back release can be written as its pair
     const unsigned int plain = code & ~(unsigned int)EmuKey::Keypad;
     size_t i = 0;

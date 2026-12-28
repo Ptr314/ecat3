@@ -336,6 +336,22 @@ probe : rom {
         self.assertIn("[line.port] ecat_missing_port", log)
         self.assertIn("[line.connected] 0", log)
 
+    def test_shift_restore(self):
+        # The RK map forces the active-low Shift line for '='.
+        before = self.script('KEYDOWN =\nLOG keyboard.shift\nSAVESTATE "shift.ecats"')
+        self.assertIn("[keyboard.shift] 0", before)
+        after = self.script("""LOG keyboard.shift
+LOG keyboard.count
+KEYDOWN shift
+KEYDOWN @
+LOG keyboard.shift
+KEYUP @
+LOG keyboard.shift
+KEYUP shift
+LOG keyboard.shift""", "shift.ecats")
+        self.assertIn("[keyboard.count] 0", after)
+        self.assertEqual(re.findall(r"\[keyboard.shift\] (\d+)", after), ["1", "1", "0", "1"])
+
     def test_state_archive(self):
         # A RAM device starts at 5A after reset. Missing bytes after a '*'
         # cannot silently pass by happening to be zero already.

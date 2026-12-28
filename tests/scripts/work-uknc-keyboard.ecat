@@ -156,4 +156,21 @@ LOG keyboard.codes
 LOG keyboard.queued
 LOG keyboard.dropped
 
+# Shift+2 хоста. Пока нажата Ю/@, ПЗУ должно видеть ту же таблицу,
+# что и при нажатии на рисунке. Затем НР возвращается до отпускания Shift.
+COMMAND keyboard.host("shift",1)
+WAIT _50
+LOG plane0.value16(7212,7216)
+COMMAND keyboard.host("@",1)
+WAIT _50
+LOG keyboard.last
+LOG plane0.value16(7212,7216)
+COMMAND keyboard.host("@",0)
+WAIT _50
+LOG keyboard.last
+LOG plane0.value16(7212,7216)
+COMMAND keyboard.host("shift",0)
+WAIT _50
+LOG plane0.value16(7212,7216)
+
 EXIT

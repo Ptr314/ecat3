@@ -64,7 +64,7 @@ LOG display.unsupported
 LOG cpu.timeouts
 LOG display.frame_crc
 COMMAND cpu.go()
-KEY _55,_55,@
+KEY _55,_55,shift+@
 KEY _55,_55,D
 KEY _55,_55,E
 KEY _55,_55,M

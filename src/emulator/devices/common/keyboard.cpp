@@ -293,6 +293,18 @@ void Keyboard::key_event(unsigned int key, unsigned int native_key, bool press, 
     {
         compat_lock_guard lock(m_host_mutex);
         if (host) {
+            // Frontends discard autorepeat. Merge the two physical Shifts
+            // before the group filter so only the last release frees the group.
+            if (k == EmuKey::Shift) {
+                const bool was_down = m_host_shifts != 0;
+                if (press) ++m_host_shifts;
+                else if (was_down) --m_host_shifts;
+                if (was_down == (m_host_shifts != 0)) {
+                    m_last_host_swallowed = true;
+                    m_last_host_released = _FFFF;
+                    return;
+                }
+            }
             //The code the key went down as decides the group, the same way the
             //release below lifts that code
             unsigned int down = _FFFF;
@@ -442,6 +454,62 @@ void text_to_keys(const std::string &text, Keyboard * kbd, bool escapes,
 unsigned int Keyboard::translate_key(const std::string &key)
 {
     return translate_key_name(key);
+}
+
+unsigned int Keyboard::translate_matrix_key(const std::string &key, ShiftMode &shift)
+{
+    // A lone ^ or _ names the symbol itself.
+    shift = ShiftMode::Keep;
+    if (key.size() > 1 && (key.back() == '^' || key.back() == '_')) {
+        shift = key.back() == '^' ? ShiftMode::On : ShiftMode::Off;
+        return translate_key(key.substr(0, key.size() - 1));
+    }
+    return translate_key(key);
+}
+
+bool Keyboard::parse_shift_mark(const std::string &mark, ShiftMode &shift)
+{
+    if (mark == "+shift") shift = ShiftMode::On;
+    else if (mark == "-shift") shift = ShiftMode::Off;
+    else return false;
+    return true;
+}
+
+void Keyboard::reset_shift()
+{
+    m_shift_input = m_shift_machine = false;
+    m_shift_overrides.clear();
+}
+
+void Keyboard::update_shift(bool forced)
+{
+    const bool down = m_shift_overrides.empty() ? m_shift_input : m_shift_overrides.back().second;
+    if (m_shift_machine == down) return;
+    m_shift_machine = down;
+    drive_shift(down, forced);
+}
+
+void Keyboard::shift_key(bool down)
+{
+    m_shift_input = down;
+    update_shift(false);
+}
+
+void Keyboard::shift_symbol(unsigned key, ShiftMode mode, bool down, bool invert)
+{
+    if (mode == ShiftMode::Keep) return;
+    // Keep the last marked key still held. Its shift level was chosen on
+    // press (including the terminal's case lock), even if released out of order.
+    for (auto it = m_shift_overrides.begin(); it != m_shift_overrides.end(); ++it) {
+        if (it->first != key) continue;
+        if (down) return;
+        m_shift_overrides.erase(it);
+        update_shift(true);
+        return;
+    }
+    if (!down) return;
+    m_shift_overrides.push_back(std::make_pair(key, (mode == ShiftMode::On) != invert));
+    update_shift(true);
 }
 
 void Keyboard::set_rus(bool new_rus)
@@ -842,9 +910,15 @@ void Keyboard::reset(bool cool)
     ComputerDevice::reset(cool);
     m_case_lower = false;
     m_reset_count++;
+    clear_host_input();
+}
+
+void Keyboard::clear_host_input()
+{
     {
         compat_lock_guard lock(m_host_mutex);
         m_host_down.clear();
+        m_host_shifts = 0;
         m_group_owner.assign(m_group_owner.size(), _FFFF);
         m_group_deferred.assign(m_group_deferred.size(), 0);
         m_group_blocked.clear();
@@ -875,6 +949,7 @@ emulator::Result Keyboard::load_state(const StateReader &r)
 {
     emulator::Result res = ComputerDevice::load_state(r);
     if (!res) return res;
+    clear_host_input();
     r.b("rus", rus_mode);
     r.b("case_lower", m_case_lower);
     r.u("reset_count", m_reset_count);

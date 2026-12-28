@@ -13,7 +13,7 @@ struct ScanData {
     unsigned int key_code;
     unsigned int scan_line;
     unsigned int out_line;
-    int shift_state;
+    ShiftMode shift_state;
 };
 
 // A key of the machine's own keyboard: a position of the matrix, named the way
@@ -83,16 +83,15 @@ private:
     bool m_rus_koi7_shift = false;
     unsigned int m_rus_yo = EmuKey::QuoteLeft;     // Ё of the ЙЦУКЕН: left of 1 on a PC
 
-    unsigned int stored_shift = 1;
-
     // A machine whose Shift is a key of the matrix (the Юниор) has no line for
     // the forced Shift of the map entries (^ and _): they press or release this
     // contact instead. -1 when the config names none
     int mshift_scan = -1;
     int mshift_out = -1;
-    bool mshift_saved = false;      // the contact as it was before the forcing
-    void set_matrix_shift(bool pressed);
-    bool matrix_shift_pressed() const;
+    void drive_shift(bool down, bool forced) override;
+    void set_contact(unsigned scan, unsigned out, bool down);
+    void matrix_key(unsigned scan, unsigned out, bool down);
+    void host_key(unsigned key, bool down);
 
     // The Rus/Lat indicator line as last driven, and as last taken into the
     // register; -1 until the machine drives it. See interface_callback()
@@ -110,7 +109,7 @@ protected:
 
     emulator::Result parse_key_table(const std::vector<std::string> &body, const std::string &file) override;
     void send_key_id(const std::string &id, bool press) override;
-    void set_shift_state(bool pressed) override;
+    void set_shift_state(bool pressed) override { shift_key(pressed); }
     void set_ctrl_state(bool pressed) override;
 
 public:
@@ -121,8 +120,8 @@ public:
 
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;
 
-    void key_down(unsigned int key) override;
-    void key_up(unsigned int key) override;
+    void key_down(unsigned int key) override { host_key(key, true); }
+    void key_up(unsigned int key) override { host_key(key, false); }
 
     emulator::Result load_config(SystemData *sd) override;
 
@@ -133,6 +132,7 @@ public:
     bool get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) override;
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
+    void state_restored() override;
 };
 
 ComputerDevice * create_scankeyboard(InterfaceManager *im, EmulatorConfigDevice *cd);

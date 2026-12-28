@@ -44,12 +44,6 @@
 class UKNCKeyboard: public Keyboard
 {
 private:
-    // Host Shift does not determine НР for a symbol.
-    // An apostrophe is unshifted on the host but requires
-    // НР and 7 on МС7007. A colon is the reverse.
-    // Force the annotated НР state while the key is held.
-    enum ShiftMode { SHIFT_ANY, SHIFT_ON, SHIFT_OFF };
-
     struct KeyEntry {
         unsigned int host;      // host key code
         unsigned int scan;      // machine key number
@@ -93,12 +87,8 @@ private:
 
     const KeyEntry * entry_of(unsigned int host) const;
 
-    // Host НР state (Shift or on-screen key) and machine
-    // НР state can differ while a marked symbol is held.
-    bool m_shift_host = false;
-    bool m_shift_machine = false;
-    unsigned int m_forced = 0;          // marked symbols held
-    void press_key(unsigned int scan, ShiftMode shift, bool press);
+    void drive_shift(bool down, bool forced) override;
+    void press_key(const KeyEntry &key, bool press);
     void send(unsigned int code);
 
     // Queue undelivered codes. GUI events must leave the code

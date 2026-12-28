@@ -26,3 +26,6 @@
 === ':' хоста при нажатом Shift: ячейка ':', НР отпущена ===
 [keyboard.matrix] $0000: $FFFF $FFFF $FFFF $FFFF $FFFF $FFFF $FFFF $FFFF $FFBF $FFFF $FFFF
 [keyboard.count] $0000
+[keyboard.count] $0000
+[keyboard.matrix] $0000: $FFFF
+[keyboard.count] $0000

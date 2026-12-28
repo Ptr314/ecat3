@@ -85,7 +85,6 @@
 class MS7004: public Keyboard
 {
 private:
-    enum ShiftMode { SHIFT_ANY, SHIFT_ON, SHIFT_OFF };
     enum FksMode { FKS_NONE, FKS_LAMP, FKS_TOGGLE };
 
     struct KeyEntry {
@@ -105,11 +104,8 @@ private:
 
     // Host and firmware down/up key
     // states (firmware byte 36H)
-    bool m_shift_host = false;
     bool m_ctrl_host = false;
-    bool m_shift_machine = false;
     bool m_ctrl_machine = false;
-    unsigned int m_forced = 0;          // marked keys held
     FksMode m_fks_mode = FKS_NONE;
     bool m_fks = false;                 // terminal ФКС from $B0 count (toggle)
 
@@ -163,7 +159,7 @@ private:
 
     const KeyEntry * entry_of(unsigned int host) const;
     void press(const KeyEntry &e, bool down);
-    void set_shift(bool down, bool forced);
+    void drive_shift(bool down, bool forced) override;
     bool fks_inverts(const KeyEntry &e) const;
     void arm_repeat_locked();
     void send_locked(unsigned int code);

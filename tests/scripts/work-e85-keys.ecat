@@ -30,4 +30,16 @@ WAIT _50
 COMMAND keyboard.host("print",0)
 WAIT _50
 LOG keyboard.last
+# На время @ отпускается ВР. После @ снова действует ВР от ещё нажатого !.
+KEYDOWN !
+WAIT _50
+KEYDOWN @
+WAIT _50
+LOG keyboard.last
+KEYUP @
+WAIT _50
+LOG keyboard.last
+KEYUP !
+WAIT _50
+LOG keyboard.last
 EXIT

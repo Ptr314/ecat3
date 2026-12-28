@@ -1,5 +1,5 @@
 === две раскладки: клавиши хоста и клавиши самой машины ===
-[keyboard.keys] &134
+[keyboard.keys] &136
 [keyboard.ids] &130
 [keyboard.pressed] 
 === УСТ с рисунка открывает меню УСТАНОВКА ===
@@ -41,3 +41,9 @@
 [keyboard.codes] &042
 [keyboard.queued] &000
 [keyboard.dropped] &000
+[plane0.value16] &007212: &000205 &007514
+[keyboard.last] &077
+[plane0.value16] &007212: &000000 &007234
+[keyboard.last] &105
+[plane0.value16] &007212: &000205 &007514
+[plane0.value16] &007212: &000000 &007234

@@ -76,14 +76,12 @@ emulator::Result UKNCKeyboard::load_config(SystemData *sd)
 
         // After a key number, +shift requires
         // НР and -shift suppresses it.
-        ShiftMode shift = SHIFT_ANY;
+        ShiftMode shift = ShiftMode::Keep;
         const size_t space = value.find_first_of(" \t");
         if (space != std::string::npos) {
             const std::string mark = str_trim(value.substr(space));
             value = str_trim(value.substr(0, space));
-            if      (mark == "+shift") shift = SHIFT_ON;
-            else if (mark == "-shift") shift = SHIFT_OFF;
-            else
+            if (!parse_shift_mark(mark, shift))
                 return emulator::Result::error(emulator::ErrorCode::ConfigError,
                     "{UKNCKeyboard|" + std::string(QT_TRANSLATE_NOOP("UKNCKeyboard", "Map file entry is incorrect")) + "} " + line);
         }
@@ -124,8 +122,7 @@ void UKNCKeyboard::reset(const bool cold)
         compat_lock_guard lock(m_queue_mutex);
         m_queue.clear();
         m_queued = false;
-        m_shift_host = m_shift_machine = false;
-        m_forced = 0;
+        reset_shift();
     }
     m_codes = 0;
     m_last = 0;
@@ -143,47 +140,20 @@ const UKNCKeyboard::KeyEntry * UKNCKeyboard::entry_of(unsigned int host) const
     return nullptr;
 }
 
-// Handle a machine press or release with НР.
-// Remember and forward НР itself. For a marked symbol
-// force the required НР state, restoring the host
-// level when the last marked symbol is released.
-void UKNCKeyboard::press_key(unsigned int scan, ShiftMode shift, bool press)
+void UKNCKeyboard::drive_shift(bool down, bool)
 {
-    // The GUI delivers keys while the emulation thread clears these fields
-    // on reset. Without locking, НР could stick until the next press.
+    enqueue_locked(SCAN_SHIFT, down);
+}
+
+void UKNCKeyboard::press_key(const KeyEntry &key, bool press)
+{
     compat_lock_guard lock(m_queue_mutex);
+    if (key.scan == SCAN_SHIFT) return shift_key(press);
 
-    if (scan == SCAN_SHIFT) {
-        m_shift_host = press;
-        // While a marked symbol is down its НР state takes precedence over host Shift.
-        if (m_forced == 0 && m_shift_machine != press) {
-            m_shift_machine = press;
-            enqueue_locked(scan, press);
-        }
-        return;
-    }
-
-    if (shift == SHIFT_ANY) {
-        enqueue_locked(scan, press);
-        return;
-    }
-
-    if (press) {
-        const bool want = (shift == SHIFT_ON);
-        if (m_shift_machine != want) {
-            m_shift_machine = want;
-            enqueue_locked(SCAN_SHIFT, want);
-        }
-        m_forced++;
-        enqueue_locked(scan, true);
-    } else {
-        enqueue_locked(scan, false);
-        if (m_forced > 0) m_forced--;
-        if (m_forced == 0 && m_shift_machine != m_shift_host) {
-            m_shift_machine = m_shift_host;
-            enqueue_locked(SCAN_SHIFT, m_shift_host);
-        }
-    }
+    // The modifier must bracket both edges in the controller FIFO.
+    if (press) shift_symbol(key.host, key.shift, true);
+    enqueue_locked(key.scan, press);
+    if (!press) shift_symbol(key.host, key.shift, false);
 }
 
 // Any thread may enqueue a key here.
@@ -287,7 +257,7 @@ void UKNCKeyboard::send_key_id(const std::string &id, bool press)
 {
     for (size_t i = 0; i < m_ids.size(); i++)
         if (m_ids[i].id == id) {
-            press_key(m_ids[i].scan, SHIFT_ANY, press);
+            press_key({0, m_ids[i].scan, ShiftMode::Keep}, press);
             return;
         }
 }
@@ -326,13 +296,13 @@ void UKNCKeyboard::interface_callback(unsigned int callback_id, MAYBE_UNUSED uns
 void UKNCKeyboard::key_down(unsigned int key)
 {
     const KeyEntry * e = entry_of(key);
-    if (e != nullptr) press_key(e->scan, e->shift, true);
+    if (e != nullptr) press_key(*e, true);
 }
 
 void UKNCKeyboard::key_up(unsigned int key)
 {
     const KeyEntry * e = entry_of(key);
-    if (e != nullptr) press_key(e->scan, e->shift, false);
+    if (e != nullptr) press_key(*e, false);
 }
 
 void UKNCKeyboard::save_state(StateWriter &w)
@@ -343,9 +313,7 @@ void UKNCKeyboard::save_state(StateWriter &w)
     w.u("last", m_last);
     w.b("shift_machine", m_shift_machine);
     w.u("offered", m_irq.offered());
-    //The queue holds what the host has typed and the machine has not taken.
-    //The host is typing nothing when a snapshot is opened, and m_shift_host
-    //follows the host keyboard the same way
+    // Pending host input and temporary Shift overrides are not saved.
 }
 
 emulator::Result UKNCKeyboard::load_state(const StateReader &r)
@@ -355,16 +323,15 @@ emulator::Result UKNCKeyboard::load_state(const StateReader &r)
     r.b("ready", m_ready);
     r.u("codes", m_codes);
     r.u("last", m_last);
-    r.b("shift_machine", m_shift_machine);
     uint32_t offered = 0;
     if (r.u("offered", offered)) m_irq.set_offered(offered);
     {
         compat_lock_guard lock(m_queue_mutex);
         m_queue.clear();
         m_queued = false;
+        reset_shift();
+        r.b("shift_machine", m_shift_machine);
     }
-    m_shift_host = false;
-    m_forced = 0;
     return emulator::Result::ok();
 }
 

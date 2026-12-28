@@ -433,4 +433,19 @@ KEYUP :
 KEYUP shift
 WAIT 20
 LOG keyboard.count
+
+# Shift отпущен раньше знака. Освобождение знака не должно вернуть НР.
+COMMAND keyboard.host("shift",1)
+COMMAND keyboard.host("@",1)
+COMMAND keyboard.host("shift",0)
+COMMAND keyboard.host("@",0)
+LOG keyboard.count
+
+# Два знака с разным регистром. Сначала отпускаем первый, затем второй.
+KEYDOWN !
+KEYDOWN >
+KEYUP !
+LOG keyboard.matrix(0,0)
+KEYUP >
+LOG keyboard.count
 EXIT

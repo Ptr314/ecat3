@@ -11,9 +11,7 @@
 #include "emulator/utils.h"     // _FFFF in a field initializer below
 #include <map>
 
-#define SHIFT_STATE_KEEP    0
-#define SHIFT_STATE_ON      1
-#define SHIFT_STATE_OFF     2
+enum class ShiftMode { Keep, On, Off };
 
 struct KeyDescription {
     unsigned int code;
@@ -269,6 +267,25 @@ protected:
     bool rus_mode;
     bool use_remap = true;
     unsigned int translate_key(const std::string &key);
+    unsigned int translate_matrix_key(const std::string &key, ShiftMode &shift);
+    static bool parse_shift_mark(const std::string &mark, ShiftMode &shift);
+
+    // Call under the device's input lock, alongside the ordinary key event.
+    // Only drive_shift() knows the wiring, scan codes or serial protocol.
+    void reset_shift();
+    void shift_key(bool down);
+    void shift_symbol(unsigned key, ShiftMode mode, bool down, bool invert = false);
+    virtual void drive_shift(bool /*down*/, bool /*forced*/) {}
+    bool m_shift_machine = false;  // saved by keyboards that send modifier codes
+
+private:
+    bool m_shift_input = false;
+    std::vector<std::pair<unsigned, bool> > m_shift_overrides;
+    void update_shift(bool forced);
+    void clear_host_input();
+    unsigned m_host_shifts = 0;    // physical keys sharing EmuKey::Shift, under m_host_mutex
+
+protected:
     bool known_key(unsigned int code);
     unsigned int rus_translate(unsigned int code);
 

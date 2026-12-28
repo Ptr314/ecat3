@@ -131,7 +131,7 @@ emulator::Result MS7004::load_config(SystemData *sd)
         const std::string key_name = str_trim(line.substr(0, colon));
         std::string value = str_trim(line.substr(colon + 1));
 
-        ShiftMode shift = SHIFT_ANY;
+        ShiftMode shift = ShiftMode::Keep;
         bool letter = false;
         size_t space = value.find_first_of(" \t");
         if (space != std::string::npos) {
@@ -141,10 +141,8 @@ emulator::Result MS7004::load_config(SystemData *sd)
                 space = marks.find_first_of(" \t");
                 const std::string mark = marks.substr(0, space);
                 marks = (space == std::string::npos) ? std::string() : str_trim(marks.substr(space));
-                if      (mark == "+shift") shift = SHIFT_ON;
-                else if (mark == "-shift") shift = SHIFT_OFF;
-                else if (mark == "letter") letter = true;
-                else
+                if (mark == "letter") letter = true;
+                else if (!parse_shift_mark(mark, shift))
                     return emulator::Result::error(emulator::ErrorCode::ConfigError,
                         "{MS7004|" + std::string(QT_TRANSLATE_NOOP("MS7004", "Map file entry is incorrect")) + "} " + line);
             }
@@ -180,8 +178,8 @@ void MS7004::reset(const bool cold)
     compat_lock_guard lock(m_queue_mutex);
     m_queue.clear();
     m_queued = false;
-    m_shift_host = m_ctrl_host = m_shift_machine = m_ctrl_machine = false;
-    m_forced = 0;
+    reset_shift();
+    m_ctrl_host = m_ctrl_machine = false;
     m_fks = false;
     m_wait = 0;
     m_held.clear();
@@ -238,7 +236,7 @@ void MS7004::send_key_id(const std::string &id, bool down)
             KeyEntry e;
             e.host = KEY_ID_BASE + (unsigned int)i;
             e.code = m_id_codes[i].second;
-            e.shift = SHIFT_ANY;
+            e.shift = ShiftMode::Keep;
             e.letter = false;
             press(e, down);
             return;
@@ -347,10 +345,8 @@ void MS7004::arm_repeat_locked()
 // Set ВР as the terminal must see it. Release code $B3 clears СУ
 // first on КСМ. If we synthesized ВР for a marked key while СУ is
 // held, send another $B3 to clear ВР and restore СУ with its own code.
-void MS7004::set_shift(bool down, bool forced)
+void MS7004::drive_shift(bool down, bool forced)
 {
-    if (m_shift_machine == down) return;
-    m_shift_machine = down;
     if (down) {
         send_locked(CODE_SHIFT);
         return;
@@ -366,11 +362,7 @@ void MS7004::press(const KeyEntry &e, bool down)
 {
     compat_lock_guard lock(m_queue_mutex);
 
-    if (e.code == CODE_SHIFT) {
-        m_shift_host = down;
-        if (m_forced == 0) set_shift(down, false);
-        return;
-    }
+    if (e.code == CODE_SHIFT) return shift_key(down);
     if (e.code == CODE_CTRL) {
         m_ctrl_host = down;
         if (m_ctrl_machine == down) return;
@@ -385,10 +377,7 @@ void MS7004::press(const KeyEntry &e, bool down)
         // Ignore duplicate KEYDOWN or a fourth
         // ordinary key as firmware does.
         if (held < m_held.size() || m_held.size() >= MAX_HELD) return;
-        if (e.shift != SHIFT_ANY) {
-            set_shift((e.shift == SHIFT_ON) != fks_inverts(e), true);
-            m_forced++;
-        }
+        shift_symbol(e.host, e.shift, true, fks_inverts(e));
         send_locked(e.code);
         m_held.push_back(std::make_pair(e.host, e.code));
         m_repeat_left = m_repeat_delay;
@@ -399,10 +388,7 @@ void MS7004::press(const KeyEntry &e, bool down)
         const bool last = (held + 1 == m_held.size());
         m_held.erase(m_held.begin() + held);
         if (last) arm_repeat_locked();
-        if (e.shift != SHIFT_ANY && m_forced > 0) {
-            m_forced--;
-            if (m_forced == 0) set_shift(m_shift_host, true);
-        }
+        shift_symbol(e.host, e.shift, false);
     }
 }
 
@@ -698,6 +684,7 @@ emulator::Result MS7004::load_state(const StateReader &r)
     emulator::Result res = Keyboard::load_state(r);
     if (!res) return res;
     compat_lock_guard lock(m_queue_mutex);
+    reset_shift();
     r.b("shift_machine", m_shift_machine);
     r.b("ctrl_machine", m_ctrl_machine);
     r.b("repeat_on", m_repeat_on);
@@ -724,8 +711,7 @@ emulator::Result MS7004::load_state(const StateReader &r)
     m_sound_command = 0;
     m_queue.clear();
     m_queued = false;
-    m_shift_host = m_ctrl_host = false;
-    m_forced = 0;
+    m_ctrl_host = false;
     m_held.clear();
     m_repeat_armed = false;
     m_repeating = false;

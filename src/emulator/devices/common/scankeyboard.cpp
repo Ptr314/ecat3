@@ -79,19 +79,8 @@ emulator::Result ScanKeyboard::load_config(SystemData *sd)
                 for (size_t i=0; i< keys.size(); i++)
                     if (keys[i] != "__")
                     {
-                        int shift_state = SHIFT_STATE_KEEP;
-                        std::string key_name;
-                        size_t key_len = keys[i].length();
-                        if (key_len > 1 && keys[i].back() == '_') {
-                            key_name = keys[i].substr(0, key_len-1);
-                            shift_state = SHIFT_STATE_OFF;
-                        } else
-                        if (key_len > 1 && keys[i].back() == '^') {
-                            key_name = keys[i].substr(0, key_len-1);
-                            shift_state = SHIFT_STATE_ON;
-                        } else
-                            key_name = keys[i];
-                        unsigned int key_code = translate_key(key_name);
+                        ShiftMode shift_state;
+                        unsigned int key_code = translate_matrix_key(keys[i], shift_state);
                         if (key_code == _FFFF)
                             return emulator::Result::error(emulator::ErrorCode::ConfigError, "{ScanKeyboard|" + std::string(QT_TRANSLATE_NOOP("ScanKeyboard", "Unknown key")) + "} " + keys[i]);
                         else
@@ -218,23 +207,9 @@ void ScanKeyboard::send_key_id(const std::string &id, bool press)
 
     for (size_t i = 0; i < id_data.size(); i++)
         if (id_data[i].id == id) {
-            const unsigned int mask = create_mask(1, id_data[i].out_line);
-            if (press)
-                key_array[id_data[i].scan_line] &= ~mask;
-            else
-                key_array[id_data[i].scan_line] |= mask;
-            calculate_out();
+            matrix_key(id_data[i].scan_line, id_data[i].out_line, press);
             return;
         }
-}
-
-//stored_shift follows every decision about Shift: a host key with a forced
-//Shift restores it on release, and must not bring back a state the drawing
-//has changed since
-void ScanKeyboard::set_shift_state(bool pressed)
-{
-    stored_shift = pressed ? 0 : 1;
-    i_shift.change(stored_shift);
 }
 
 void ScanKeyboard::set_ctrl_state(bool pressed)
@@ -242,95 +217,54 @@ void ScanKeyboard::set_ctrl_state(bool pressed)
     i_ctrl.change(pressed ? 0 : 1);
 }
 
-bool ScanKeyboard::matrix_shift_pressed() const
+// The caller publishes the complete matrix with calculate_out() after
+// changing both the modifier contact and the ordinary key.
+void ScanKeyboard::drive_shift(bool down, bool)
 {
-    return (key_array[mshift_scan] & create_mask(1, mshift_out)) == 0;
+    if (mshift_scan < 0) i_shift.change(down ? 0 : 1);
+    else set_contact(mshift_scan, mshift_out, down);
 }
 
-void ScanKeyboard::set_matrix_shift(bool pressed)
+void ScanKeyboard::set_contact(unsigned scan, unsigned out, bool down)
 {
-    const unsigned int mask = create_mask(1, mshift_out);
-    if (pressed) key_array[mshift_scan] &= ~mask;
-    else         key_array[mshift_scan] |= mask;
+    const unsigned int mask = create_mask(1, out);
+    if (down) key_array[scan] &= ~mask;
+    else      key_array[scan] |= mask;
 }
 
-void ScanKeyboard::key_down(unsigned int key)
+void ScanKeyboard::matrix_key(unsigned scan, unsigned out, bool down)
 {
-    //qDebug() << "DOWN" << Qt::hex << key;
-    if (key == code_nmi) { m_nmi_pending = 0; return; }
-    if (key == code_ctrl) {
-        i_ctrl.change(0);
-        note_id(role_id(KEY_ROLE_CTRL), true);
+    if ((int)scan == mshift_scan && (int)out == mshift_out) shift_key(down);
+    else set_contact(scan, out, down);
+    calculate_out();
+}
+
+void ScanKeyboard::host_key(unsigned key, bool down)
+{
+    if (key == code_nmi) {
+        m_nmi_pending = down ? 0 : 1;
+    } else if (key == code_ctrl) {
+        set_ctrl_state(down);
+        note_id(role_id(KEY_ROLE_CTRL), down);
     } else if (key == code_shift) {
-        stored_shift = 0;
-        i_shift.change(0);
-        note_id(role_id(KEY_ROLE_SHIFT), true);
+        shift_key(down);
+        note_id(role_id(KEY_ROLE_SHIFT), down);
     } else if (key == code_ruslat) {
-        i_ruslat.change(0);
-        set_rus(!rus_mode);
-        note_id(role_id(KEY_ROLE_RUS_LINE), true);
+        // Only the press toggles the register. On release just lift the line.
+        i_ruslat.change(down ? 0 : 1);
+        if (down) set_rus(!rus_mode);
+        note_id(role_id(KEY_ROLE_RUS_LINE), down);
     } else {
-        for (size_t i=0; i<scan_data.size(); i++)
-            if (scan_data[i].key_code == key)
-            {
-                //qDebug() << "SCAN INDEX" << i;
-                if (scan_data[i].shift_state != SHIFT_STATE_KEEP) {
-                    if (mshift_scan >= 0) {
-                        mshift_saved = matrix_shift_pressed();
-                        set_matrix_shift(scan_data[i].shift_state == SHIFT_STATE_ON);
-                    } else {
-                        stored_shift = i_shift.value;
-                        i_shift.change(scan_data[i].shift_state==SHIFT_STATE_ON?0:1);
-                    }
-                }
-
-                unsigned int l = scan_data[i].scan_line;
-                key_array[l] &= ~create_mask(1, scan_data[i].out_line);
-                calculate_out();
-                //qDebug() << l << Qt::hex << key_array[l];
-
-                //So that typing on the real keyboard lights the drawing up as well
-                note_id(id_at(l, scan_data[i].out_line), true);
-            }
-    }
-}
-
-void ScanKeyboard::key_up(unsigned int key)
-{
-    //qDebug() << "UP" << key;
-    if (key == code_nmi) { m_nmi_pending = 1; return; }
-    if (key == code_ctrl) {
-        i_ctrl.change(1);
-        note_id(role_id(KEY_ROLE_CTRL), false);
-    } else if (key == code_shift) {
-        stored_shift = 1;
-        i_shift.change(1);
-        note_id(role_id(KEY_ROLE_SHIFT), false);
-    } else if (key == code_ruslat) {
-        //Only the press toggles the register. Toggling on the release too
-        //cancels the press out, and what the machine is left with is whatever
-        //its own indicator line happened to say - which is why the Орион
-        //configs used to invert ruslat_led to get the right letters out
-        i_ruslat.change(1);
-        note_id(role_id(KEY_ROLE_RUS_LINE), false);
-    } else {
-        for (size_t i=0; i<scan_data.size(); i++)
-            if (scan_data[i].key_code == key)
-            {
-                unsigned int l = scan_data[i].scan_line;
-                key_array[l] |= create_mask(1, scan_data[i].out_line);
-                calculate_out();
-
-                if (scan_data[i].shift_state != SHIFT_STATE_KEEP) {
-                    if (mshift_scan >= 0) {
-                        set_matrix_shift(mshift_saved);
-                        calculate_out();
-                    } else
-                        i_shift.change(stored_shift);
-                }
-
-                note_id(id_at(l, scan_data[i].out_line), false);
-            }
+        for (const auto &entry : scan_data) {
+            if (entry.key_code != key) continue;
+            // Publish a matrix Shift with the contact in one pass. A separate
+            // Shift line must stay asserted until the key has been released.
+            const bool after = !down && mshift_scan < 0;
+            if (!after) shift_symbol(key, entry.shift_state, down);
+            matrix_key(entry.scan_line, entry.out_line, down);
+            if (after) shift_symbol(key, entry.shift_state, false);
+            note_id(id_at(entry.scan_line, entry.out_line), down);
+        }
     }
 }
 
@@ -342,7 +276,7 @@ void ScanKeyboard::reset(bool cool)
 {
     Keyboard::reset(cool);
     memset(&key_array, _FFFF, sizeof(key_array));
-    stored_shift = 1;
+    reset_shift();
     i_shift.change(1);
     i_ctrl.change(1);
     m_nmi_pending = -1;
@@ -483,7 +417,6 @@ void ScanKeyboard::save_state(StateWriter &w)
     //tape, and which of the two the register follows decides the alphabet
     w.n("led_line", static_cast<uint32_t>(led_line));
     w.n("led_taken", static_cast<uint32_t>(led_taken));
-    w.u("stored_shift", stored_shift, 16);
     //key_array is the matrix the host is holding down, and the host holds
     //nothing when a snapshot is opened
 }
@@ -494,7 +427,10 @@ emulator::Result ScanKeyboard::load_state(const StateReader &r)
     if (!res) return res;
     r.u("led_line", led_line);
     r.u("led_taken", led_taken);
-    r.u("stored_shift", stored_shift);
+    // Consume the legacy key-up cache without restoring held host input.
+    unsigned old_shift = 1;
+    r.u("stored_shift", old_shift);
+    reset_shift();
     //Nobody is holding a key, and in this matrix that is all ones: a bit goes
     //to 0 while its key is down (key_down() clears it, reset() fills the array
     //with _FFFF). Zeroed, the machine found every key of the matrix pressed at
@@ -505,6 +441,11 @@ emulator::Result ScanKeyboard::load_state(const StateReader &r)
     return emulator::Result::ok();
 }
 
+void ScanKeyboard::state_restored()
+{
+    // A saved active-low Shift line belongs to a key no longer held.
+    if (mshift_scan < 0 && i_shift.value == 0) i_shift.change(1);
+}
 
 std::vector<DeviceFieldInfo> ScanKeyboard::get_device_fields()
 {

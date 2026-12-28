@@ -3,3 +3,6 @@
 [keyboard.last] &333
 [keyboard.last] &200
 [keyboard.last] &203
+[keyboard.last] &355
+[keyboard.last] &256
+[keyboard.last] &263
