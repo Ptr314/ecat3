@@ -31,6 +31,9 @@ LOG ram.value16(7532,7535)
 LOG display.tas
 LOG display.tap
 LOGDEFS _16,_16
+# Real PK-11/16: TAS[0..1] show the last 32 pixels in turquoise (VM1/VD0).
+# Each row is 800 black + 32 #42A284 pixels. Row 2 is entirely black.
+LOG display.line_crc(0,2)
 LOG display.frame_crc
 LOGDEFS _16,_8
 # WCSR @013000. Clear the VM8 buffer, make codes 0 and 1 red and blue.
