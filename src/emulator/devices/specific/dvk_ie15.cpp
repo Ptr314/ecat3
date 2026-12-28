@@ -425,13 +425,6 @@ emulator::Result IE15IO::load_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{IE15IO|" + std::string(QT_TRANSLATE_NOOP("IE15IO", "Display of type ie15-display is expected")) + "} " + name);
 
-    // Direct access assumes plain writable RAM without callbacks.
-    // load_config() checks only for a Memory device of at least 4 KiB.
-    m_vram_dev = dynamic_cast<Memory*>(im->dm->get_device_by_name(cd->get_parameter("vram").value, false));
-    if (m_vram_dev == nullptr || m_vram_dev->get_size() < 0x1000)
-        return emulator::Result::error(emulator::ErrorCode::ConfigError,
-            "{IE15IO|" + std::string(QT_TRANSLATE_NOOP("IE15IO", "Video memory of 4 KB is expected")) + "} " + name);
-
     const std::string kbd = cd->get_parameter("keyboard", false).value;
     if (!kbd.empty()) {
         m_keyboard = dynamic_cast<IE15Keyboard*>(im->dm->get_device_by_name(kbd, false));
@@ -440,6 +433,18 @@ emulator::Result IE15IO::load_config(SystemData *sd)
                 "{IE15IO|" + std::string(QT_TRANSLATE_NOOP("IE15IO", "Keyboard of type ie15-keyboard is expected")) + "} " + kbd);
         m_keyboard->set_terminal(this);
     }
+    return emulator::Result::ok();
+}
+
+emulator::Result IE15IO::wiring_complete()
+{
+    // Later devices can still size RAM or install access callbacks in load_config().
+    const std::string vram = cd->get_parameter("vram").value;
+    m_vram_dev = dynamic_cast<RAM*>(im->dm->get_device_by_name(vram, false));
+    if (m_vram_dev == nullptr || m_vram_dev->get_size() < 0x1000 || !m_vram_dev->is_plain())
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            "{IE15IO|" + std::string(QT_TRANSLATE_NOOP("IE15IO", "Expected at least 4 KiB of video RAM without access callbacks"))
+            + "} " + name + ": " + vram);
     return emulator::Result::ok();
 }
 
@@ -467,6 +472,7 @@ void IE15IO::reset(bool cold)
     m_draw_x = 0;
     m_row_start = _FFFF;
     memset(m_cells, 0, sizeof(m_cells));
+    m_cells_on = m_cells_off = false;
     m_frame = 0;
     m_snow = 0;
     m_rx_char = m_tx_char = 0;
@@ -897,6 +903,8 @@ void IE15IO::save_state(StateWriter &w)
     w.n("draw_x", m_draw_x);
     w.u("row_start", m_row_start);
     w.array("cells", m_cells, 80);
+    w.b("cells_on", m_cells_on);
+    w.b("cells_off", m_cells_off);
     w.n("frame", m_frame);
     w.n("snow", m_snow);
     w.u("rx_char", m_rx_char, 8);
@@ -950,9 +958,11 @@ emulator::Result IE15IO::load_state(const StateReader &r)
     if (m_draw_x > 80) m_draw_x = 80;
     r.u("row_start", m_row_start);
     r.array("cells", m_cells, 80);
+    // A blank cell alone cannot tell us whether video was enabled.
+    // Older snapshots keep both flags at their cold reset defaults.
+    r.b("cells_on", m_cells_on);
+    r.b("cells_off", m_cells_off);
     r.u("frame", m_frame);
-    // The snapshot saves the snow count but omits m_cells_on and
-    // m_cells_off. Restoring mid-line can miss that line in the count.
     r.u("snow", m_snow);
     r.u("rx_char", m_rx_char);
     r.b("rx_full", m_rx_full);

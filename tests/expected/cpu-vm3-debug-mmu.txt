@@ -1,0 +1,14 @@
+[cpu.halt_mode] &000000
+[cpu.mmu] &000001 &000200 &000000 &000000
+[cpu.traps] &000000
+[cpu.command] &177777
+[cpu.command] &177777
+[cpu.mmu] &000001 &000200 &000000 &000000
+[cpu.traps] &000000
+[cpu.command] &012345
+[cpu.mmu] &000001 &000200 &000000 &000000
+[cpu.traps] &000000
+[cpu.traps] &000001
+[cpu.trap_vector] &000250
+[cpu.mmu] &100005 &000200 &000000 &000000
+[ram.value16] &001774: &040000

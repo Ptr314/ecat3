@@ -2258,14 +2258,14 @@
         <translation>Очаква се екран от типа ie15-display</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Video memory of 4 KB is expected</source>
-        <translation>Очаква се видеопамет от 4 КБ</translation>
-    </message>
-    <message>
         <location line="+7"/>
         <source>Keyboard of type ie15-keyboard is expected</source>
         <translation>Очаква се клавиатура от типа ie15-keyboard</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Expected at least 4 KiB of video RAM without access callbacks</source>
+        <translation>За видеопаметта са необходими поне 4 КиБ RAM без обработчици за достъп</translation>
     </message>
 </context>
 <context>

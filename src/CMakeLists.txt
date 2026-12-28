@@ -514,23 +514,36 @@ if(ENABLE_GUI)
     endif()
 endif()
 
+# Check the core in its own language mode even when a frontend needs C++17.
+# The older MinGW kits only build the Qt 5 frontend.
+if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
+    set(core_cxx11_sources ${ECAT_CORE_SOURCES})
+    list(FILTER core_cxx11_sources INCLUDE REGEX "/src/emulator/")
+    add_library(check_core_cxx11 OBJECT EXCLUDE_FROM_ALL ${core_cxx11_sources})
+    set_target_properties(check_core_cxx11 PROPERTIES
+        CXX_STANDARD 11 CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_compile_options(check_core_cxx11 PRIVATE -pedantic-errors)
+    target_link_libraries(check_core_cxx11 PRIVATE dsk_tools_core)
+    if(QT_VERSION_MAJOR EQUAL 5 AND NOT ENABLE_HEADLESS AND NOT ENABLE_SELFTEST)
+        # thread_compat.h selects QThread on MinGW 4.9 or with FORCE_QT_THREADING.
+        target_link_libraries(check_core_cxx11 PRIVATE Qt5::Core)
+    else()
+        target_compile_definitions(check_core_cxx11 PRIVATE FORCE_STD_THREADING)
+    endif()
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "9")
+        # These GCC versions diagnose the semicolon after the flag operators
+        # in definitions.h. Keep project headers under -pedantic-errors.
+        target_include_directories(check_core_cxx11 SYSTEM PRIVATE
+            $<TARGET_PROPERTY:dsk_tools_core,INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
+endif()
+
 # The two console programs share the same Qt-free objects, including the
 # in-memory renderer. Only the frontend needs the optional MCP server.
 if(ENABLE_HEADLESS OR ENABLE_SELFTEST)
     set(CMAKE_AUTOMOC OFF)
     set(CMAKE_AUTOUIC OFF)
     set(CMAKE_AUTORCC OFF)
-    # The console targets require C++17, which hides newer language features
-    # in the emulator. Compile just the core separately, without linking it.
-    if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
-        set(core_cxx11_sources ${ECAT_CORE_SOURCES})
-        list(FILTER core_cxx11_sources INCLUDE REGEX "/src/emulator/")
-        add_library(check_core_cxx11 OBJECT EXCLUDE_FROM_ALL ${core_cxx11_sources})
-        set_target_properties(check_core_cxx11 PROPERTIES CXX_STANDARD 11 CXX_EXTENSIONS OFF)
-        target_compile_options(check_core_cxx11 PRIVATE -pedantic-errors)
-        target_compile_definitions(check_core_cxx11 PRIVATE FORCE_STD_THREADING)
-        target_link_libraries(check_core_cxx11 PRIVATE dsk_tools_core)
-    endif()
 
     add_library(ecat_console_core OBJECT
         ${ECAT_CORE_SOURCES}

@@ -746,26 +746,30 @@ std::vector<std::pair<std::string, std::string>> k1801vm1::get_flags()
 // without raising faults or updating SR0 or the PDRs. In ВМ3 console
 // mode the low 32 KiB select shadow memory. Wider addresses are already
 // physical. Use the mapper's debug accessors to avoid bus side effects.
-// A failed translation currently maps each byte to physical address 0.
-unsigned int k1801vm1::peek_mem(unsigned int address)
+bool k1801vm1::debug_address(unsigned int address, uint32_t &pa) const
 {
     if (core->is_vm3() && address <= 0xFFFF)
-        return mm->get_direct(core->vm3_peek_address((uint16_t)address)) & 0xFF;
-    return CPU::peek_mem(address);
+        return core->vm3_peek_address((uint16_t)address, pa);
+    pa = address;
+    return true;
+}
+
+unsigned int k1801vm1::peek_mem(unsigned int address)
+{
+    uint32_t pa;
+    return debug_address(address, pa) ? CPU::peek_mem(pa) : 0xFF;
 }
 
 bool k1801vm1::poke_mem(unsigned int address, unsigned int value)
 {
-    if (core->is_vm3() && address <= 0xFFFF)
-        return mm->poke(core->vm3_peek_address((uint16_t)address), value);
-    return CPU::poke_mem(address, value);
+    uint32_t pa;
+    return debug_address(address, pa) && CPU::poke_mem(pa, value);
 }
 
 bool k1801vm1::mem_writable(unsigned int address)
 {
-    if (core->is_vm3() && address <= 0xFFFF)
-        return mm->writable(core->vm3_peek_address((uint16_t)address));
-    return CPU::mem_writable(address);
+    uint32_t pa;
+    return debug_address(address, pa) && CPU::mem_writable(pa);
 }
 
 unsigned int k1801vm1::get_command()

@@ -455,6 +455,58 @@ LOG sound.mixed""", "ay.ecats.zip")
 [ts-ay2.selected] 0
 [sound.mixed] ts-ay1""")
 
+    def prepare_dvk1(self):
+        shutil.copytree(DEPLOY / "computers" / "dvk", self.machines / "dvk")
+        for name in ("15vvv.keys", "15vvv.map", "koi8.chr"):
+            shutil.copy(DEPLOY / "data" / name, self.root / "data")
+
+    def test_ie15_snow_state(self):
+        self.prepare_dvk1()
+        self.put("computers/line.ext", """@extends dvk/DVK-1.cfg
+@version line
+ie15-rom:image = line.rom
+""")
+        finish = """LOG ie15-io.snow
+COMMAND ie15-cpu.tstep(_200)
+LOG ie15-io.snow"""
+        expected = "[ie15-io.snow] 0\n[ie15-io.snow] 1"
+        # Loop with video enabled or disabled, then switch to the other
+        # loop partway through a glyph line. Save just after the switch.
+        for first, second in ((0xC8, 0xC0), (0xC0, 0xC8)):
+            with self.subTest(first=first):
+                rom = bytes((first, 0x10, 0, second, 0x10, 3))
+                self.put("computers/line.rom", rom.ljust(4096, b"\0"))
+                live = self.script("""COMMAND ie15-cpu.pause()
+COMMAND ie15-cpu.tstep(_4441)
+COMMAND ie15-cpu.setreg(PC,3)
+COMMAND ie15-cpu.tstep(1)
+SAVESTATE "line.ecats.zip"
+""" + finish, "line.ext")
+                self.assertEqual(live.strip(), expected)
+                restored = self.script("COMMAND ie15-cpu.pause()\n" + finish, "line.ecats.zip")
+                self.assertEqual(restored.strip(), expected)
+
+    def test_ie15_vram_errors(self):
+        self.prepare_dvk1()
+        self.put("bad.ecat", 'MACHINE "bad.ext"\nEXIT\n')
+        # The extra display registers its write callback after ie15-io loads.
+        for edits in (
+            "@before ie15-io\nalt : rom { size = _4k }\nie15-io:vram = alt",
+            "ie15-vram:size = _4095",
+            "ie15-io:vram = cpu",
+            """watch : orion-128-display {
+    mode = sel1
+    screen = sel2
+    rmain = ie15-vram
+    color = ram
+}""",
+        ):
+            with self.subTest(edits=edits):
+                self.put("computers/bad.ext", "@extends dvk/DVK-1.cfg\n@version bad\n"
+                         + edits + "\n")
+                self.cli("--script", "bad.ecat",
+                         error="Expected at least 4 KiB of video RAM without access callbacks")
+
     def test_argo_tape_state(self):
         shutil.copytree(DEPLOY / "computers" / "unior", self.machines / "unior")
         shutil.copy(DEPLOY / "software" / "unior" / "argo.a.bt", self.machines / "unior")

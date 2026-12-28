@@ -43,6 +43,10 @@ def run(build, work, fixture):
         raise RuntimeError("Missing screenshot setting")
     disks = work / "disks.cfg"
     config = Path("tests/files/cpu-static.cfg").read_text(encoding="utf-8")
+    config += """motors : port {
+    default = 4
+}
+"""
     for i in range(2):
         config += f"""disk{i} : fdd {{
     sides = 1
@@ -50,6 +54,9 @@ def run(build, work, fixture):
     sectors = 1
     sector_size = _512
     selector_value = {i}
+    title = disk{i}
+    ~motor_on = motors.value[2]
+    ~select = motors.value[0-1]
     files = "Test (*.dsk)"
 }}
 """

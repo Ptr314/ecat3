@@ -63,12 +63,15 @@ private:
     Interface i_density;
     Interface i_motor_on;
 
-    bool write_protect;
-    bool loaded;
     unsigned int m_generation = 0;      // bumped on every load/unload so controllers can drop cached tracks
-    // The window polls just this flag. Only the emulation thread accesses
-    // the corresponding image and clears the flag after a successful save.
+    // Toolbar hints only. The emulation thread owns the image and rechecks
+    // the dirty flag and motor activity before a timer-initiated save.
+    std::atomic<bool> write_protect{false};
+    std::atomic<bool> loaded{false};
     std::atomic<bool> m_modified{false};
+
+    // Both the frontend and the led field can consume a short motor pulse.
+    compat_mutex m_led_mutex;
     bool motor_on = false;
     bool m_motor_was_on = false;
     std::chrono::steady_clock::time_point led_start;

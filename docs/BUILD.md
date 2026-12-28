@@ -59,8 +59,9 @@ CTest запускает общие проверки ядра [eCat3-selftest](.
 
 ### Строгий C++11 для ядра
 
-В каталоге сборки с `ENABLE_HEADLESS` или `ENABLE_SELFTEST` и GCC либо Clang
-с интерфейсом GCC запустите отдельную цель из корня проекта.
+Цель `check_core_cxx11` доступна в [настольной сборке](../src/CMakeLists.txt)
+с GCC или Clang с интерфейсом GCC, в том числе при сборке только окна Qt.
+Для настроенного каталога `build-headless` выполните из корня проекта
 
 ```
 cmake --build build-headless --target check_core_cxx11
@@ -72,6 +73,29 @@ cmake --build build-headless --target check_core_cxx11
 Z80 и `std::thread`. Код фронтендов, платформенные модули из `src/platform/`
 (включая оба аудиодрайвера) и реализации библиотек из `src/libs/` в проверку не входят.
 Цель запускается отдельно от обычной сборки и CTest. Консольные программы сохраняют C++17.
+
+С MinGW 4.9.2 и 8.1.0 отключите консольные цели. Для проверки ветви `QThread`
+в [thread_compat.h](../src/emulator/thread_compat.h) выберите в `PATH` компилятор
+и Qt одного комплекта. В примере для PowerShell используются MinGW 4.9.2 и Qt 5.6.3.
+Для MinGW 8.1.0 укажите отдельный каталог сборки и путь `C:/DEV/Qt/5.15.2/mingw810_32`.
+
+```powershell
+cmake -S src -B build-qt492 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/DEV/Qt/5.6.3/mingw492_32 -DRENDERER_QT=ON -DFORCE_QT_THREADING=ON -DENABLE_HEADLESS=OFF -DENABLE_SELFTEST=OFF
+cmake --build build-qt492 --target check_core_cxx11 --verbose
+```
+
+В `dsk_tools` на ревизии `5b580644` макрос `ENABLE_ENUM_FLAG_OPERATORS(FSCaps)`
+разворачивается в определения функций. Точку с запятой после последней функции
+в [definitions.h](../src/libs/dsk_tools/src/definitions.h) GCC 4.9.2 и 8.1.0
+с `-pedantic-errors` считают лишней. GCC 13.1.0 принимает этот заголовок.
+Только для GCC до 9 строгая цель берёт каталоги `include` и `src` из интерфейса
+`dsk_tools_core` как системные (`-isystem`). Заголовки проекта остаются под
+`-pedantic-errors`. Флаги обычных целей и сам подмодуль не меняются.
+
+Подключайте `dsk_tools/core.h` через каталог библиотеки. Путь
+`libs/dsk_tools/src/utils.h` через корень проекта (`-I.../src`) обходит
+`-isystem`, если так впервые подключается `definitions.h`. Пример подключения
+через публичный заголовок есть в [ScriptLog](../src/emulator/script/script_log.cpp).
 
 ## Windows
 

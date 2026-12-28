@@ -227,9 +227,7 @@ private:
     // Using its buffer avoids a virtual call per fetch (up to 80 x 275
     // cells per frame at 50 Hz). On reset, IE15IO binds both views.
     // Memory::load_state() restores the bytes in place.
-    // Direct access requires writable RAM without access callbacks.
-    // load_config() only checks for a Memory device of at least 4 KiB.
-    Memory * m_vram_dev = nullptr;
+    RAM * m_vram_dev = nullptr;
     uint8_t * m_vram = nullptr;
 
     // Video memory (ЗУ)
@@ -323,6 +321,7 @@ private:
 public:
     IE15IO(InterfaceManager *im, EmulatorConfigDevice *cd);
     emulator::Result load_config(SystemData *sd) override;
+    emulator::Result wiring_complete() override;
     void reset(bool cold) override;
     void clock(unsigned int counter) override;
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Distinguish an unmapped debugger fetch from RAM at physical zero.
+# @timeout 30
+
+MACHINE "../tests/files/e85-cpu-lines.ext"
+COMMAND cpu.pause()
+LOGDEFS _16,_8
+LOG cpu.halt_mode
+COMMAND cpu.setreg(PSW,0)
+COMMAND cpu.setreg(KPAR2,0)
+COMMAND cpu.setreg(KPDR2,0)
+COMMAND cpu.setreg(SR0,1)
+COMMAND cpu.setreg(PC,&40000)
+LOG cpu.mmu
+LOG cpu.traps
+COMMAND ram.set16(0,1)
+LOG cpu.command
+COMMAND ram.set16(0,2)
+LOG cpu.command
+LOG cpu.mmu
+LOG cpu.traps
+
+# A resident page maps both bytes to consecutive physical addresses.
+COMMAND cpu.setreg(KPDR2,&77406)
+COMMAND ram.set16(0,&12345)
+LOG cpu.command
+LOG cpu.mmu
+LOG cpu.traps
+
+# Fetch as the guest from the missing page. Page 0 holds the vector and stack.
+COMMAND cpu.setreg(KPDR2,0)
+COMMAND cpu.setreg(KPAR0,0)
+COMMAND cpu.setreg(KPDR0,&77406)
+COMMAND cpu.setreg(SP,&2000)
+COMMAND ram.set16(&250,&300,&340)
+COMMAND cpu.tstep(1)
+LOG cpu.traps
+LOG cpu.trap_vector
+LOG cpu.mmu
+LOG ram.value16(&1774)
+EXIT

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Check the IE15 video RAM write latch and address counter.
+
+MACHINE "dvk/DVK-1.cfg"
+COMMAND ie15-cpu.pause()
+LOGDEFS _16,_8
+
+# LDC R0, LDA R0, OTA. Select address 1234 via ports 02 and 03.
+COMMAND ie15-rom.set(0,$20,$29,$D0,$F2,$20,$C0,$D0,$F3)
+# Write 125, then 253. Only the second OTA 00 stores a byte and advances.
+COMMAND ie15-rom.set(_8,$20,$55,$D0,$F0,$20,$AB,$D0,$F0)
+COMMAND ie15-cpu.tstep(_6)
+LOG ie15-vram.value(&1234,&1234)
+LOG ie15-io.ptr
+COMMAND ie15-cpu.tstep(_3)
+LOG ie15-vram.value(&1234,&1234)
+LOG ie15-io.ptr
+COMMAND ie15-cpu.tstep(_3)
+LOG ie15-vram.value(&1234,&1234)
+LOG ie15-io.ptr
+EXIT

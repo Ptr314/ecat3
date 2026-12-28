@@ -49,7 +49,6 @@ emulator::Result FDC::load_drives(unsigned int min, unsigned int max, std::vecto
 
 FDD::FDD(InterfaceManager *im, EmulatorConfigDevice *cd):
       ComputerDevice(im, cd)
-    , loaded(false)
     , stream_format(FDD_STREAM_PLAIN)
     , buffer(nullptr)
     , side(0)
@@ -1368,16 +1367,14 @@ void FDD::ConvertStreamFormat()
 
 void FDD::interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value)
 {
-    // if (callback_id == CALLBACK_MOTOR_ON) {
-        motor_on = ((i_motor_on.value & 1) == 0) && is_selected();
-        if (motor_on) m_motor_was_on = true;
-        // if (is_selected())
-        // qDebug() << "MOT" << selector << motor_on << (i_motor_on.value & 1);
-    // }
+    compat_lock_guard lock(m_led_mutex);
+    motor_on = ((i_motor_on.value & 1) == 0) && is_selected();
+    if (motor_on) m_motor_was_on = true;
 }
 
 bool FDD::is_led_on()
 {
+    compat_lock_guard lock(m_led_mutex);
     if (motor_on || m_motor_was_on) {
         m_motor_was_on = false;
         led_start = std::chrono::steady_clock::now();
@@ -1454,8 +1451,11 @@ void FDD::save_state(StateWriter &w)
     w.n("sector", static_cast<uint32_t>(sector));
     w.n("position", static_cast<uint32_t>(position));
     w.n("selector", selector);
-    w.b("motor_on", motor_on);
-    w.b("motor_was_on", m_motor_was_on);
+    {
+        compat_lock_guard lock(m_led_mutex);
+        w.b("motor_on", motor_on);
+        w.b("motor_was_on", m_motor_was_on);
+    }
     w.b("protected", write_protect);
     w.b("loaded", loaded);
     w.n("generation", m_generation);
@@ -1551,9 +1551,14 @@ emulator::Result FDD::load_state(const StateReader &r)
     r.u("sector", sector);
     r.u("position", position);
     r.u("selector", selector);
-    r.b("motor_on", motor_on);
-    r.b("motor_was_on", m_motor_was_on);
-    r.b("protected", write_protect);
+    {
+        compat_lock_guard lock(m_led_mutex);
+        r.b("motor_on", motor_on);
+        r.b("motor_was_on", m_motor_was_on);
+        led_active = false;
+    }
+    bool protect = false;
+    if (r.b("protected", protect)) write_protect = protect;
     m_modified = false;
     m_deleted.clear();
     //Without the keys the disk of the snapshot has been in long enough
@@ -1793,7 +1798,11 @@ bool FDD::get_field(const std::string &field, unsigned int from, unsigned int to
     if (field == "modified")    { out.values.push_back(m_modified?1:0);     return true; }
     if (field == "protected")   { out.values.push_back(write_protect?1:0);  return true; }
     if (field == "selected")    { out.values.push_back(is_selected()?1:0);  return true; }
-    if (field == "motor")       { out.values.push_back(motor_on?1:0);       return true; }
+    if (field == "motor") {
+        compat_lock_guard lock(m_led_mutex);
+        out.values.push_back(motor_on ? 1 : 0);
+        return true;
+    }
     if (field == "led")         { out.values.push_back(is_led_on()?1:0);    return true; }
     if (field == "track")       { out.values.push_back(track);              return true; }
     if (field == "tracks")      { out.values.push_back(tracks);             return true; }

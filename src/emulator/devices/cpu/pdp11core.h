@@ -342,8 +342,13 @@ public:
     enum { FP_STATE_WORDS = 6 * 4 + 3 };
     void get_fp(uint16_t * out) const;
     void set_fp(const uint16_t * in);
-    // Translate for the debugger without raising faults or updating SR0 or PDRs.
-    uint32_t vm3_peek_address(uint16_t va) { return vm3_translate(va, false, true); }
+    // Debugger probes never raise faults or update SR0 or PDRs.
+    // UINT32_MAX is outside the physical address space, including SEL.
+    bool vm3_peek_address(uint16_t va, uint32_t &pa)
+    {
+        pa = vm3_translate(va, false, true);
+        return pa != UINT32_MAX;
+    }
     void get_vm3(uint16_t * out) const;
     void set_vm3(const uint16_t * in);
 

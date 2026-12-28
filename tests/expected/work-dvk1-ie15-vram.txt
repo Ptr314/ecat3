@@ -1,0 +1,6 @@
+[ie15-vram.value] &001234: &000000
+[ie15-io.ptr] &001234
+[ie15-vram.value] &001234: &000000
+[ie15-io.ptr] &001234
+[ie15-vram.value] &001234: &000253
+[ie15-io.ptr] &001235

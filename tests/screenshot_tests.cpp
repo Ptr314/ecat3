@@ -8,6 +8,7 @@
 #include <QByteArrayView>
 #include <QComboBox>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QTemporaryDir>
@@ -18,6 +19,7 @@
 #include <QPointer>
 #include <QSpinBox>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <functional>
 #include <future>
@@ -139,7 +141,8 @@ static bool exercise(MainWindow &window, const QString &fixture, const QByteArra
 
 // A queued refresh cannot finish until the emulation thread leaves this call.
 // An idle autosave tick, on the other hand, must finish while it is held.
-static bool check_tick(Emulator &e, const std::function<bool()> &tick, bool must_wait)
+static bool check_tick(Emulator &e, const std::function<bool()> &tick, bool must_wait,
+                       const std::function<void()> &before_dispatch = {})
 {
     std::promise<void> entered, release;
     auto start = entered.get_future(), stop = release.get_future();
@@ -149,6 +152,7 @@ static bool check_tick(Emulator &e, const std::function<bool()> &tick, bool must
             entered.set_value();
             timeout = stop.wait_for(std::chrono::milliseconds(must_wait ? 250 : 2000))
                 == std::future_status::timeout;
+            if (before_dispatch) before_dispatch();
         });
     });
     start.wait();
@@ -290,7 +294,18 @@ static bool autosave(MainWindow &window, const QString &fixture)
     auto &e = *window.e;
     auto a = dynamic_cast<FDD*>(e.dm->get_device_by_name("disk0", false));
     auto b = dynamic_cast<FDD*>(e.dm->get_device_by_name("disk1", false));
-    if (!a || !b || !action || !backups) return false;
+    auto motors = dynamic_cast<Port*>(e.dm->get_device_by_name("motors", false));
+    if (!a || !b || !motors || !action || !backups) return false;
+    auto pulse = [&](unsigned drive) {
+        motors->set_value(0, drive | 4);  // select with motor off
+        motors->set_value(0, drive);
+        motors->set_value(0, drive | 4);
+    };
+    auto icon = [&](const QString &drive) {
+        for (auto button : window.findChildren<QToolButton*>())
+            if (button->toolTip() == drive) return button->property("led_icon").toString();
+        return QString();
+    };
     action->setChecked(true);
     backups->setChecked(true);
     const auto tick = [&] {
@@ -327,7 +342,38 @@ static bool autosave(MainWindow &window, const QString &fixture)
         !a->is_modified() || contents(one) != blank) return false;
 
     e.invoke([&] { a->unload(); b->unload(); });
-    if (!mount(two) || !tick()) return false;
+    if (!mount(two)) return false;
+    // Start and stop both motors after the GUI has queued the first save,
+    // before the emulation thread can dispatch it.
+    if (!check_tick(e, tick, true, [&] { pulse(0); pulse(1); }) ||
+        contents(one) != blank || contents(two) != blank || !a->is_modified() || !b->is_modified()) {
+        std::cerr << "autosave did not defer a queued write during motor activity" << std::endl;
+        return false;
+    }
+    bool lamps = true;
+    e.invoke([&] {
+        e.debug_pause();
+        for (auto drive : {a, b}) {
+            DeviceFieldValue motor, led;
+            lamps &= drive->get_field("motor", 0, 0, motor) && motor.values.at(0) == 0 &&
+                     drive->get_field("led", 0, 0, led) && led.values.at(0) == 1;
+        }
+    });
+    if (!lamps || !check_tick(e, tick, false)) return false;
+    const QString access = ":/icons/floppy_access", mounted = ":/icons/floppy_mount";
+    const auto first = icon("disk0");
+    if (first != icon("disk1") || !tick()) return false;
+    const auto second = icon("disk0");
+    if (second != icon("disk1") || !((first == access && second == mounted) ||
+                                    (first == mounted && second == access))) return false;
+    // The five seconds are host time, even while the processor is paused.
+    QEventLoop wait;
+    QTimer::singleShot(3000, Qt::PreciseTimer, &wait, &QEventLoop::quit);
+    wait.exec();
+    if (!tick() || contents(one) != blank || contents(two) != blank) return false;
+    QTimer::singleShot(2100, Qt::PreciseTimer, &wait, &QEventLoop::quit);
+    wait.exec();
+    if (!tick() || icon("disk0") != mounted || icon("disk1") != mounted) return false;
     QByteArray x = blank, y = blank;
     x[0] = 11;
     y[0] = 22;
@@ -342,7 +388,7 @@ static bool autosave(MainWindow &window, const QString &fixture)
     x[0] = 33;
     y[0] = 44;
     if (contents(two) != y) return false;
-    e.invoke([&] { b->WriteByte(55); });
+    e.invoke([&] { b->WriteByte(55); pulse(1); });
     y[0] = 55;
     if (!eject(0) || a->get_loaded() || contents(one) != x || !load(window, fixture) ||
         contents(two) != y) return false;
@@ -354,7 +400,17 @@ static bool autosave(MainWindow &window, const QString &fixture)
         const QString path = dir.filePath(file);
         if (path != one && path != two && contents(path) != blank) return false;
     }
-    std::cout << "idle timer, conflicting mounts, autosave, backups, retry, eject, switch and close: ok" << std::endl;
+    // New drives start dark. Only the selected one should blink on a short pulse.
+    const QString empty = ":/icons/floppy_unmount";
+    if (!tick() || icon("disk0") != empty || icon("disk1") != empty) return false;
+    motors = dynamic_cast<Port*>(e.dm->get_device_by_name("motors", false));
+    if (!motors) return false;
+    e.invoke([&] { e.debug_run(false); pulse(1); });
+    if (!tick() || icon("disk0") != empty) return false;
+    if (icon("disk1") != access && !tick()) return false;
+    if (icon("disk1") != access || icon("disk0") != empty) return false;
+    if (!window.close() || window.e || !tick()) return false;
+    std::cout << "idle timer, motor pulses, pause, autosave, backups, retry, eject, switch and close: ok" << std::endl;
     return true;
 }
 
@@ -429,9 +485,8 @@ int main(int argc, char **argv)
     }
     MainWindow window;
     const auto machine = app.arguments().at(1), fixture = app.arguments().at(2);
-    const bool ok = exercise(window, machine, reference) && autosave(window, fixture) &&
-                    diagnostic_windows(window, fixture, machine) && debugger_views(window) &&
-                    board_views(window);
+    const bool ok = exercise(window, machine, reference) && diagnostic_windows(window, fixture, machine) &&
+                    debugger_views(window) && board_views(window) && autosave(window, fixture);
     if (window.e) window.e->stop_emulation();
     return ok ? 0 : 1;
 }

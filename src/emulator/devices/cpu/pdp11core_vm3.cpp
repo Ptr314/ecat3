@@ -109,14 +109,14 @@ uint32_t pdp11core::vm3_translate(uint16_t va, bool write, bool probe)
     }
 
     if (reason != 0) {
-        if (!probe) {
-            // The first abort freezes SR0 and SR2 until software clears
-            // the abort bits in SR0.
-            if ((m_sr0 & SR0_ABORTS) == 0)
-                m_sr0 = (uint16_t)((m_sr0 & 0000401) | reason | (mode << 5) | (page << 1));
-            m_mmu_abort = true;
-            m_abort = true;
-        }
+        // A probe cannot signal failure via m_abort. Zero is a valid address.
+        if (probe) return UINT32_MAX;
+        // The first abort freezes SR0 and SR2 until software clears
+        // the abort bits in SR0.
+        if ((m_sr0 & SR0_ABORTS) == 0)
+            m_sr0 = (uint16_t)((m_sr0 & 0000401) | reason | (mode << 5) | (page << 1));
+        m_mmu_abort = true;
+        m_abort = true;
         return 0;
     }
 

@@ -211,6 +211,8 @@ private:
     unsigned int m_reply_clocks = 4;
     unsigned int vm3_cycles(unsigned int legacy);
 
+    bool debug_address(unsigned int address, uint32_t &pa) const;
+
     virtual void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;
 
 public:

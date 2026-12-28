@@ -20,7 +20,18 @@
   значения за один `e->invoke()`. Напрямую можно читать неизменяемые данные и пользоваться
   методами с собственной синхронизацией, например `clock_now()`. Вызов `get_direct()`
   исключает побочные эффекты шинного цикла, но сам по себе потоки не синхронизирует.
-  Прямой опрос `FDD::is_led_on()` в `update_fdds()` остаётся отдельным местом для проверки.
+- **Индикаторы дисководов.** У каждого дисковода свой `compat_mutex` для мотора
+  и лампы. Его берут обработчик линий выбора и мотора, `FDD::is_led_on()`,
+  чтение полей `motor` и `led`, сохранение и восстановление признаков мотора.
+  Первый опрос после короткого импульса зажигает лампу на 5 с по часам хоста.
+  Окно и сценарий видят одну и ту же лампу. Пауза не останавливает отсчёт.
+  В снимок попадают уровень мотора и ещё не замеченный импульс.
+  Время подсветки остаётся на хосте.
+  Для значка наличие диска и защиту от записи можно читать атомарно.
+  Таймер Qt не ждёт `invoke()` на чистом диске или при горящей лампе.
+  Если во время ожидания автосохранения мотор включился, повторная проверка
+  в потоке эмуляции отложит запись. Извлечение, смена машины и выход сохраняют
+  изменения сразу, даже при горящей лампе.
 - **A card socket (class `sdcard`) is a toolbar button like a hard disk** (`CreateSDMenu`, `sd_show`, `sd_open`/`sd_eject`/`sd_write`/`sd_default`): the folder dialog, «Write into the folder» (the socket's `protect` taken off), eject, the default folder. A choice that would drop files the machine wrote into the card's memory asks first; turning writing on offers to `flush` them into the folder. The counts come through `e->invoke()`, since the overlay changes while the machine runs. A script, an MCP client or the remembered disks may change the card too, so the lamp timer (`update_fdds`) redraws the button when `attached` changes and the menu rereads the device each time it opens. The web page shows no such socket: it has no folders of the computer. Checked offscreen with a temporary hook in `main.cpp` (grab of the toolbar and the menu), removed after
 - **Remembered disks are a third step after `.cfg` and `.ext`**: with «Диски / Запоминать выбор» on (`[Core] remember_disks`), what the GUI puts into a drive of class `fdd`, `hdd` or `sdcard` (the AZBK card socket: a folder instead of an image, `Emulator::disk_path()` takes a directory too) - an image, nothing, write protection - goes to `[Disks]` of the ini as `<machine file relative to the root>|<device> = <image>|<protect>`, keyed by `sd.system_file` (the file opened, so an `.ext` never touches its base). `build_machine()` takes a snapshot of the configuration's drives first (`m_disk_defaults`, through the device fields `loaded`/`attached`, `path`/`file`, `protected`, and the commands `load`/`eject`/`protect`, so a new drive class needs no code here) and then restores the entries; an entry equal to the default is removed, not written. The restore is off unless the windowed frontend sets `set_restore_disks()`, and it does not for a command line script, a replay or MCP; a `.ecats` is never touched. A new recording starts with `record_disk_changes()`, since its replay restores nothing. `FDD::image_path` is the whole path (`file_name` is the bare name). The web page keeps the entries itself (localStorage `disk.<key>`, the floppy bytes in IndexedDB, since a visitor's file cannot be reopened by name; hard disk images are not kept): `prepareRememberedDisks()` hands them to the core before `wasm_load_machine` (`wasm_disks_prepare`, `wasm_disk_set_entry`, the images written back to their MEMFS paths `/tmp/<drive>/<name>`), and `wasm_disk_remember` / `wasm_disk_default` let the core decide the entry after a change
 - **Disk autosave lives in the window** (`MainWindow::fdd_autosave()`, `[Core] disk_autosave`, `disk_backups`), floppies only. `update_fdds()` tests the state, `!is_led_on() && is_modified()`, not the edge of the lamp, so a disk changed before the setting was on, or on a drive that never lit, is saved too; eject, load, machine change and exit save first, the lamp stays on for 5 s. `FDD::m_modified` is set only when bytes, marks or bits really change, so every path that writes the buffer must keep that (`store_byte()`). Export and change of medium (open, eject or restore default) share a single `invoke()`. Machine change and close save all drives before unloading any of them in that call. The original extension selects the format. Export through `QSaveFile`, copy the backup before commit, clear the modified flag only on success. A failure leaves the disk mounted and cancels the action. The status bar gives the reason. The timer skips retries for that generation until the lamp lights again, the setting changes or the user retries a drive action. One backup per `FDD::get_generation()` (`fdd_backup_gen`); the images under `computers/`, `software/`, `data/` always get one. Never under MCP, and not on a machine a script or a replay started or took over (`fdd_autosave_held`, set in `load_config()`, `start_script()` and on replay; what the user wrote before is saved first): the default is on, and `.ecat.ini` is what the tests run on with the windowed exe. `save_image()` treats every extension `load_image()` reads as sectors as sectors, and fails instead of succeeding silently on `.aim`, `.nib`, `.nic`.
@@ -68,6 +79,9 @@
 шестнадцатеричные. Процессор 15ИЭ у ДВК-1/2 использует восьмеричные числа.
 Изменение `RADIX` в сценарии не меняет формат окна. ВМ3 и F-11 показывают
 64 КиБ виртуальной памяти, вкладка маппера показывает физические адреса.
+При [отказе трансляции](core.md#adding-a-cpu-a-device-a-machine) в дампе процессора
+байт равен `377` (восьмеричное), редактирование недоступно. Страницу, отображённую
+на физический адрес 0, можно читать и править по обычным правилам.
 
 В листинге 8086/8088 адрес в текущем сегменте имеет вид `CS:IP`, вне него —
 пять шестнадцатеричных цифр. В полях перехода и в дампе адрес линейный.

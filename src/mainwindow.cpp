@@ -3009,9 +3009,15 @@ bool MainWindow::fdd_autosave(unsigned int n, const std::function<void()> &after
     QString error;
     e->invoke([&]() {
         for (unsigned i = all ? 0 : n; i < (all ? fdds_found : n + 1); ++i) {
-            // Do not repeat a failing export every 100 ms. A user action
-            // always retries, even without another write from the machine.
-            if (!all && !after && fdd_failed_gen[i] == fdds[i]->get_generation()) continue;
+            if (!all && !after) {
+                // The motor may have pulsed while the timer's save was queued.
+                // Explicit actions must still flush the disk before replacing it.
+                if (fdds[i]->is_led_on()) {
+                    fdd_failed_gen[i] = -1;
+                    continue;
+                }
+                if (fdd_failed_gen[i] == fdds[i]->get_generation()) continue;
+            }
             error = fdd_save_modified(i, backups);
             if (!error.isEmpty()) {
                 fdd_failed_gen[i] = fdds[i]->get_generation();
@@ -3041,7 +3047,7 @@ bool MainWindow::fdd_autosave_all(bool leaving)
 
 void MainWindow::update_fdds()
 {
-    // TODO: this event may happen after exiting or stopping emulator
+    if (!e) return;
     //One phase for every lamp of the tick: flipped per lit drive, two lit
     //drives flipped it back and both pictures froze - the first one lit, the
     //other one dark

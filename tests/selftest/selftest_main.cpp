@@ -1125,6 +1125,52 @@ bool check_late_repaint(const std::string &work_path, const std::string &data_pa
     return resumed && !display->has_valid_renderer() && !renderer.get_buffer();
 }
 
+// Scripts can inspect the instruction, but cannot call the debugger's
+// byte editor or ask whether it would accept a write.
+bool check_mmu_editor(const std::string &work_path, const std::string &data_path)
+{
+    NullRenderer renderer;
+    Emulator e(work_path, data_path, "", "", &renderer);
+    e.set_audio_enabled(false);
+    if (!e.load_config("../tests/files/cpu-disasm.ext")) return false;
+    bool ok = true;
+    for (const char *name : {"vm3", "f11"}) {
+        CPU *cpu = dynamic_cast<CPU *>(e.dm->get_device_by_name(name));
+        if (!cpu || !cpu->mm) return false;
+        cpu->set_context_value("PSW", 0);
+        cpu->set_context_value("KPAR2", 0);
+        cpu->set_context_value("SR0", 1);
+        const auto state = [&]() {
+            DeviceFieldValue out;
+            for (const char *field : {"mmu", "pdr", "traps"})
+                if (!cpu->get_field(field, 0, 0, out)) ok = false;
+            return out.values;
+        };
+        // Wider debugger addresses remain physical even with the MMU enabled.
+        if (!cpu->mem_writable(0x10000) || !cpu->poke_mem(0x10000, 0x56) ||
+            cpu->mm->get_direct(0x10000) != 0x56 || cpu->peek_mem(0x10000) != 0x56) return false;
+        // No mapping, beyond the first 64 bytes, and a valid mapping to zero.
+        for (unsigned pdr : {0u, 6u, 077406u}) {
+            cpu->set_context_value("KPDR2", pdr);
+            const unsigned va = pdr == 6 ? 040100 : 040000;
+            const bool mapped = pdr == 077406;
+            if (!cpu->mm->poke(0, 0x12)) return false;
+            const auto before = state();
+            const unsigned read = cpu->peek_mem(va);
+            const bool writable = cpu->mem_writable(va);
+            const bool written = cpu->poke_mem(va, 0x34);
+            const unsigned byte = cpu->mm->get_direct(0);
+            if (read != (mapped ? 0x12u : 0xFFu) || writable != mapped || written != mapped ||
+                byte != (mapped ? 0x34u : 0x12u) || before != state()) {
+                std::cout << name << " KPDR2=" << pdr << " read=" << read << " writable=" << writable
+                          << " written=" << written << " RAM[0]=" << byte << std::endl;
+                ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
 // SYNC freezes the responder and offset, but DIN must see fresh data.
 // Invalidate and refill the same cache entry while a transfer is pending.
 bool check_bus_selection(const std::string &work_path, const std::string &data_path)
@@ -1416,6 +1462,10 @@ int run_selftest(const std::string &work_path, const std::string &data_path, con
     const bool disasm_ok = check_disassembly(data_path, message);
     if (!disasm_ok) { std::cout << "FAIL disassembly: " << message << std::endl; failed++; }
     std::cout << "debugger listing: " << (disasm_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool editor_ok = check_mmu_editor(work_path, data_path);
+    if (!editor_ok) failed++;
+    std::cout << "VM3/F-11 debugger writes: " << (editor_ok ? "ok" : "FAILED") << std::endl;
 
     const bool clock_ok = check_clock_publication();
     if (!clock_ok) failed++;

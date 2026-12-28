@@ -21,6 +21,11 @@ vm3 : 1801vm3 {
     mapper = wide-map
     stopped = 1
 }
+f11 : km1811vm1 {
+    clock = _7700000
+    mapper = wide-map
+    stopped = 1
+}
 x86 : i8086 {
     clock = _7700000
     mapper = wide-map

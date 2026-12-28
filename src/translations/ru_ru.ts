@@ -2753,14 +2753,14 @@
         <translation>Ожидается экран типа ie15-display</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Video memory of 4 KB is expected</source>
-        <translation>Ожидается видеопамять на 4 Кбайт</translation>
-    </message>
-    <message>
         <location line="+7"/>
         <source>Keyboard of type ie15-keyboard is expected</source>
         <translation>Ожидается клавиатура типа ie15-keyboard</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Expected at least 4 KiB of video RAM without access callbacks</source>
+        <translation>Для видеопамяти требуется не менее 4 КиБ ОЗУ без обработчиков доступа</translation>
     </message>
 </context>
 <context>

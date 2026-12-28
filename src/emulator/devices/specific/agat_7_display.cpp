@@ -176,7 +176,7 @@ DeviceOptions Agat7Display::get_device_options()
                     }
         };
     return {};
-};
+}
 
 void Agat7Display::set_device_option(unsigned option_id, unsigned value_id)
 {

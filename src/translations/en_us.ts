@@ -2230,13 +2230,13 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Video memory of 4 KB is expected</source>
+        <location line="+7"/>
+        <source>Keyboard of type ie15-keyboard is expected</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>Keyboard of type ie15-keyboard is expected</source>
+        <location line="+13"/>
+        <source>Expected at least 4 KiB of video RAM without access callbacks</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
