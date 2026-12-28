@@ -490,11 +490,13 @@ const char* wasm_last_error()
 }
 
 EMSCRIPTEN_KEEPALIVE
-void wasm_key_event(int key, int modifiers, int press)
+int wasm_key_event(int key, int modifiers, int press)
 {
-    if (g_emulator && g_emulator->loaded) {
+    if (!g_emulator || !g_emulator->loaded) return 0;
+    g_emulator->invoke([&]() {
         g_emulator->key_event(key, modifiers, press != 0, true);
-    }
+    });
+    return 1;
 }
 
 // Settings > Keyboard of the page, a KeyRemapMode. The emulator keeps it
@@ -547,7 +549,7 @@ EMSCRIPTEN_KEEPALIVE
 void wasm_key_event_id(const char* id, int press)
 {
     if (g_emulator && g_emulator->loaded && id != nullptr) {
-        g_emulator->key_event_id(std::string(id), press != 0);
+        g_emulator->invoke([&]() { g_emulator->key_event_id(std::string(id), press != 0); });
     }
 }
 

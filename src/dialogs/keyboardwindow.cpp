@@ -315,7 +315,7 @@ void KeyboardView::press(const QString &id, bool down)
 {
     if (id.isEmpty()) return;
     const std::string sid = id.toStdString();
-    m_e->key_event_id(sid, down);
+    m_e->invoke([&]() { m_e->key_event_id(sid, down); });
 
     //KEYDOWN/KEYUP resolve a native id against the loaded machine, so a click
     //on the drawing replays exactly as it happened

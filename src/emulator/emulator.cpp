@@ -2453,7 +2453,10 @@ int Emulator::host_key(int key, unsigned int scan, int modifiers, bool press)
         }
     }
 
-    key_event(key, modifiers, press, true);
+    // The keyboard can drive the same port as a CPU bus strobe (BK 177716).
+    // Updating its pins from two threads can lose a release. Finish delivery
+    // before the GUI records the result of the keyboard's group filter.
+    invoke([&]() { key_event(key, modifiers, press, true); });
     return key;
 }
 
@@ -2472,7 +2475,7 @@ void Emulator::release_host_keys()
     }
     for (size_t i = 0; i < held.size(); i++) {
         //As a host key: one a key group swallowed is let go there too
-        key_event(held[i].key, 0, false, true);
+        invoke([&]() { key_event(held[i].key, 0, false, true); });
         //A recording would otherwise keep the key down for the rest of it
         record_key(static_cast<unsigned int>(held[i].key), held[i].scan, false);
     }

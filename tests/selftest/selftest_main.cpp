@@ -1432,6 +1432,45 @@ bool check_mute_thread(const std::string &work_path, const std::string &data_pat
     return !probe->value && probe->writer == probe->owner && probe->owner != std::this_thread::get_id();
 }
 
+// Script input already runs on the emulation thread. Exercise the window's
+// entry points, including an implicit release on focus loss.
+bool check_host_key_thread(const std::string &work_path, const std::string &data_path)
+{
+    struct Probe : Keyboard {
+        using Keyboard::Keyboard;
+        std::thread::id owner;
+        std::string events;
+        void reset(bool) override { owner = std::this_thread::get_id(); }
+        void key_down(unsigned) override { note('D'); }
+        void key_up(unsigned) override { note('U'); }
+        void note(char event) {
+            events += std::this_thread::get_id() == owner ? event : '!';
+        }
+    };
+    NullRenderer renderer;
+    EmulatorConfigDevice config("keyboard", "key-probe");
+    Emulator e(work_path, data_path, "", "", &renderer);
+    e.set_audio_enabled(false);
+    if (!e.load_config("../tests/files/cpu-static.cfg")) return false;
+    // run() looks up the keyboard by name. Leave the original device wired.
+    e.dm->get_device_by_name("keyboard")->name = "unused-keyboard";
+    InterfaceManager interfaces(e.dm);
+    e.dm->register_device(config.type, [](InterfaceManager *im, EmulatorConfigDevice *cd) -> ComputerDevice * {
+        return new Probe(im, cd);
+    });
+    if (!e.dm->add_device(&interfaces, &config)) return false;
+    Probe *probe = static_cast<Probe *>(e.dm->get_device_by_name(config.name));
+    e.init_video(nullptr);
+    e.run();
+    e.invoke([] {});
+    e.host_key(EmuKey::Left, 0, 0, true);
+    e.host_key(EmuKey::Left, 0, 0, false);
+    e.host_key(EmuKey::Right, 0, 0, true);
+    e.release_host_keys();
+    e.stop_emulation();
+    return probe->events == "DUDU" && probe->owner != std::this_thread::get_id();
+}
+
 int run_selftest(const std::string &work_path, const std::string &data_path, const std::string &exe)
 {
     std::vector<std::string> files;
@@ -1538,6 +1577,10 @@ int run_selftest(const std::string &work_path, const std::string &data_path, con
     const bool mute_ok = check_mute_thread(work_path, data_path);
     if (!mute_ok) failed++;
     std::cout << "mute thread: " << (mute_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool keys_ok = check_host_key_thread(work_path, data_path);
+    if (!keys_ok) failed++;
+    std::cout << "host key thread: " << (keys_ok ? "ok" : "FAILED") << std::endl;
 
     message.clear();
     const bool rate_ok = check_rate_match(message);

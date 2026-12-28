@@ -139,20 +139,9 @@ const CODE_TO_EMUKEY = {
     "Pause":           EmuKey.Pause,
 };
 
-// Keys that should be intercepted (prevent browser default action)
-const INTERCEPT_KEYS = new Set([
-    "Tab", "Escape", "Backspace", "Enter", "Space", "Pause",
-    "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown",
-    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
-    "Backquote", "Minus", "Equal",
-    // Firefox opens its quick find on ' and / and takes the typing that follows
-    "Quote", "Slash",
-]);
-
 // With Ctrl (Cmd on a Mac) these zoom the page, and the machine never sees
 // them: the screen fits the window, so the zoom is the only way left to make
-// the side columns smaller on a small display. Minus and Equal are in
-// INTERCEPT_KEYS, which used to swallow Ctrl+- and Ctrl+= as well
+// the side columns smaller on a small display.
 const ZOOM_KEYS = new Set(["Minus", "Equal", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0"]);
 
 // US symbols for physical positions. Host text, Caps Lock and AltGr do not
@@ -992,7 +981,7 @@ function setupKeyboard(module) {
     const held = new Map();
 
     const send = (emuKey, mods, press) =>
-        module.ccall("wasm_key_event", null, ["number", "number", "number"], [emuKey, mods, press ? 1 : 0]);
+        module.ccall("wasm_key_event", "number", ["number", "number", "number"], [emuKey, mods, press ? 1 : 0]);
 
     function onKey(event, press) {
         const id = event.code || event.key;
@@ -1004,38 +993,31 @@ function setupKeyboard(module) {
         // The browser's autorepeat is dropped, as the window drops Qt's
         // (isAutoRepeat): a machine repeats a held key by itself if it ever does,
         // and the УК-НЦ, which does not, got a stream of presses
-        if (press && event.repeat) {
-            if (held.has(id) && INTERCEPT_KEYS.has(event.code)) event.preventDefault();
+        if (press && (event.repeat || held.has(id))) {
+            if (held.has(id)) event.preventDefault();
             return;
         }
 
-        let emuKey;
         if (press) {
             // Don't intercept when focused on UI controls
-            if (event.target.tagName === "SELECT" || event.target.tagName === "INPUT") return;
+            if (event.target.tagName === "SELECT" || event.target.tagName === "INPUT"
+                || event.target.tagName === "TEXTAREA" || event.target.isContentEditable) return;
             // Nor while the info window is open: Esc closes it, it is not a key of the machine
             if (document.getElementById("info-dialog").open) return;
-            emuKey = held.has(id) ? held.get(id) : translateKeyEvent(event);
-            if (emuKey === null) return;
+            const emuKey = translateKeyEvent(event);
+            if (emuKey === null || !send(emuKey, getModifiers(event), true)) return;
             held.set(id, emuKey);
         } else {
             // A key that went down in the machine comes up there, wherever the
             // focus has moved since
-            if (held.has(id)) {
-                emuKey = held.get(id);
-                held.delete(id);
-            } else {
-                if (event.target.tagName === "SELECT" || event.target.tagName === "INPUT") return;
-                emuKey = translateKeyEvent(event);
-                if (emuKey === null) return;
-            }
+            if (!held.has(id)) return;
+            send(held.get(id), getModifiers(event), false);
+            held.delete(id);
         }
 
-        send(emuKey, getModifiers(event), press);
-
-        if (INTERCEPT_KEYS.has(event.code)) {
-            event.preventDefault();
-        }
+        // A key delivered to the machine must not also open e.g. the browser's
+        // Save, Print or Find dialog. Leave shortcuts alone before machine load.
+        event.preventDefault();
     }
 
     document.addEventListener("keydown", (e) => onKey(e, true));
