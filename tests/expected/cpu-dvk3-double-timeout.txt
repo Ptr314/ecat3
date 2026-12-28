@@ -1,0 +1,6 @@
+[cpu.timeouts] &000002
+[cpu.timeout_address] &176636
+[cpu.trap_vector] &000174
+[cpu.halt_mode] &000001
+[cpu.pc] &144126
+[cpu.cpc] &001004

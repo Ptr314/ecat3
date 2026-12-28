@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: DVK-3 KGD latches both VM2 byte lanes on DATOB.
+# @timeout 20
+MACHINE "../../tests/files/dvk3-055.ext"
+WAIT _2000
+KEY _100,_50,ret
+WAIT _300
+LOGDEFS _16,_8
+# Let the monitor enter USER and service the latched timer before MTPS.
+COMMAND ram.set16(100,1100,340)
+COMMAND ram.set16(1100,2)
+COMMAND ram.set16(1200,106427,340,000777)
+TYPE "1200G"
+WAIT _500
+COMMAND cpu.pause()
+COMMAND cpu.setreg(PC,1000)
+# Reproduce the MOVB then ADD sequence from ZMEJ with x=5 and a one-line offset.
+COMMAND ram.set16(1000,012737,037777,176644,112737,5,176644)
+COMMAND ram.set16(1014,062737,62,176644,112737,125,176642)
+COMMAND cpu.tstep(2)
+LOG kgd.ar
+COMMAND cpu.tstep(2)
+LOG kgd.ar
+LOG kgd.vram(67,67)
+# A high byte write clears the low data or address bits.
+COMMAND ram.set16(1030,112737,377,176643,112737,377,176645)
+COMMAND cpu.tstep(2)
+LOG kgd.vram(67,67)
+LOG kgd.ar
+# Only the high two bits of the control word are connected.
+COMMAND ram.set16(1044,112737,377,176641,112737,377,176640)
+COMMAND cpu.tstep(1)
+LOG kgd.cr
+COMMAND cpu.tstep(1)
+LOG kgd.cr
+EXIT

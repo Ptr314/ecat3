@@ -84,26 +84,12 @@ void DVKKGD::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUS
     }
 }
 
-// As on the replica, byte writes affect only the addressed
-// half (control high, data low, either address byte).
+// ПБА4.135.998 Э3: КГД has no WTBT input. The ВМ2 drives zero on
+// the unused byte lane, and the board latches the entire bus word.
 void DVKKGD::set_value(unsigned int address, unsigned int value, bool force)
 {
-    const unsigned int reg = (address >> 1) & 3;
-    const bool high = (address & 1) != 0;
-    value &= 0xFF;
-    switch (reg) {
-    case 0:
-        if (high) set_value_word(0, value << 8, force);
-        break;
-    case 1:
-        if (!high) set_value_word(2, value, force);
-        break;
-    case 2:
-        set_value_word(4, high ? ((m_ar & 0xFF) | (value << 8)) : ((m_ar & 0xFF00) | value), force);
-        break;
-    default:
-        break;
-    }
+    const unsigned int shift = (address & 1) ? 8 : 0;
+    set_value_word(address & ~1u, (value & 0xFF) << shift, force);
 }
 
 std::vector<DeviceFieldInfo> DVKKGD::get_device_fields()

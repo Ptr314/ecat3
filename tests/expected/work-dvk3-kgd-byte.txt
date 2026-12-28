@@ -1,0 +1,7 @@
+[kgd.ar] &000005
+[kgd.ar] &000067
+[kgd.vram] &125
+[kgd.vram] &000
+[kgd.ar] &037400
+[kgd.cr] &140000
+[kgd.cr] &000000

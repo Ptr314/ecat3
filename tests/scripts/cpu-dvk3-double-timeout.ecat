@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: DVK-3 VM2 double timeout on the USER trap stack.
+# @timeout 20
+MACHINE "../../tests/files/dvk3-055.ext"
+WAIT _2000
+KEY _100,_50,ret
+WAIT _300
+LOGDEFS _16,_8
+# Let the monitor enter USER and service the latched timer before MTPS.
+COMMAND ram.set16(100,1100,340)
+COMMAND ram.set16(1100,2)
+COMMAND ram.set16(1200,106427,340,000777)
+TYPE "1200G"
+WAIT _500
+COMMAND cpu.pause()
+COMMAND cpu.setreg(PC,1000)
+# TST @#170000 times out. For vector 004 the PSW write reaches
+# KGD control, then the PC write to unmapped 176636 times out (SEL+174).
+COMMAND ram.set16(1000,005737,170000)
+COMMAND cpu.setreg(SP,176642)
+COMMAND cpu.tstep(1)
+LOG cpu.timeouts
+LOG cpu.timeout_address
+LOG cpu.trap_vector
+LOG cpu.halt_mode
+LOG cpu.pc
+LOG cpu.cpc
+EXIT
