@@ -79,6 +79,7 @@ private:
     // Count falling edges on ~irq2 (EVNT) even when interrupts are
     // masked, so scripts can check that mains timer pulses reach the CPU.
     unsigned int m_irq2_edges = 0;
+    bool m_irq2_late = false;
     // Count assertions and releases of ~aclo, even during reset.
     unsigned int m_aclo_asserts = 0;
     unsigned int m_aclo_releases = 0;

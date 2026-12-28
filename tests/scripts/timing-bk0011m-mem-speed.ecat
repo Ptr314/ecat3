@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: BK-0011M and SMK-512 memory response times
+
+# MEM-SPEED (Manwe/SandS). 1000 обращений и счётчик INC R0 / BR до IRQ2.
+# На фото ОЗУ 2037, БОС 2305, СМК 2306, 177660-177664 2305, 177716 2306,
+# запись в ОЗУ 1445, в 177662 1570. Остановиться перед выводом через EMT.
+# @timeout 40
+
+MACHINE "bk/BK-0011M-smk512.ext"
+WAIT _3000
+COMMAND cpu.stop
+LOGDEFS _16,_8
+COMMAND mapper.set16(177716, 014000)
+COMMAND ram0.load("../files/bk-timing/mem-speed.bin", 774)
+COMMAND ram0.set16(1246, 777)
+COMMAND cpu.setreg(SP, 1000)
+COMMAND cpu.setreg(PSW, 340)
+COMMAND cpu.setreg(PC, 1000)
+COMMAND cpu.run
+WAIT _1800
+LOG cpu.pc
+LOG ram0.value16(2074,2113)
+LOG ram0.value16(2114,2133)
+LOG ram0.value16(2134,2153)
+LOG ram0.value16(2154,2173)
+LOG ram0.value16(2174,2207)
+EXIT

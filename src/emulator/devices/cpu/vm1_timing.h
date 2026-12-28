@@ -210,7 +210,7 @@ public:
     }
     // The release finish() left belongs to an instruction before this one:
     // a WAIT after an untimed instruction must not poll from it
-    void discard() { m_count = 0; m_write_at = -1; m_release = 0; m_release_tail = 0; }
+    void discard() { m_count = 0; m_write_at = -1; m_release = 0; m_release_tail = 0; m_poll_age = 0; }
     // An instruction that ended in a trap is timed by the trap template: its
     // own data cycles are dropped and only the last n, the trap's pushes and
     // vector reads, are kept (the opcode stays, finish() skips it)
@@ -265,6 +265,7 @@ public:
     // it wrote nothing or went by the legacy count: when a register it wrote,
     // such as the palette of the БК0011М, changed on the bus
     int m_write_at = -1;
+    unsigned m_poll_age = 0; // clocks between the interrupt sample and instruction end
 
     // WAIT as the chip runs it (tb_bab.v of tools/bk-timing, interrupt swept
     // over 12 clocks after JMP, BR, MTPS, CLR, INC, SWAB, SEC and NOP): it

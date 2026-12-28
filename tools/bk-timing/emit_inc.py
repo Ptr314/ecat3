@@ -122,6 +122,13 @@ for base in (F_JMP, F_JSR):
         if forms[base + s] is None and forms[base + like] is not None:
             forms[base + s] = forms[base + like]; origin[base + s] = 'like ' + origin[base + like]
 
+# JMP (Rn) already has the target in Rn. The fallback via (Rn)+ above
+# ultimately borrows @(Rn)+, whose first read fetches a pointer. Keep
+# only its target fetch until this form has its own trace (PHASE).
+if ('JMP', spec(1, 0)) not in table:
+    indirect = forms[F_JMP + spec(3, 0)]
+    forms[F_JMP + spec(1, 0)] = dict(steps=indirect['steps'][-1:], tail=indirect['tail'])
+
 KIND = {'R': 'K_READ', 'W': 'K_WRITE', 'M': 'K_RMW'}
 ROLE = {'D': 'R_DATA', 'I': 'R_STREAM', 'N': 'R_NONE', 'P': 'R_PREFETCH'}
 PREFETCH_RELEASE = 5

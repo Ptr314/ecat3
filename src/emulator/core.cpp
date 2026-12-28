@@ -802,6 +802,7 @@ emulator::Result BusTiming::load_config(SystemData *sd)
         reply.setup_write_ns = read_confg_value(cd, "setup_write", false, (unsigned int)0);
         reply.setup_rmw_ns   = read_confg_value(cd, "setup_rmw", false, (unsigned int)0);
         reply.reply_ns       = read_confg_value(cd, "reply", false, (unsigned int)0);
+        reply.sync_reply     = read_confg_value(cd, "sync_reply", false, (unsigned int)0) != 0;
         reply.rmw_extra      = read_confg_value(cd, "rmw_extra", false, (unsigned int)0);
         reply.read_extra     = read_confg_value(cd, "read_extra", false, (unsigned int)0);
         //The power-on variant: phase steps of phase_step ns each, or a variant

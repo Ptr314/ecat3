@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: BK-0011M register delay loop and in-line palette changes
+
+# ray-auto (The SandS). Фаза 1 определяется по двум пробам PHASE.
+# После 1004 витков DEC R0 / BNE (32128 тактов) выбран CMP @0(R1),(R2).
+# Цвета меняются на вертикальных метках по обе стороны от центра экрана.
+# @timeout 40
+
+MACHINE "bk/BK-0011M.cfg"
+WAIT _200
+COMMAND cpu.stop
+LOGDEFS _16,_8
+COMMAND mapper.set16(177716, 014000)
+COMMAND ram0.load("../files/bk-timing/ray-auto.bin", 1774)
+COMMAND display.precise(1)
+COMMAND cpu.setreg(SP, 1000)
+COMMAND cpu.setreg(PSW, 340)
+COMMAND cpu.setreg(PC, 2000)
+COMMAND cpu.run
+WAIT _1600
+LOG ram0.value16(4010,4015)
+LOG ram0.value16(32500,32515)
+SCREEN "../results/timing-bk0011m-ray-auto.png"
+EXIT

@@ -210,6 +210,14 @@ uint32_t Vm1BusTiming::reply_time(uint32_t strobe, uint8_t kind, bool rmw_write,
     //come phase_ns after the processor's time 0
     const uint32_t x = strobe + setup;
     const uint32_t into = (phase_of_start(r->window) + x + r->shift) % r->window;
+    if (reply->sync_reply) {
+        // The external RPLY latch samples on just one edge of CLC. The
+        // strobe is released three half clocks later, on a whole clock.
+        const uint32_t seen = x + (into ? r->window - into : 0) + r->delay;
+        const uint32_t phase = (uint32_t)(m_start - m_now) % TICKS_PER_CLOCK;
+        return (phase + seen + TICKS_PER_HALF - 1) / TICKS_PER_CLOCK * TICKS_PER_CLOCK
+             + TICKS_PER_HALF - phase;
+    }
     return window_reply(x, into, r->window, r->delay);
 }
 
@@ -478,6 +486,7 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
         if (m_acc[j].role == R_STREAM) own_reply = m_acc[j].reply;
     bool wrote = false;
     uint32_t write_strobe = 0;
+    uint32_t fetch_strobe = 0;
     for (unsigned int i = 0; i < n; i++) {
         const Step & s = steps[i];
         const bool prefetch = (i == n - 1);
@@ -485,6 +494,7 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
         const BusReply * reply = prefetch ? prefetch_reply
                                : (s.role == R_PREFETCH ? own_reply : (a ? a->reply : nullptr));
         const uint32_t strobe = t + ((uint32_t)s.gap + s.strobe) * TICKS_PER_HALF;
+        fetch_strobe = strobe;
         //The processor's own registers answer a write with RPLY at DOUT itself
         const bool own = a != nullptr && (a->address & 0177760) == 0177700;
         if (s.kind == K_RMW) {
@@ -505,7 +515,28 @@ int Vm1BusTiming::finish(unsigned int form, const BusReply * prefetch_reply, boo
 
     m_release = m_start + t;
     m_release_tail = VM1_TAIL[form];
-    const uint32_t advance = t + (uint32_t)VM1_TAIL[form] * TICKS_PER_HALF;
+    // Estimate the overlap of the condition-code microprogram with a
+    // stalled prefetch. One of its two clocks can run during the wait
+    // (PHASE, TST @#177716 / NOP / CLR R0); retain the register tail.
+    if ((form == F_CC_CLEAR || form == F_CC_SET) && prefetch_reply && prefetch_reply->sync_reply
+        && t - fetch_strobe >= (FAST_READ_HALVES + RELEASE_HALVES + 2) * TICKS_PER_HALF)
+        m_release_tail = 2;
+    const uint32_t advance = t + (uint32_t)m_release_tail * TICKS_PER_HALF;
+    m_poll_age = 0;
+    if (prefetch_reply && prefetch_reply->sync_reply) {
+        // Estimated sample points for the measured instruction families:
+        // target DIN for a branch, four clocks from DIN for a register
+        // operation or from DOUT for a read-modify-write. Other forms
+        // keep the instruction-boundary approximation.
+        uint32_t poll = advance;
+        if (form == F_BR_TAKEN || form == F_BR_NOT)
+            poll = fetch_strobe;
+        else if (n == 1 && m_release_tail)
+            poll = fetch_strobe + 4 * TICKS_PER_CLOCK;
+        else if (wrote && n >= 2 && steps[n - 2].kind == K_RMW)
+            poll = write_strobe + 4 * TICKS_PER_CLOCK;
+        if (poll < advance) m_poll_age = (advance - poll) / TICKS_PER_CLOCK;
+    }
     m_start += advance;
     if (m_phase_window) m_phase = (m_phase + advance) % m_phase_window;
 
@@ -542,6 +573,7 @@ void Vm1BusTiming::wait_interrupted()
 void Vm1BusTiming::idle(unsigned int clocks)
 {
     m_write_at = -1;
+    m_poll_age = 0;
     m_now += (uint64_t)clocks * TICKS_PER_CLOCK;
     if (m_chip == CHIP_VM2) {
         //The chain is idle from the end of the last tail on

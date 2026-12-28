@@ -64,6 +64,7 @@ protected:
     }
     unsigned current_row() const { return m_screen_line; }
     unsigned line_clock() const { return m_line_counter; }
+    unsigned sync_end_age() const { return m_line_counter - m_counts_sync_end; }
 
     bool beam_active() const { return m_beam; }
     unsigned line_length() const { return m_line_length; }

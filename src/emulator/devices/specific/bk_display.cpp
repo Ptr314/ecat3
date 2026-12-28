@@ -292,8 +292,11 @@ void BKDisplay::HSYNC(const unsigned line, const unsigned sync_val)
             // The frame interrupt, gated by bit 14 of 0177662 outside the
             // device
             m_frames++;
+            const unsigned previous_age = im->event_age;
+            im->event_age = sync_end_age();
             i_frame.change(1);
             i_frame.change(0);
+            im->event_age = previous_age;
         }
     } else if (line < m_video_lines && !beam_active()) {
         render_line(line);

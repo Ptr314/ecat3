@@ -4,7 +4,7 @@ sys.argv = sys.argv[:1] + ['x']
 import model
 from extract import load_events, transactions, form_key, insn_len
 
-P = dict(win=1333, sr=250, sw=400, sm=700, lat=550, fm=0)
+P = dict(win=1333, sr=250, sw=400, sw11=333, sm=700, lat=550, fm=0)
 insns = json.load(open('mix.json'))
 mem = [int(l, 16) for l in open('mix.mem')]
 table = model.table
@@ -25,7 +25,7 @@ def sim_span(run, half_ns):
 def model_span(run_d, clock_hz, slow):
     trs, first = fetch_times(run_d)
     ch = model.Chain()
-    reply = model.Reply(clock_hz, P['win'], P['sr'], P['sw'], P['sm'], P['lat'])
+    reply = model.controller(clock_hz, P)
     total = 0
     unknown = 0
     for k in range(len(insns) - 1):

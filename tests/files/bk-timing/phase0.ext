@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: BK-0011M power-on phase 0
+@extends bk/BK-0011M.cfg
+@version БК0011М, фаза 0 (тест)
+vp037:phase = 0

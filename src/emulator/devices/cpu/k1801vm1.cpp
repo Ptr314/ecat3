@@ -293,6 +293,7 @@ void k1801vm1::save_state(StateWriter &w)
     w.b("virq", s.is_virq);
     w.u("virq_vector", s.virq_vector);
     w.b("irq2", s.is_irq2);
+    if (m_irq2_late) w.b("irq2_late", true);
     w.b("irq3", s.is_irq3);
     w.u("irq_seen", s.irq_seen);
     w.b("halt_req", s.is_halt_req);
@@ -388,6 +389,8 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
     r.b("virq", s.is_virq);
     r.u("virq_vector", s.virq_vector);
     r.b("irq2", s.is_irq2);
+    m_irq2_late = false;
+    r.b("irq2_late", m_irq2_late);
     r.b("irq3", s.is_irq3);
     r.u("irq_seen", s.irq_seen);
     r.b("halt_req", s.is_halt_req);
@@ -944,7 +947,9 @@ void k1801vm1::interface_callback(unsigned int callback_id, unsigned int new_val
         break;
     case CALLBACK_IRQ2:
         if (active && (old_value & 1) != 0) m_irq2_edges++;
-        if (!m_bus_sync) core->set_irq2(active);
+        if (active && m_timing && !m_timing_vm2 && !core->evnt() && im->event_age < m_timing->m_poll_age)
+            m_irq2_late = true;
+        else if (!m_bus_sync) core->set_irq2(active);
         break;
     case CALLBACK_IRQ3:
         core->set_irq3(active);
@@ -1009,6 +1014,7 @@ unsigned int k1801vm1::execute()
             m_timing->restart_vm2((clc | 1) * Vm1BusTiming::TICKS_PER_CLOCK);
         }
         core->reset();
+        m_irq2_late = false;
         m_evnt_armed = true;
         core->m_bus_poll = 0;
         // A board with no IAKO responder holds VIRQ as a level, including
@@ -1047,6 +1053,11 @@ unsigned int k1801vm1::execute()
     }
     unsigned int cycles = core->execute();
     if (vm1_timed) {
+        // A late edge was not eligible at the poll that selected this instruction.
+        if (m_irq2_late) {
+            core->set_irq2(true);
+            m_irq2_late = false;
+        }
         // WAIT idles in steps of 8 clocks, and an interrupt that came inside a
         // step was seen at its end: the БК frame interrupt reached the handler
         // 0-7 clocks late, by where the program had entered WAIT. The palette

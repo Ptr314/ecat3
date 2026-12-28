@@ -477,6 +477,7 @@ struct BusReply {
     unsigned int setup_read_ns = 0; //how early DIN must be before such a point
     unsigned int setup_write_ns = 0;//the same for DOUT of a write
     unsigned int setup_rmw_ns = 0;  //the same for DOUT of the write half of a read-modify-write
+    bool sync_reply = false;        // RPLY latched once per CPU clock
     unsigned int reply_ns = 0;      //from the point to RPLY
     unsigned int rmw_extra = 0;     //half clocks a fast memory adds to the write half of a read-modify-write
     unsigned int read_extra = 0;    //half clocks a fast memory adds to a read (AZBK: SDRAM behind the FPGA, writes posted)
@@ -883,6 +884,9 @@ class InterfaceManager
 public:
     std::vector<Interface*> interfaces;
     DeviceManager *dm;
+    // For synchronous propagation of a dated edge inside a clock() batch.
+    // Clocks from the edge to the end of the batch in the same domain.
+    unsigned event_age = UINT_MAX;
 
 
     InterfaceManager(DeviceManager *dm);

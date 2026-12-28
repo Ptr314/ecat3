@@ -17,9 +17,14 @@ def conv(ns, clock_hz):
 
 class Reply:
     def __init__(self, clock_hz, window, setup_r, setup_w, setup_m, delay, rmw_extra=0):
+        self.sync_reply = clock_hz == 4000000
         self.window = conv(window, clock_hz); self.setup_r = conv(setup_r, clock_hz)
         self.setup_w = conv(setup_w, clock_hz); self.setup_m = conv(setup_m, clock_hz)
         self.delay = conv(delay, clock_hz); self.rmw_extra = rmw_extra * TPH
+
+def controller(hz, p):
+    sw = p.get('sw11', p['sw']) if hz == 4000000 else p['sw']
+    return Reply(hz, p['win'], p['sr'], sw, p['sm'], p['lat'], p.get('fm', 0))
 
 def reply_time(strobe, kind, rmw_write, r):
     if r is None or r.window == 0:
@@ -29,6 +34,8 @@ def reply_time(strobe, kind, rmw_write, r):
     x = strobe + setup
     point = x + (r.window - x % r.window) % r.window
     seen = point + r.delay
+    if r.sync_reply:
+        return (seen + TPH - 1) // TPC * TPC + TPH
     return (seen + TPH - 1) // TPH * TPH
 
 class Chain:
@@ -50,6 +57,9 @@ class Chain:
             else:
                 cur = reply_time(st, kind, False, r) + RELEASE * TPH
         self.release = cur
+        if (key[0] == 'CC' and r and r.window and r.sync_reply
+                and cur - st >= (FAST_READ + RELEASE + 2) * TPH):
+            tail = 2
         self.start = cur + tail * TPH       # the microprogram finishes after the prefetch
         clocks = (self.start - self.now) // TPC
         self.now += clocks * TPC
@@ -101,7 +111,7 @@ def evaluate(p, cols, show=False, cases=None):
             elif col == 'E' and 'real11' in c: ref = c['real11']
             else: continue
             hz, sc, sd = CONF[col]
-            r = Reply(hz, p['win'], p['sr'], p['sw'], p['sm'], p['lat'], p.get('fm', 0))
+            r = controller(hz, p)
             v = steady(key, sc, sd, r, fast=FastCard(p.get('fm', 0)))
             ok = abs(v - ref) < 0.1
             tot += 1; bad += (not ok)
@@ -114,10 +124,10 @@ if __name__ == '__main__':
     try: cases += json.load(open(os.path.join(HERE, 'bk0011.json')))
     except FileNotFoundError: pass
     cols = sys.argv[1].split(',')
-    p = dict(win=1333, sr=60, sw=200, sm=520, lat=680, fm=0)
+    p = dict(win=1333, sr=250, sw=400, sw11=333, sm=700, lat=550, fm=0)
     if len(sys.argv) > 2: p.update(json.loads(sys.argv[2]))
     if len(sys.argv) > 3 and sys.argv[3] == 'fit':
-        steps = {'sr': 20, 'sw': 20, 'sm': 20, 'lat': 20}
+        steps = {'sr': 20, 'sw': 20, 'sw11': 20, 'sm': 20, 'lat': 20}
         b, t, _ = evaluate(p, cols, cases=cases)
         imp = True
         while imp:

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: BK-0011M frame interrupt and bus phase 2
+
+# PHASE (Manwe/SandS). 48 проб по пять раз, затем BR . вместо вывода через EMT.
+# Проверяются полные слова (число витков * 32 + смещение PC) и UNSTABLE.
+# Подпись 033716. На машине 035716, в пробе 40 младшие биты 652 вместо 646.
+# @timeout 60
+
+MACHINE "../../tests/files/bk-timing/phase2.ext"
+WAIT _200
+COMMAND cpu.stop
+LOGDEFS _16,_8
+LOG vp037.phase
+COMMAND ram0.load("../files/bk-timing/phase.bin", 774)
+COMMAND ram0.set16(1270, 777)
+COMMAND cpu.setreg(SP, 1000)
+COMMAND cpu.setreg(PSW, 340)
+COMMAND cpu.setreg(PC, 1000)
+COMMAND cpu.run
+WAIT _10100
+LOG cpu.pc
+LOG ram0.value16(3046)
+LOG ram0.value16(3064,3103)
+LOG ram0.value16(3104,3123)
+LOG ram0.value16(3124,3143)
+LOG ram0.value16(3144,3163)
+LOG ram0.value16(3164,3203)
+LOG ram0.value16(3204,3223)
+EXIT
