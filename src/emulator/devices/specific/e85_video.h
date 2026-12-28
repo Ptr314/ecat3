@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Видеоконтроллер НВ1 и расширитель НВ2 Электроники МС 0585
+// Description: Электроника МС 0585 НВ1 video controller and НВ2 expansion
 
 #pragma once
 
@@ -11,31 +11,31 @@
 
 class E85Display;
 
-// Три страницы по 32 КБ: «синяя» на НВ1 и «красная», «зелёная» на НВ2. Рисует
-// программа: прямо в страницу через окно в адресном пространстве либо вектором
-// (ТО3, ТО6). Устройство отвечает в трёх диапазонах карты:
-//   регистры НВ1 - адреса 000-177 позиции;
-//   идентификация НВ2 - позиция расширителя, с базой 400;
-//   окно памяти - routed-диапазон с базой, равной его началу.
+// Three 32 KiB pages, blue on НВ1 and red and green
+// on НВ2. Software draws via a mapped window or vectors
+// (ТО3, ТО6). Three ranges expose НВ1 registers
+// at slot offsets 000-177, НВ2 identification
+// at the expansion slot with base 400 and a routed
+// memory window based at its start address.
 //
-// Что ТО не договаривает, взято из теста в ПЗУ автодиагностики (137130-142444):
-//   - линия А (вектор 320) - конец кадра, линия Б (324) - готовность вектора;
-//     в ТО наоборот;
-//   - сдвиг РСИ действует и на экран, и на обращения ЦП и векторы: координаты
-//     программы всегда совпадают с экранными, а содержимое памяти уезжает;
-//   - РКС<0> = 1 - 625 строк и 50 Гц, 0 - 525 и 60 Гц.
-// Разряды слова идут слева направо от младшего (рис. 2 ТО3 и Xhomer).
+// Self-test ROM (137130-142444) clarifies the manuals. Line A
+// (vector 320) signals frame end and B (324) vector ready, reversing
+// the manual's assignment. РСИ offsets apply to display, CPU
+// and vector accesses alike. Software coordinates stay aligned
+// with the screen while memory contents shift. РКС<0> selects
+// 625 lines at 50 Hz when set and 525 at 60 Hz when clear. Words
+// display low bit first from left to right (ТО3 fig. 2 and Xhomer).
 class E85Video: public AddressableDevice
 {
 public:
     enum { WORDS = 16384, LINE_WORDS = 64, LINES = 256 };
 
 private:
-    Interface i_irqa;               // конец кадра, импульс
-    Interface i_irqb;               // готовность вектора при разрешении, уровень
+    Interface i_irqa;               // frame end pulse
+    Interface i_irqb;               // vector ready level when enabled
     Interface i_init;
 
-    std::vector<uint16_t> m_planes[3];  // 0 - синяя, 1 - зелёная, 2 - красная
+    std::vector<uint16_t> m_planes[3];  // 0 blue, 1 green, 2 red
 
     bool m_expansion = false;
 
@@ -47,9 +47,9 @@ private:
     unsigned int m_x = 0;
     unsigned int m_y = 0;
     unsigned int m_pattern = 0;
-    unsigned int m_base = 0;        // разряды 21-15 адреса окна
+    unsigned int m_base = 0;        // window address bits 21-15
 
-    unsigned int m_busy = 0;        // тактов до готовности вектора
+    unsigned int m_busy = 0;        // clocks until vector ready
     bool m_vblank = false;
     bool m_even = false;
 
@@ -89,7 +89,7 @@ public:
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
 
-    // Для развёртки
+    // Raster interface
     void attach_display(E85Display * display) { m_display = display; }
     const uint16_t * plane(unsigned int n) const { return m_planes[n].data(); }
     bool expansion() const { return m_expansion; }
@@ -105,21 +105,21 @@ public:
     void frame_start();
 };
 
-// Развёртка: рисует строки на поверхности и сообщает контроллеру о конце кадра
+// Draw scan lines on the surface and notify the controller of frame end.
 class E85Display: public GenericDisplay
 {
 private:
     E85Video * m_video = nullptr;
 
-    unsigned int m_pos = 0;         // такты внутри строки
+    unsigned int m_pos = 0;         // clocks within line
     unsigned int m_line = 0;
     unsigned int m_line_clocks = 427;
 
-    // Строка рисуется заново, только если в неё писали или сменился режим.
-    // Физическая строка памяти, не экрана
+    // Redraw only after writes or mode changes. Index
+    // by physical memory row, independent of screen position.
     bool m_dirty[E85Video::LINES];
-    bool m_redraw = true;           // перерисовать весь следующий кадр
-    bool m_full_pass = true;        // этот кадр рисуется целиком
+    bool m_redraw = true;           // redraw next frame in full
+    bool m_full_pass = true;        // redrawing entire current frame
     unsigned int m_since_full = 0;
 
     std::vector<uint32_t> m_rgba;

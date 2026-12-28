@@ -8,31 +8,31 @@
 #include "emulator/devices/common/dw_controller.h"
 #include "emulator/devices/common/virq_line.h"
 
-// Контроллер винчестера ДВК «DW» (КЗД 3.057.316). Сделан по плате Э-85, прошивка та
-// же, поэтому регистры, команды и ход операций - общие (DWController, по ТО5 Э-85);
-// здесь только то, чем отличается шина МПИ. Окно - 16 слов (174000-174037; второй
-// контроллер ДВК-4 стоит на 174040), регистр - номер слова; РСНУ называется SI.
+// ДВК DW hard disk controller (КЗД 3.057.316). The Э-85 design and firmware
+// carry over, so DWController handles registers, commands and execution
+// per Э-85 ТО5. Here the МПИ interface maps register word indices into 16
+// words at 174000-174037 (second ДВК-4 board at 174040). SI denotes РСНУ.
 //
-// Прерывания. Разряд 100 SI - разрешение, которого у платы Э-85 нет (там маскирует
-// контроллер прерываний), а ЗОА и ЗОБ сведены через 2И-НЕ в одно прерывание с одним
-// вектором (300, параметр vector). ЗОА и ЗОБ ставит прошивка, а снимает сама плата:
-// ЗОБ - обращение к 174000 и 174010, ЗОА - к 174006 и 174016 (Alex_K по схеме КЗД).
-// Подтверждение их не снимает, поэтому запрос - уровень: есть, пока разрешение
-// стоит и поднят ЗОА или ЗОБ. Разрешение при уже поднятом разряде даёт прерывание сразу
-// (на этом стоит проверка прерываний TESTDW: сброс, пауза, разрешение, ожидание), а
-// обработчик, не тронувший регистров, вызывается снова. Разрешение - триггер D48.2,
-// он только пишется: в SI на его месте читается 0. Снимает его сигнал НУ - INIT
-// магистрали и запись разряда 10 в SI, и при записи 110 сброс главнее: прерывания
-// запрещены (Alex_K по схеме КЗД).
+// SI mask 100 enables interrupts. Э-85 masks them in its interrupt
+// controller instead. A NAND combines ЗОА and ЗОБ into one vector
+// (300, vector parameter). Firmware asserts both signals. Hardware
+// clears ЗОБ on access to 174000 or 174010 and ЗОА on 174006 or 174016
+// (Alex_K, КЗД schematic). Acknowledgement leaves them intact. The
+// request remains active while enabled with either signal asserted.
+// Enabling then interrupts immediately (TESTDW resets, delays,
+// enables and waits). A handler ignoring the registers will run
+// again. Enable latch D48.2 is write-only and reads as zero in SI.
+// НУ clears it on bus INIT or writing SI mask 10. Reset wins
+// for 110, leaving interrupts disabled (Alex_K, КЗД schematic).
 //
-// Пока контроллер занят, плата, как и у Э-85, отвечает только на SI (ловушка по
-// вектору 4, DWController).
+// While busy only SI responds, as on Э-85. Other
+// accesses trap through vector 4 (DWController).
 //
-// Образ - как DW_System54.DSK эмулятора Патронова: блоки подряд, а на дорожке номер
-// сектора на единицу больше блока, по модулю числа секторов (DW.SYS пишет сектор =
-// (блок + 1) & 15, мониторы 279 и 134 грузят сектор 1 - блок 0). На диске номера с 0,
-// как у Э-85; номера, которых на дорожке нет, не находятся. Геометрия - из
-// конфигурации: heads (до 8, по умолчанию 4), sectors (до 16), cylinders.
+// Like Patronov's DW_System54.DSK, images store sequential blocks.
+// Track sector numbers start at zero as on Э-85 and equal block plus one
+// modulo sectors per track. DW.SYS uses (block + 1) & 15 and monitors
+// 279 and 134 boot sector 1 (block 0). Missing numbers fail lookup.
+// Configure heads (up to 8, default 4), sectors (up to 16) and cylinders.
 class DVKDW: public DWController
 {
 private:

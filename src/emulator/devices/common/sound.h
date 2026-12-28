@@ -177,11 +177,11 @@ private:
     bool m_audio_wanted = false;
     void open_at(unsigned int rate);
 
-    // Запись того, что уходит в звуковое устройство, в WAV (команда record).
-    // Работает и без устройства (--no-sound): тогда тракт выборок заводится
-    // только ради записи, на 44100 Гц
+    // Record device output to WAV (record
+    // command). With --no-sound start the sample
+    // path solely for recording at 44100 Hz.
     bool m_capture = false;
-    bool m_pipeline = false;            // m_counts_per_sample и фильтры настроены
+    bool m_pipeline = false;            // m_counts_per_sample and filters initialized
     std::string m_capture_file;
     std::vector<int16_t> m_capture_data;    // m_channels to a frame
     void discard_partial_sample();

@@ -9,8 +9,8 @@
 #define REG_CSR         0
 #define REG_DATA        1
 
-#define CSR_TR          0000200     // разряд 7 - требование передачи
-#define CSR_IE          0000100     // разряд 6 - разрешение прерывания
+#define CSR_TR          0000200     // bit 7, transfer request
+#define CSR_IE          0000100     // bit 6, interrupt enable
 
 #define CALLBACK_CHAIN   1
 #define CALLBACK_IAKO    2
@@ -43,8 +43,8 @@ emulator::Result K1801VP1_033::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Запрос принтера. Неподключённый вход висит в 1, как вход ТТЛ на плате без
-// принтера: строб тогда не снимается никогда
+// An open printer request input floats high like TTL on a board
+// with no printer. The strobe then stays asserted indefinitely.
 bool K1801VP1_033::request() const
 {
     return i_request.linked == 0 || (i_request.value & 1) != 0;
@@ -56,8 +56,8 @@ void K1801VP1_033::set_strobe(bool on)
     if ((i_strobe.value & 1) != (on ? 1u : 0u)) i_strobe.change(on ? 1 : 0);
 }
 
-// TR и запрос прерывания по нему: встаёт, когда TR появляется при IET,
-// снимается с пропажей TR
+// Raise the interrupt on a rising TR with IET
+// enabled. Drop the request when TR goes away.
 void K1801VP1_033::update_tr()
 {
     const bool tr = request() && !m_strobe;
@@ -72,8 +72,8 @@ void K1801VP1_033::update_irq()
     m_irq.offer(VirqLine::chain(m_pending ? m_vector : 0, i_virq_in, i_vector_in));
 }
 
-// INIT снимает разрешение прерывания и запрос. Строб ему не подчиняется:
-// он держится, пока принтер не взял байт
+// INIT clears interrupt enable and the request. The strobe
+// remains asserted until the printer takes the byte.
 void K1801VP1_033::init_registers()
 {
     m_csr = 0;
@@ -93,12 +93,12 @@ void K1801VP1_033::reset(bool cold)
 void K1801VP1_033::interface_callback(unsigned int callback_id, unsigned int new_value, MAYBE_UNUSED unsigned int old_value)
 {
     if (callback_id == CALLBACK_REQUEST) {
-        // Принтер снял запрос - байт взят, строб снимается
+        // The printer took the byte and dropped its request. Release the strobe.
         if (m_strobe && !request()) set_strobe(false);
-        // Запрос вернулся, а строб так и стоит: байт записали неготовому
-        // принтеру (занятому или вынутому). Строб - уровень, и принтер,
-        // готовый при выданном стробе, берёт байт; модели принтера нужен
-        // фронт, поэтому строб выдаётся заново
+        // Request returned with strobe still active.
+        // The byte was written while the printer was busy
+        // or unplugged. Hardware accepts the level when
+        // ready. Repeat the edge for the printer model.
         else if (m_strobe && (new_value & 1) && !(old_value & 1)) {
             set_strobe(false);
             set_strobe(true);
@@ -107,7 +107,7 @@ void K1801VP1_033::interface_callback(unsigned int callback_id, unsigned int new
         return;
     }
     if (callback_id == CALLBACK_INIT) {
-        // Сброс делает первая половина импульса RESET, как у DL11
+        // The leading half of RESET resets the device, as on DL11.
         if (new_value & 1) init_registers();
         return;
     }
@@ -119,13 +119,13 @@ void K1801VP1_033::interface_callback(unsigned int callback_id, unsigned int new
     update_irq();
 }
 
-//--------------------------- Регистры --------------------------------------//
+//--------------------------- Registers --------------------------------------//
 
 unsigned int K1801VP1_033::get_value_word(unsigned int address)
 {
     if (((address >> 1) & 1) == REG_CSR)
         return (m_tr ? CSR_TR : 0) | (m_csr & CSR_IE);
-    return 0;                       // РИ только для записи
+    return 0;                       // РИ is write-only.
 }
 
 void K1801VP1_033::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSED bool force)
@@ -139,8 +139,8 @@ void K1801VP1_033::set_value_word(unsigned int address, unsigned int value, MAYB
         update_irq();
         return;
     }
-    // Байт в защёлку и строб. Принтер, взявший байт, снимает запрос прямо из
-    // change() строба, и строб снимается там же
+    // Latch and strobe the byte. The printer can drop its request
+    // inside the strobe change(), releasing the strobe in the same call.
     m_data = value & 0xFF;
     i_data.change(m_data);
     set_strobe(true);
@@ -161,13 +161,13 @@ unsigned int K1801VP1_033::get_value(unsigned int address)
 
 void K1801VP1_033::set_value(unsigned int address, unsigned int value, bool force)
 {
-    // Всё, что пишет программа, - в младшем байте; запись старшего байта
-    // ничего не меняет (так же у DL11)
+    // Only the low byte is writable. High-byte
+    // writes have no effect, as on DL11.
     if (address & 1) return;
     set_value_word(address, value & 0xFF, force);
 }
 
-//--------------------------- Сценарии --------------------------------------//
+//--------------------------- Scripts ----------------------------------------//
 
 std::vector<DeviceFieldInfo> K1801VP1_033::get_device_fields()
 {

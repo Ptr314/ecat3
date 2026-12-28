@@ -13,30 +13,30 @@
 
 #include "emulator/core.h"
 
-// Карта microSD контроллера AZ для его файловых команд (оглавление,
-// монтирование, файлы, снимок экрана): каталог на диске компьютера.
+// A host directory models the AZ controller's microSD
+// card for listings, mounting, file I/O and screenshots.
 //
-// Имена - как у FatFs без длинных имен, которой карту читает STM32 платы:
-// путь "0:/DISKS/A.IMG" (или без "0:"), компоненты через / или \, каждый -
-// имя 8.3 из больших латинских букв, цифр и знаков, допустимых в коротком
-// имени FAT; малые буквы переводятся в большие. Выйти за каталог карты нельзя:
-// "." и ".." - не имена, символические ссылки и файлы компьютера, чьи имена не
-// ложатся в 8.3, карта не видит, сравнение - без учета регистра. MAXIOL велит
-// брать только буквы, цифры и подчеркивание; остальные знаки FAT здесь тоже
-// проходят - на диске компьютера они безопасны.
+// Follow STM32 FatFs short names. Accept paths such as "0:/DISKS/A.IMG"
+// with optional "0:" and slash or backslash separators.
+// Fold Latin letters to uppercase and accept digits and FAT
+// short-name punctuation in each 8.3 component. Keep paths inside
+// the card root by rejecting "." and ".." and hiding symbolic
+// links and host names outside 8.3. Match case-insensitively.
+// MAXIOL recommends letters, digits and underscore only.
+// This model also accepts remaining valid FAT punctuation.
 //
-// Запись на диск компьютера - только с sd_write = 1. Иначе записанный файл
-// остается в слое в памяти: его видят оглавление и чтение, его несет снимок
-// состояния, а каталог не меняется. Файл слоя - не больше 32 МБ, весь слой -
-// не больше 64 МБ. Каталоги заводит только сам контроллер (0:/TEMP и
-// 0:/SCREENS при каждом старте, как прошивка STM32): без записи в каталог - тоже
-// в слое.
+// Write to the host only when enabled (write = 1 on azbk-sdcard).
+// Otherwise store files in a memory overlay visible to listings,
+// reads and snapshots. Limit each file to 32 MiB and the whole overlay
+// to 64 MiB. Only the controller creates directories, including
+// 0:/TEMP and 0:/SCREENS at each startup as in STM32 firmware.
+// These too stay in the overlay when host writes are disabled.
 //
-// Сетевые диски MAXIOL (N:, R:, P:, S:) отвечают «не готов»: сети нет.
+// MAXIOL network drives N:, R:, P: and S: report not ready. No network is modelled.
 class AzSdCard
 {
 public:
-    // Коды FatFs (вики MAXIOL «API контроллеров AZ», команда 051)
+    // FatFs codes (MAXIOL wiki «API контроллеров AZ», command 051)
     enum {
         FR_OK = 0, FR_DISK_ERR = 1, FR_NOT_READY = 3, FR_NO_FILE = 4, FR_NO_PATH = 5,
         FR_INVALID_NAME = 6, FR_DENIED = 7, FR_EXIST = 8, FR_INVALID_DRIVE = 11
@@ -45,40 +45,40 @@ public:
     static const uint64_t MAX_OVERLAY = 64ull << 20;
 
     struct Entry {
-        std::string name;               // 8.3, большими буквами
+        std::string name;               // uppercase 8.3
         bool dir = false;
         uint32_t size = 0;
         uint16_t date = 0;              // FAT
         uint16_t time = 0;
     };
 
-    // root - каталог карты (пусто - карты нет)
+    // root is the card directory, empty for no card
     void configure(const std::string &root, bool write, unsigned int size_mb);
     bool present() const { return !m_root.empty(); }
     bool writes_host() const { return m_write; }
     void set_write(bool on) { m_write = on; }
-    // Файлы слоя - в каталог; что записать не удалось, остается. Сколько
-    // осталось
+    // Flush overlay files to the directory.
+    // Return the count left after failed writes.
     unsigned int flush();
 
-    // Путь гостя - путь карты "DISKS/A.IMG" ("" - корень) или код ошибки FatFs
+    // Translate a guest path to a card path like "DISKS/A.IMG" (empty for root) or return a FatFs error.
     static int parse(const std::string &guest, std::string &path);
 
     int list(const std::string &dir, std::vector<Entry> &out) const;
     int file_size(const std::string &path, uint32_t &size) const;
     bool read(const std::string &path, uint32_t offset, uint8_t * buffer, uint32_t count) const;
-    // Создает файл (или обрезает существующий), как f_open с FA_CREATE_ALWAYS
+    // Create or truncate as with f_open and FA_CREATE_ALWAYS.
     int create(const std::string &path, uint16_t date, uint16_t time);
     bool append(const std::string &path, const uint8_t * data, uint32_t count);
-    // Что монтировать: файл компьютера (host) или файл слоя (data)
+    // Mount a host file (host) or an overlay file (data).
     bool mount_source(const std::string &path, std::string &host, const std::vector<uint8_t> * &data) const;
-    // Каталог, как f_mkdir: с записью в каталог - на диске компьютера, без нее -
-    // в слое (его видят оглавление и пути, его несет снимок). Уже есть - FR_EXIST
+    // Like f_mkdir, create on host if writable, otherwise in the overlay
+    // for listings, lookup and snapshots. Return FR_EXIST if present.
     int make_dir(const std::string &path);
-    // Образ, записанный машиной на смонтированном диске, - в слой целиком (и при
-    // записи в каталог: образ открыли без нее, в каталог его отнесет flush)
+    // Keep the whole modified mounted image in the overlay even after enabling
+    // host writes. It was opened without them. flush copies it to disk.
     bool store(const std::string &path, const std::vector<uint8_t> &data, uint16_t date, uint16_t time);
-    // Объем и свободное место, МБ (команда 056)
+    // Capacity and available space in MB (command 056)
     void sizes(unsigned int &total_mb, unsigned int &free_mb) const;
     unsigned int overlay_files() const { return (unsigned int)m_overlay.size(); }
 
@@ -86,7 +86,7 @@ public:
     void load_state(const StateReader &r);
 
 private:
-    std::string m_root;                 // с разделителем в конце
+    std::string m_root;                 // with trailing separator
     bool m_write = false;
     unsigned int m_size_mb = 4096;
 
@@ -97,10 +97,10 @@ private:
     };
     std::map<std::string, File> m_overlay;
     uint64_t m_overlay_bytes = 0;
-    std::set<std::string> m_dirs;       // каталоги слоя
+    std::set<std::string> m_dirs;       // overlay directories
 
-    // Последний найденный файл компьютера: 052 и 055 идут по блоку, и каталоги
-    // пути не листаются заново на каждые 512 байт
+    // Cache the last host lookup. Commands 052 and 055 transfer
+    // blocks and need not rescan directories every 512 bytes.
     mutable std::string m_cache_path;
     mutable std::string m_cache_host;
 
@@ -113,8 +113,8 @@ private:
     uint64_t host_used(const std::string &host_dir, unsigned int depth, unsigned int &budget) const;
 };
 
-// Контроллеру, который берет карту: ее вставили или вынули (replaced), или
-// сменилось, куда идет запись
+// Notify the controller of insertion or removal
+// (replaced) or a change of write destination.
 class AzSdListener
 {
 public:
@@ -122,23 +122,23 @@ public:
     virtual void card_changed(bool replaced) = 0;
 };
 
-// Гнездо карты microSD (устройство azbk-sdcard, класс sdcard). Окно показывает
-// его кнопкой: выбрать каталог, писать ли в него, вынуть карту; выбор
-// запоминается для машины, как образы дисков, и записывается в сценарий
-// действий. Запись в каталог - это «снятая защита» носителя: protect 1 -
-// записи машины остаются в памяти карты, protect 0 - идут в файлы каталога.
+// MicroSD slot (azbk-sdcard, class sdcard). Its window button
+// selects a directory, toggles writes and ejects the card.
+// Remember settings per machine as for disk images and record
+// user actions in scripts. With protect 1 guest writes stay
+// in card memory. With protect 0 they reach directory files.
 //
-// Параметры:
-//   folder - каталог карты (абсолютный или относительно расширения, файла
-//            машины, сценария, рабочего каталога); нет - гнездо пустое
-//   write  - 1: записи машины - в файлы каталога; по умолчанию 0, в память
-//   size   - объем карты для команды 056, МБ (4096)
-//   title  - подпись кнопки в окне
+// Parameters
+// folder  absolute or relative to extension, machine file, script or
+//         working directory. Omit for an empty slot.
+// write   1 for directory writes, default 0 for in-memory writes
+// size    capacity in MB for command 056 (4096)
+// title   window button caption
 class AZBKSdCard : public ComputerDevice
 {
 private:
     AzSdCard m_card;
-    std::string m_folder;               // полный путь каталога, "" - карты нет
+    std::string m_folder;               // full directory path, empty for no card
     unsigned int m_size_mb = 4096;
     AzSdListener * m_listener = nullptr;
     void insert(const std::string &folder);

@@ -55,7 +55,7 @@ void DVKLKS::clock(unsigned int counter)
     tick();
 }
 
-// Импульс таймера: со своего генератора или фронт ПРТ
+// Timer pulse from internal generator or rising ПРТ
 void DVKLKS::tick()
 {
     m_count++;

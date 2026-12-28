@@ -80,12 +80,12 @@ void I8275::frame_start()
     m_frame_dma = m_display_on && dma_ready();
     if (m_frame_dma)
     {
-        //Нулевая строка набирается на ПОСЛЕДНЕЙ строке обратного хода, а не на
-        //первой: буфер строки заполняется за одну строку до показа, и обратный
-        //ход - это то время, когда программа переставляет ПДП на другой буфер.
-        //Начав выборку на первой же его строке, мы брали бы нулевую строку по
-        //старому адресу и старому счету, а остаток кадра - по новым: у Юниора
-        //это уводит конечный счет в обратный ход и гасит следующий кадр целиком
+        //Fetch row zero during the last retrace row. Each row
+        //fills one row before display, and software uses retrace
+        //to switch DMA buffers. Starting on the first retrace
+        //row would mix the old address and count for row zero
+        //with new settings for the rest. On Юниор this shifts
+        //terminal count into retrace and blanks the next frame.
         if (m_rows_total <= m_lps + 1) start_row_fill();
     }
     else
@@ -274,9 +274,9 @@ void I8275::start_row_fill()
     m_pending = 0;
 }
 
-//Конечный счет ВТ57: выборка кадра закончена, до его конца больше ничего не
-//запрашивается. Строку, которая добиралась в этот момент, бросаем - она уже
-//вся в буфере, если счет совпадал с кадром
+//ВТ57 terminal count ends frame DMA. Stop requesting
+//and abandon any pending fetch. With the count set
+//for a full frame the current row is already buffered.
 void I8275::interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value)
 {
     if (callback_id == 1 && (new_value & 1) != 0 && (old_value & 1) == 0)
@@ -352,7 +352,7 @@ void I8275::row_start()
 {
     if (m_row < m_lps)
     {
-        //Обратная ходка кончилась вместе с последней её строкой
+        //Retrace ends with its last row.
         if (m_vrtc) { m_vrtc = false; i_vrtc.change(0); }
 
         //The buffer filled during the previous row is what this one shows
@@ -360,12 +360,12 @@ void I8275::row_start()
         if (m_sink != nullptr)
             m_sink->row_complete(m_row, m_row_buf[m_fill_buf], m_show_len);
 
-        //Прерывание встает в начале ПОСЛЕДНЕЙ строки изображения, как в
-        //описании кристалла, а не с обратным ходом: эта строка уже в буфере,
-        //и программе, ждущей IR, до выборки нулевой строки остается целая
-        //строка, чтобы переставить ПДП. CATA86 на РК делает это сразу после
-        //IR, а при обратном ходе в одну строку выборка начинается вместе с
-        //ним - отключенный канал гасил каждый второй кадр
+        //As specified, IR rises at the start of the last
+        //visible row, already buffered. Software has a full
+        //row to reprogram DMA before row zero starts loading.
+        //CATA86 on РК does this just after IR. Delaying IR
+        //until a single-row retrace coincided with that fetch
+        //and the disabled channel blanked alternate frames.
         if (m_row + 1 == m_lps)
         {
             Status |= I8275_ST_IR;
@@ -388,8 +388,8 @@ void I8275::row_start()
     } else
     if (m_row + 1 == m_rows_total)
     {
-        //Последняя строка обратного хода: здесь набирается нулевая строка
-        //следующего кадра, см. frame_start()
+        //Fetch row zero for the next frame on the
+        //last retrace row (see frame_start()).
         if (m_frame_dma) start_row_fill();
         return;
     }
@@ -430,17 +430,17 @@ void I8275::clock(unsigned int counter)
         m_row_pos += step;
         counter -= step;
 
-        //Строчный синхроимпульс на каждой пройденной строке растра. Шаг тут
-        //прыгает от события к событию, поэтому строк за раз может быть больше
-        //одной, и импульсов должно быть столько же: на них считает ВИ53
+        //Generate one horizontal sync pulse per scan
+        //line crossed. Event-driven advances may span
+        //several lines and ВИ53 counts every pulse.
         for (unsigned int line = line_before; line < m_row_pos / m_chars_per_line; line++)
         {
             i_hrtc.change(1);
             i_hrtc.change(0);
-            //Здесь же приемник узнает, что луч прошел растровую строку: цвет
-            //бордюра у него свой на каждую. Цикл проходится раз на строку
-            //растра - шесть десятков символьных тактов, - так что на горячий
-            //путь clock() это не влияет
+            //Notify the sink of each scan line too, since
+            //each has its own border colour. This loop runs
+            //once per line (about sixty character clocks),
+            //outside the frequent per-step work in clock().
             if (m_sink != nullptr) m_sink->raster_line(m_row, line);
         }
 
@@ -504,7 +504,7 @@ emulator::Result I8275::load_state(const StateReader &r)
     r.u("dma_delay", m_dma_delay);
     r.u("pending", m_pending);
     r.u("fill_buf", m_fill_buf);
-    m_fill_buf &= 1;                //Индекс одного из двух буферов строки
+    m_fill_buf &= 1;                //index of one of two row buffers
     r.u("fill_len", m_fill_len);
     r.u("fill_cols", m_fill_cols);
     r.u("show_len", m_show_len);
@@ -512,10 +512,10 @@ emulator::Result I8275::load_state(const StateReader &r)
     r.n64("dma_bytes", m_dma_bytes);
     r.b("blinker", Blinker);
     r.b("blinker_char", BlinkerChar);
-    //Что устройство вывело в линию, оно обязано вывести заново: Interface
-    //восстанавливает значение, не вызывая обратных вызовов, а копия осталась
-    //от сброса. Снимок, снятый в обратной ходке, иначе не опустил бы VRTC на
-    //первой же видимой строке - и кадровое прерывание пропустило бы кадр
+    //Recover the cached output level from the restored line.
+    //Interface restores without callbacks, leaving the reset value
+    //in the cache. After a mid-retrace snapshot VRTC would otherwise
+    //stay high on the first visible row and cost one frame interrupt.
     m_vrtc = (i_vrtc.value != _FFFF) && ((i_vrtc.value & 1) != 0);
     r.hex("row_buf0", m_row_buf[0], I8275_MAX_ROW);
     r.hex("row_buf1", m_row_buf[1], I8275_MAX_ROW);

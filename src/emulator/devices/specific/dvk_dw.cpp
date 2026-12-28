@@ -22,14 +22,14 @@ DVKDW::DVKDW(InterfaceManager *im, EmulatorConfigDevice *cd):
 {
 }
 
-// Регистр головки - 3 разряда, сектора на дорожке - до 16
+// Three head bits, up to 16 sectors per track
 bool DVKDW::geometry_ok() const
 {
     return m_heads >= 1 && m_heads <= 8 && m_sectors >= 1 && m_sectors <= 16;
 }
 
-// Сектор с номером n лежит в образе на месте блока n - 1 своей дорожки, сектор 0 -
-// на месте последнего
+// Sector n occupies block n - 1 within
+// its image track. Sector zero is last.
 bool DVKDW::image_sector(unsigned int id, unsigned int &index) const
 {
     if (id >= m_sectors) return false;
@@ -51,7 +51,7 @@ void DVKDW::reset(bool cold)
     DWController::reset(cold);
 }
 
-//--------------------------- Шина ------------------------------------------//
+//--------------------------- Bus -------------------------------------------//
 
 unsigned int DVKDW::reg_of(unsigned int address) const
 {
@@ -59,7 +59,7 @@ unsigned int DVKDW::reg_of(unsigned int address) const
     return (reg <= DW_STATUS) ? reg : (unsigned int)DW_NONE;
 }
 
-// Запрос - уровень: разрешение и ЗОА или ЗОБ
+// Level request while enabled and either ЗОА or ЗОБ is set
 void DVKDW::update_irq()
 {
     const bool request = m_ie && (m_status & (ST_DONE | ST_DRQ1)) != 0;
@@ -77,9 +77,9 @@ void DVKDW::bus_init()
     update_irq();
 }
 
-// Записываются только сброс и разрешение (Alex_K); разрешение при поднятом ЗОА или ЗОБ
-// даёт прерывание сразу. Сброс записью 10 идёт следом (DWController) и снимает
-// разрешение и тогда, когда оно записано вместе с ним
+// Only reset and enable are writable (Alex_K). Enabling with ЗОА
+// or ЗОБ set interrupts immediately. Writing 10 triggers reset
+// next (DWController), clearing enable even if written together.
 void DVKDW::status_written(unsigned int value)
 {
     m_ie = (value & SI_IE) != 0;
@@ -89,10 +89,10 @@ void DVKDW::status_written(unsigned int value)
 void DVKDW::interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value)
 {
     if (callback_id == CALLBACK_IAKO) {
-        // Подтверждение запроса не снимает. Процессор, приняв прерывание, забывает
-        // линию, поэтому оставшийся запрос подаётся заново: обработчик, который снимет
-        // ЗОА и ЗОБ обращением к регистрам, его отзовёт, а не снявший получит прерывание
-        // снова, как на плате
+        // Acknowledgement leaves the request asserted. The CPU
+        // forgets the line on acceptance, so offer it again.
+        // A handler accessing registers to clear ЗОА and ЗОБ withdraws
+        // it. Otherwise the interrupt repeats as on hardware.
         if ((new_value & 0xFFFF) == m_vector && m_vector != 0) m_irq.clear();
         update_irq();
         return;
@@ -104,7 +104,7 @@ void DVKDW::interface_callback(unsigned int callback_id, unsigned int new_value,
     DWController::interface_callback(callback_id, new_value, old_value);
 }
 
-//--------------------------- Поля и снимок ---------------------------------//
+//--------------------------- Fields and snapshot ---------------------------//
 
 std::vector<DeviceFieldInfo> DVKDW::get_device_fields()
 {
@@ -128,7 +128,7 @@ bool DVKDW::get_field(const std::string &field, unsigned int from, unsigned int 
 void DVKDW::save_state(StateWriter &w)
 {
     DWController::save_state(w);
-    // «si» - РСНУ с разрешением на его месте, как в снимках, где оно читалось
+    // Save si as РСНУ including enable at its old readable position.
     w.u("si", read_reg(DW_STATUS, true) | (m_ie ? SI_IE : 0));
     w.u("offered", m_irq.offered());
 }
@@ -141,13 +141,13 @@ emulator::Result DVKDW::load_state(const StateReader &r)
     unsigned int si = 0;
     r.u("si", si);
     m_ie = (si & SI_IE) != 0;
-    // Запрос - из разрешения и РСНУ; прежние защёлки «drqa»/«drqb» не нужны
+    // Derive the request from enable and РСНУ. Ignore old drqa/drqb latches.
     unsigned int offered = 0;
     r.u("offered", offered);
     m_irq.set_offered(offered);
 
-    // Снимок прежнего вида (до общей прошивки с e85-knmd): РСНУ - только в «si», у
-    // буфера два счётчика, разметка - признаком у записи, события - со своими номерами
+    // Before sharing firmware with e85-knmd, snapshots kept РСНУ only in si,
+    // two buffer counters, format as a write flag and different event IDs.
     unsigned int status = 0;
     if (!r.u("status", status)) {
         m_status = si & (ST_DONE | ST_DRQ1 | ST_BUSY);
@@ -157,15 +157,15 @@ emulator::Result DVKDW::load_state(const StateReader &r)
         r.u("count_write", count_write);
         r.b("format", format);
         if (m_op == OP_WRITE && format) m_op = OP_FORMAT;
-        // У прежней модели в кольце было два указателя: продолжается тот, что двигался
+        // Resume whichever of the two old ring pointers was advancing.
         const unsigned int count = (m_op == OP_READ || (m_op == OP_NONE && count_read != 0))
                                    ? count_read : count_write;
         set_buffer_position((count > 256) ? 0 : count);
         switch (pending_event()) {
         case 1: adopt_word_event(); break;
-        // Сброс или возврат 020: кончаются одинаково
+        // Reset and restore 020 finish alike.
         case 2: set_pending_event(EV_INIT); break;
-        // Чтение и запись уже у диска: буфер не участвует
+        // Disk read or write underway, no buffer transfer pending
         case 3: set_pending_event(EV_READ); m_op = OP_NONE; break;
         case 4: set_pending_event(format ? EV_FORMAT : EV_WRITE); m_op = OP_NONE; break;
         default: break;

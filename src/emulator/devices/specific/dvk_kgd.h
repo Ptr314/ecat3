@@ -14,27 +14,27 @@
 #define KGD_LINE_BYTES  50
 #define KGD_VRAM_SIZE   16384
 
-// Контроллер графического дисплея КГД: 16 КБ видеопамяти, доступной
-// процессору только через регистры, и картинка 400 x 286, каждая точка
-// удвоена по горизонтали. Своего монитора у него нет - картинка подмешивается
-// к изображению терминала (КСМ или 15ИЭ), это делает ksm-display.
+// КГД graphics controller with 16 KiB video RAM accessible
+// to the CPU only via registers. Double each pixel horizontally
+// in the 400 x 286 image. The terminal (КСМ or 15ИЭ) shares
+// its monitor with КГД. ksm-display implements the overlay.
 //
-//   176640  управление: разряд 15 - показывать графику, 14 - погасить текст
-//           терминала
-//   176642  данные: байт видеопамяти по адресу из 176644
-//   176644  адрес, 14 разрядов
-//   176646  счётчик развёртки: строка (разряды 11-15) и колонка (0-10)
+//   176640  Control bit 15 enables graphics, bit 14 blanks
+//           terminal text.
+//   176642  Video byte at the address in 176644
+//   176644  14-bit address
+//   176646  Raster counter, row bits 11-15 and column bits 0-10
 //
-// Строка картинки - 50 байт подряд, разряд 0 байта - левая точка (MAME,
-// dvk_kgd.cpp; реплика forth32 так же).
+// Each line occupies 50 consecutive bytes, bit 0
+// leftmost (MAME dvk_kgd.cpp and forth32 replica).
 class DVKKGD: public AddressableDevice
 {
 private:
     unsigned int m_cr = 0;
     unsigned int m_ar = 0;
     std::vector<uint8_t> m_vram;
-    uint64_t m_ticks = 0;           // для счётчика развёртки
-    unsigned int m_line_ticks = 1;  // тактов на строку растра терминала, 64,9 мкс
+    uint64_t m_ticks = 0;           // for the raster counter
+    unsigned int m_line_ticks = 1;  // clocks per 64.9 us terminal scan line
 
 public:
     DVKKGD(InterfaceManager *im, EmulatorConfigDevice *cd);
@@ -48,7 +48,7 @@ public:
     unsigned int get_value_word(unsigned int address) override;
     void set_value_word(unsigned int address, unsigned int value, bool force=false) override;
 
-    // Для ksm-display: читается из потока отрисовки, как видеопамять КСМ
+    // ksm-display samples pixels directly like КСМ RAM, without reading CPU registers.
     bool graphics_on() const { return (m_cr & 0100000) != 0; }
     bool text_off() const { return (m_cr & 0040000) != 0; }
     bool pixel(unsigned x, unsigned y) const

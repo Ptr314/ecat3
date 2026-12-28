@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2023-2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Юниор ФВ-6506: дополнительная память и пересылки в нее через ПДП
+// Description: Юниор ФВ-6506 expansion RAM and DMA transfers
 
 #include "emulator/utils.h"
 #include "emulator/devices/common/i8257.h"
 #include "unior_memory.h"
 
-// Столько тактов ВТ57 тратит на байт: два цикла шины на пересылку, по четыре
-// такта каждый. Процессор на это время снимается с шины, и эмулятору важно не
-// столько точное число, сколько то, что время идет: без этого пересылка
-// половины памяти обходилась бы машине в ноль
+// Estimate two four-clock bus cycles per byte on ВТ57.
+// Hold the CPU off the bus during that interval.
+// An approximate duration matters because copying
+// half of memory would otherwise take no time.
 #define UNIOR_DMA_CYCLES_PER_BYTE 8
 
 UniorMemory::UniorMemory(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -57,10 +57,10 @@ void UniorMemory::reset(MAYBE_UNUSED bool cold)
     m_last_count = 0;
 }
 
-// Разряды 0-2 порта C держат номер блока инверсно: МОНИТОР снимает выбор
-// записью единиц (ORI $07 после пересылки), а выбирает блок, сбрасывая в ноль
-// разряды его номера (AND с дополнением). Ноль в ответе - блок не выбран, и
-// тогда обе стороны пересылки попадают в основное ОЗУ
+// Port C bits 0-2 encode the inverted block number.
+// МОНИТОР sets all three to deselect (ORI $07 after
+// transfer) and ANDs with the complement to select.
+// Zero after decoding means both sides address main RAM.
 unsigned int UniorMemory::block_of(const Interface &i) const
 {
     if (i.linked == 0) return 0;
@@ -75,9 +75,9 @@ unsigned int UniorMemory::selected_block() const
     return (b1 != 0)?b1:block_of(i_block);
 }
 
-// Сторона, на которой стоит блок. У Юниора ее задает триггер порта $50, а при
-// подключенной второй линии (~block2) - то, в какой из двух регистров выбора
-// машина положила номер (Арго сейчас работает через argo-memory)
+// Юниор selects the block side with the port $50 latch.
+// With ~block2 wired the register containing the block
+// number chooses the side. Арго now uses argo-memory.
 unsigned int UniorMemory::direction() const
 {
     if (i_block2.linked == 0) return m_direction;
@@ -96,18 +96,18 @@ void UniorMemory::ext_write(unsigned int block, unsigned int address, unsigned i
     Ext->set_value((block - 1) * 0x10000 + (address & 0xFFFF), value);
 }
 
-// Пересылка парой каналов. Канал 0 всегда адресует основную память, канал 1 -
-// блок расширения, а триггер $50 задает сторону: 0 - блок отдает (чтение в
-// основную память), 1 - блок принимает (запись).
+// Channel 0 addresses main memory and 1
+// the expansion block. Port $50 selects
+// block to main (0) or main to block (1).
 //
-// Что именно так, видно по самому ПЗУ: две точки входа МОНИТОРа ($F818 и
-// $F81B) снимают со стека адреса в обратном друг другу порядке (FA5D против
-// FA90), то есть при одном и том же соглашении вызова кладут основной адрес в
-// канал 0, а блочный - в канал 1. Сходится со всеми тремя местами, которые
-// машина проходит сама: загрузка 16 Кбайт из блока 7 по адресу 0040 с пуском
-// ($50 = 0), прокрутка экрана той же парой каналов вообще без блока ($50 = 1)
-// и обращение к сектору квазидиска драйвером TCP/M, где направление выбирается
-// точкой входа, а адреса меняются местами (XCHG перед вызовом).
+// МОНИТОР entries $F818 and $F81B pop addresses in opposite
+// orders (FA5D vs FA90), keeping the main address in channel
+// 0 and block address in 1 under the same calling convention.
+// This matches three observed uses. Boot copies 16 KiB from
+// block 7 to 0040 and starts it ($50 = 0). Scrolling uses
+// the same channels without a block ($50 = 1). The TCP/M
+// RAM disk driver selects direction by entry point and swaps
+// sector transfer addresses with XCHG before the call.
 void UniorMemory::run_transfer()
 {
     const unsigned int addr_m = DMA->RgA[0] | (DMA->RgA[1] << 8);
@@ -131,9 +131,9 @@ void UniorMemory::run_transfer()
         }
     }
 
-    // Адреса каналов остаются на конце пересылки, счетчики обнулены, сами
-    // каналы выключены по конечному счету: бит 6 регистра режима (TC STOP),
-    // который МОНИТОР ставит словом $E3
+    // Update channel registers once per burst to avoid per-byte dispatch.
+    // Leave final addresses, zero counts and channels disabled
+    // at terminal count (TC STOP, mode bit 6 set by МОНИТОР with $E3).
     for (unsigned int ch = 0; ch < 2; ch++)
     {
         const unsigned int a = ((ch == 0)?addr_m:addr_b) + count;
@@ -155,15 +155,15 @@ void UniorMemory::run_transfer()
 
 void UniorMemory::clock(MAYBE_UNUSED unsigned int counter)
 {
-    // Включение каналов 0 и 1 вместе - это и есть запуск пересылки: иначе они
-    // на этой машине не используются, экран выдает канал 2
+    // Enabling channels 0 and 1 together starts the transfer.
+    // They have no other use here. Channel 2 feeds the display.
     if (DMA != nullptr && DMA->channel_enabled(0) && DMA->channel_enabled(1))
         run_transfer();
 }
 
 unsigned int UniorMemory::get_value(MAYBE_UNUSED unsigned int address)
 {
-    // Триггер только на запись: чтения порта $50 нет ни в ПЗУ, ни в программах
+    // Write-only latch. Neither ROM nor applications read port $50.
     return 0xFF;
 }
 

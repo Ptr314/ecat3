@@ -16,9 +16,9 @@
 #include "utils.h"
 
 #include "dsk_tools/core.h"
-//base64_decode() лежит во внутреннем заголовке dsk_tools, и звать его надо по
-//полному пути: у MSVC "utils.h" из dsk_tools.h попадает в emulator/utils.h,
-//потому что он ищет кавычечный include и по цепочке включающих файлов
+//Include the private dsk_tools header for base64_decode() by its full
+//path. MSVC also searches the chain of including files for quoted
+//includes and resolves "utils.h" from dsk_tools.h to emulator/utils.h.
 #include "libs/dsk_tools/src/utils.h"
 
 namespace {

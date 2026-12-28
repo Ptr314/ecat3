@@ -7,8 +7,8 @@
 
 #include "emulator/disasm.h"
 
-// Свой декодер, а не таблица: адрес LJMP идёт старшим байтом вперёд, а биты
-// и регистры SFR читаются по именам
+// A dedicated decoder handles big-endian LJMP
+// targets and renders SFR registers and bits by name.
 class DisAsmI8051: public DisAsm
 {
 public:

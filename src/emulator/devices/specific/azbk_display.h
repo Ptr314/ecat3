@@ -12,26 +12,26 @@
 
 class AZBKVga;
 
-// Картина VGA контроллера AZBK, 1024x768. Строки рисует развертка azbk-vga, в
-// начале каждой видимой строки, по регистрам, как они стоят для нее; конец
-// строки 767 - кадр готов.
+// AZBK VGA display at 1024x768. The azbk-vga raster
+// draws each visible line from its registers at line
+// start. The frame completes at the end of line 767.
 //
-// Строка 2-8 бит на точку с повтором точки x1-x8 и строки x1-x4; страница
-// начала (4 КБ) и номер строки рулона дают адрес, с него 256 слов идут в
-// буфер строки, вывод - со слова горизонтального скролла (тема 5556). Точки
-// в слове - с младшего бита. Ячейки палитры: 336-337 (1 бит), 256 + 4p
-// (2 бита, p - палитра БК из 177662), 320 (4 бита), 0 (8 бит); со слоями -
-// 328 + код из трех планов (1 бит), палитры 0/1/2 по слою (2 бита),
-// 16 * слой (4 бита), общая (8 бит), 0 прозрачен, верхний слой первый.
+// Repeat pixels x1-x8 and lines x1-x4. Base page (4 KiB) and scroll
+// buffer row locate 256 words. Start output at the horizontal scroll
+// word, low bits first (thread 5556). Palette bases for 1/2/4/8
+// bpp are 336 (cells 336-337), 256 + 4p (БК palette p from 177662),
+// 320 and 0. With layers use 328 plus the three-plane code at 1
+// bpp, palettes 0/1/2 by layer at 2 bpp, 16 * layer at 4 bpp
+// and a shared table at 8 bpp. Zero is transparent. Top layer wins.
 //
-// Сначала строка ложится в кадр R5G5B5 (по нему - поля crc и rgb для
-// скриптов, и поток отрисовки перерисовывает из него поверхность, не трогая
-// память AZ), потом на поверхность. Строка, у которой не менялись ни
-// страницы памяти, ни регистры, ни палитра, не рисуется заново; раз в
-// FULL_EVERY кадров рисуется все.
+// Draw first into the R5G5B5 frame, then onto the surface.
+// Scripts read crc and rgb there and the render thread
+// rebuilds the surface without touching AZ RAM. Skip
+// lines with unchanged pages, registers and palette.
+// Redraw everything every FULL_EVERY frames.
 //
-// Параметры:
-//   video - устройство azbk-vga
+// Parameter video names
+// the azbk-vga device.
 class AZBKDisplay: public GenericDisplay
 {
 public:
@@ -42,9 +42,9 @@ private:
     AZBKVga * m_video = nullptr;
 
     std::vector<uint16_t> m_frame;          // R5G5B5, WIDTH x HEIGHT
-    std::vector<uint32_t> m_native;         // R5G5B5 -> точка поверхности
+    std::vector<uint32_t> m_native;         // R5G5B5 to surface pixel
 
-    // Чем была нарисована строка: если то же, рисовать не нужно
+    // Inputs used to draw the line. Skip redraw if unchanged.
     struct LineKey {
         uint32_t params[16];
         uint32_t pages[6];
@@ -59,7 +59,7 @@ private:
 
     void make_key(unsigned int line, LineKey &key) const;
     void render_line15(unsigned int line, uint16_t * out) const;
-    void put_line(unsigned int line);       // кадр -> поверхность, замок уже взят
+    void put_line(unsigned int line);       // copy frame to surface with lock held
 
 protected:
     void render_all(bool force_render) override;
@@ -74,7 +74,7 @@ public:
     bool native_frame_rate(uint64_t &num, uint64_t &den) override;
     void get_screen_constraints(unsigned int * sx, unsigned int * sy) override;
 
-    // От развертки
+    // From the raster controller
     void draw_line(unsigned int line);
     void frame_done();
     void redraw_all() { m_full_pass = true; }

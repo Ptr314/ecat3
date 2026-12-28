@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2023-2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Клавиатура ZX Spectrum поверх клавиатуры машины
+// Description: ZX Spectrum keyboard overlay on the machine keyboard
 
 #include "emulator/utils.h"
 #include "emulator/devices/common/keyboard.h"
@@ -13,29 +13,29 @@ ZXKeyboard::ZXKeyboard(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_ear(this, im, 1, "ear", MODE_R)
     , i_control(this, im, 8, "control", MODE_W)
 {
-    //Клавиши опрашиваются по времени, а не при чтении порта: иначе удержание
-    //Ф10 переключало бы сканирование без конца
+    //Poll periodically. Toggling on port reads would
+    //switch scanning repeatedly while Ф10 is held.
     m_clocked = true;
     addresable_size = 1;
     can_write = false;
     set_default_matrix();
 }
 
-// Матрица ZX Spectrum: полуряд выбирается разрядом адреса A8+N, разряды 0-4
-// ответа идут в том порядке, в каком клавиши перечислены здесь.
+// ZX Spectrum matrix. Address bit A8+N selects a half-row
+// and result bits 0-4 follow the key order below.
 //
-// Раскладка взята из руководства к машине: сорокаклавишная сетка Спектрума
-// положена на клавиатуру Арго по месту, а буквы в ней подписаны по-русски.
-// Ряд QWERTYUIOP - это ЙЦУКЕНГШЩЗ, ряд ASDFGHJKL - ФЫВАПРОЛД, ряд ZXCVBNM -
-// ЯЧСМИТЬ; у Арго это те же клавиши, потому что коды им ПЗУ дает латинские.
+// The machine manual overlays the 40 Spectrum keys by
+// position on Арго with Cyrillic labels. QWERTYUIOP maps
+// to ЙЦУКЕНГШЩЗ, ASDFGHJKL to ФЫВАПРОЛД and ZXCVBNM to ЯЧСМИТЬ.
+// The Арго ROM assigns Latin codes to these same keys.
 //
-// А вот три служебные клавиши оказались не там, где их ждешь:
-//   CAPS SHIFT   - это ДОП, а не тот шифт, что в матрице Арго;
-//   SYMBOL SHIFT - клавиша Б, у Арго она дает запятую;
-//   SPACE (BREAK)- клавиша Ю, у Арго она дает точку.
-// Обе последние стоят в нижнем ряду там же, где у Спектрума его SYMBOL SHIFT и
-// пробел, так что наложение по месту сходится и здесь. Собственный пробел Арго
-// и его шифт в режиме ZX не делают ничего
+// Three special positions matter. CAPS SHIFT
+// uses ДОП instead of the Арго matrix Shift.
+// SYMBOL SHIFT uses Б (comma on Арго) and SPACE
+// (BREAK) uses Ю (period). The last two occupy
+// the Spectrum SYMBOL SHIFT and space positions
+// on the bottom row. The ordinary Арго space
+// bar and Shift have no effect in ZX mode.
 void ZXKeyboard::set_default_matrix()
 {
     static const char * m[8][5] = {
@@ -67,35 +67,35 @@ emulator::Result ZXKeyboard::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Ноль в разряде адреса выбирает полуряд, ноль в ответе - нажатую клавишу.
-// Выбранных полурядов может быть несколько, и тогда ответ - их И
+// A zero selects a half-row in the address and indicates
+// a pressed key in the result. AND all selected rows.
 unsigned int ZXKeyboard::get_value(MAYBE_UNUSED unsigned int address)
 {
     const unsigned int sel = (i_port.value >> 8) & 0xFF;
     unsigned int res = 0x1F;
 
-    //Сканирование выключено - клавиатуры для Спектрума просто нет. Вход
-    //магнитофона при этом остаётся: он не часть опроса клавиш
+    //With scanning disabled the Spectrum sees no keys.
+    //The independent tape input remains active.
     if (!m_scan)
     {
         m_last = res | 0xA0 | (ear_level()?0x40:0);
         return m_last;
     }
 
-    //Матрица уже собрана опросом клавиш, здесь остается только И выбранных
-    //полурядов - за это и платит цикл ПЗУ, читающий порт без передышки
+    //Polling has prepared the matrix. Only AND the selected
+    //rows here because the ROM reads this port continuously.
     for (unsigned int r = 0; r < 8; r++)
         if (((sel >> r) & 1) == 0) res &= m_rows[r];
 
-    //Разряды 5 и 7 не подключены и читаются единицами, а разряд 6 - вход
-    //магнитофона. Пока линия не подведена или на ней никого нет, он тоже
-    //единица: так эта клавиатура и работала, пока ленты не было
+    //Unconnected bits 5 and 7 read high. Tape
+    //input bit 6 also reads high if disconnected
+    //or undriven, preserving behaviour without tape.
     m_last = res | 0xA0 | (ear_level()?0x40:0);
     return m_last;
 }
 
-// Что на линии магнитофона. Неподведенная линия и линия, которую никто не
-// ведет (_FFFF у ленты, лежащей в лентопротяжке молча), читаются единицей
+// An unwired or undriven tape line reads
+// high (_FFFF for a silent mounted tape).
 bool ZXKeyboard::ear_level() const
 {
     if (i_ear.linked == 0 || i_ear.value == _FFFF) return true;
@@ -109,9 +109,9 @@ unsigned int ZXKeyboard::get_direct(unsigned int address)
 
 void ZXKeyboard::set_value(MAYBE_UNUSED unsigned int address, MAYBE_UNUSED unsigned int value, MAYBE_UNUSED bool force)
 {
-    //Запись в этот порт у Спектрума - цвет бордюра и динамик. У Арго они
-    //разведены отдельным портом ($FE на запись, устройство zx-port), чтобы
-    //разряды можно было развести по своим линиям; здесь не делается ничего
+    //Spectrum writes here control border colour and
+    //speaker. Арго routes writes to $FE through zx-port
+    //for individual bit wiring. Ignore them here.
 }
 
 std::vector<DeviceFieldInfo> ZXKeyboard::get_device_fields()
@@ -140,7 +140,7 @@ bool ZXKeyboard::get_field(const std::string &field, unsigned int from, unsigned
     if (field == "rows")
     {
         out.numeric = true; out.width = 8;
-        //То, что прочитает машина: при выключенном сканировании клавиш нет
+        //Guest readback shows no keys with scanning off.
         if (!m_scan)
         {
             for (unsigned int r = 0; r < 8; r++) out.values.push_back(0xFF);
@@ -154,7 +154,7 @@ bool ZXKeyboard::get_field(const std::string &field, unsigned int from, unsigned
 
 void ZXKeyboard::reset(MAYBE_UNUSED bool cold)
 {
-    //После сброса клавиатуры нет, пока не нажмут Ф10
+    //After reset the keyboard stays inactive until Ф10.
     m_scan = false;
     m_f10_down = false;
     m_ticks = 0;
@@ -162,11 +162,11 @@ void ZXKeyboard::reset(MAYBE_UNUSED bool cold)
     for (unsigned int r = 0; r < 8; r++) m_rows[r] = 0x1F;
 }
 
-// Признак сканирования и команда лентопротяжке - защелки самой платы, а не
-// состояние хоста: снимок, снятый в режиме ZX с включенной клавиатурой, должен
-// открываться с включенной. Матрица сюда не идет - ее держат нажатые клавиши
-// хоста, а их после восстановления никто не держит, и она соберется заново
-// на первом же опросе
+// Save scanning enable and tape command
+// as board latches so a ZX snapshot with
+// scanning enabled resumes that way. Omit
+// the matrix because host keys are released
+// on restore. The first poll rebuilds it.
 void ZXKeyboard::save_state(StateWriter &w)
 {
     AddressableDevice::save_state(w);
@@ -184,7 +184,7 @@ emulator::Result ZXKeyboard::load_state(const StateReader &r)
     return emulator::Result::ok();
 }
 
-// Разряды команды те же, что понимает лентопротяжка: она их и получает
+// Pass command bits through in the tape transport's own encoding.
 #define ZXK_PLAY     0x10
 #define ZXK_BACK     0x20
 #define ZXK_FORWARD  0x40
@@ -192,9 +192,9 @@ emulator::Result ZXKeyboard::load_state(const StateReader &r)
 
 void ZXKeyboard::clock(unsigned int counter)
 {
-    //Раз в миллисекунду: перепада нажатия этого хватает с запасом, а
-    //ids_held() копирует вектор под замком и на каждую команду его звать
-    //нельзя
+    //Poll every millisecond to catch key edges.
+    //ids_held() copies a vector under lock
+    //and is too costly per instruction.
     m_ticks += counter;
     const unsigned int step = (m_system_clock > 0)?(m_system_clock / 1000):1000;
     if (m_ticks < step) return;
@@ -202,8 +202,8 @@ void ZXKeyboard::clock(unsigned int counter)
     sample_keys();
 }
 
-// Ф10 и стрелки железо разбирает само - процессор об этом не знает, потому
-// управление лентой и работает под запущенной игрой
+// Hardware handles Ф10 and arrows independently
+// of the CPU, so tape controls work during a game.
 void ZXKeyboard::sample_keys()
 {
     if (Source == nullptr) return;
@@ -233,16 +233,16 @@ void ZXKeyboard::sample_keys()
         else if (k == "key_right") right = true;
     }
 
-    //Ф10 переключает сканирование по нажатию, а не по уровню
+    //Toggle scanning on the Ф10 press edge only.
     if (f10 && !m_f10_down) m_scan = !m_scan;
     m_f10_down = f10;
 
-    //Стрелки работают только при включённом сканировании: пока железо не
-    //опрашивает клавиатуру, оно и стрелок не видит
+    //Arrows require scanning too. Without
+    //polling the hardware cannot see them.
     if (!m_scan) return;
 
-    //Команда держится до следующей стрелки, как кнопка лентопротяжки: иначе
-    //лента вставала бы на отпускании клавиши
+    //Latch the command until another arrow, like a transport
+    //button. Releasing a key must not stop the tape.
     unsigned int c = m_control;
     if (up)         c = ZXK_PLAY;
     else if (down)  c = ZXK_STOP;

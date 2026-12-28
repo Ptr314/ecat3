@@ -415,8 +415,8 @@ bool checkCapsLock()
 }
 
 
-// random_device в libstdc++ на MinGW до GCC 9.2 (сборка для XP) выдает одно
-// и то же при каждом запуске (GCC bug 85494): к нему подмешивается время
+// Before GCC 9.2 MinGW libstdc++ (XP build) repeats the same
+// random_device sequence on every run (GCC bug 85494). Mix in the time.
 static std::mt19937 & random_generator()
 {
     std::random_device rd;
@@ -433,7 +433,7 @@ int getRandomNumber(int min, int max) {
     return dis(gen);
 }
 
-// Строка команды send: \n, \r, \t, \\, \" и восьмеричные \ooo
+// Escapes for send command strings: \n, \r, \t, \\, \" and octal \ooo
 std::string decode_send_text(const std::string &s)
 {
     std::string r;

@@ -7,22 +7,22 @@
 #include "emulator/utils.h"
 #include "dsk_tools/core.h"
 
-#define CODE_SHIFT      0xAE        // ВР (левый и правый)
+#define CODE_SHIFT      0xAE        // ВР (left and right)
 #define CODE_CTRL       0xAF        // СУ
-#define CODE_UP         0xB3        // отпущена ВР или СУ
-#define CODE_REPEAT     0xB4        // автоповтор: терминал повторяет последний символ
-#define CODE_RETURN     0xBD        // ВК: без автоповтора
+#define CODE_UP         0xB3        // ВР or СУ released
+#define CODE_REPEAT     0xB4        // repeat last terminal character
+#define CODE_RETURN     0xBD        // ВК never repeats
 #define CODE_FKS        0xB0        // ФКС
-#define CODE_INHIBITED  0xB7        // ответ на $89
-#define CODE_TEST       0xBA        // ответ на $D3
+#define CODE_INHIBITED  0xB7        // reply to $89
+#define CODE_TEST       0xBA        // reply to $D3
 
 #define QUEUE_LIMIT     32
-#define MAX_HELD        3           // столько обычных клавиш прошивка помнит
+#define MAX_HELD        3           // ordinary keys remembered by firmware
 
-#define CMD_POWER_UP    0xFD        // перезапуск: ответ - последовательность включения
-#define CMD_REQUEST_ID  0xAB        // запрос номера клавиатуры
-#define CMD_INHIBIT     0x89        // запретить выдачу кодов
-#define CMD_RESUME      0x8B        // разрешить выдачу кодов
+#define CMD_POWER_UP    0xFD        // restart and send power-up sequence
+#define CMD_REQUEST_ID  0xAB        // request keyboard ID
+#define CMD_INHIBIT     0x89        // inhibit key codes
+#define CMD_RESUME      0x8B        // resume key codes
 #define CMD_TEST        0xD3
 #define CMD_REPEAT_OFF  0xE1
 #define CMD_REPEAT_OFF2 0xD9
@@ -31,9 +31,9 @@
 #define CMD_CLICK       0x9F
 #define CMD_BELL_OFF    0xA1
 #define CMD_CLICK_OFF   0x99
-#define CMD_BELL_ON     0x23        // с байтом 10000xxx
+#define CMD_BELL_ON     0x23        // followed by 10000xxx
 #define CMD_CLICK_ON    0x1B
-#define KEYBOARD_ID     0x01        // номер прошивки в ответах
+#define KEYBOARD_ID     0x01        // firmware ID in replies
 
 #define CALLBACK_RXD    1
 
@@ -43,25 +43,25 @@
 #define LED_FKS         0x04        // ФКС, P2.6
 #define LED_LAT         0x10        // P1.5
 
-// Разряды байта действий 25H
+// Action byte 25H bits
 #define ACTION_BELL     0x02
 #define ACTION_CLICK    0x10
 
-// Времена по циклам прошивки, 46 циклов - 150 мкс: полупериод звонка 78 циклов
-// (00E8), щелчок 267 циклов (00D3)
+// Firmware timing at 46 cycles per 150 us. Bell
+// half-period 78 cycles (00E8), click 267 cycles (00D3).
 #define BELL_TOGGLES    254
 #define BELL_HALF_NS    254300
 #define CLICK_NS        870400
 
-// «Код хоста» клавиши, нажатой на рисунке: старше любого EmuKey
+// Synthetic host code for an on-screen key above all EmuKey values
 #define KEY_ID_BASE     0x80000000u
 
-// Проходов матрицы до первого автоповтора (байт 27H, 01AC); счётчик, дошедший
-// до нуля, на следующем проходе заворачивается - ещё 255 проходов
+// Scans before first repeat (byte 27H, 01AC). A zero
+// counter wraps on the next scan for a further 255 scans.
 #define REPEAT_PASSES   11
 #define WRAP_PASSES     255
 
-// Повторяется ли клавиша (029B): не ВК, не верхний ряд, не $80-$8F
+// Exclude ВК, top row and $80-$8F from repeat (029B).
 static bool repeatable(unsigned int code)
 {
     return code != CODE_RETURN && (code & 0x80) != 0 && (code & 0x70) != 0;
@@ -73,7 +73,7 @@ MS7004::MS7004(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_rxd(this, im, 8, "rxd", MODE_R, CALLBACK_RXD)
     , i_sound(this, im, 1, "sound", MODE_W)
 {
-    m_clocked = true;   // clock() отдаёт коды из очереди, ведёт автоповтор и звук
+    m_clocked = true;   // clock() sends queued codes and advances repeat and sound.
 }
 
 emulator::Result MS7004::load_config(SystemData *sd)
@@ -82,8 +82,8 @@ emulator::Result MS7004::load_config(SystemData *sd)
     if (!res) return res;
 
     m_interval = read_confg_value(cd, "interval", false, (unsigned int)3000);
-    // Времена автоповтора - в миллисекундах; в конфигурации ДВК числа
-    // восьмеричные, так что пишутся с «_»
+    // Repeat times are milliseconds. Prefix decimal
+    // values with _ in octal ДВК configurations.
     const uint64_t clock = (m_system_clock != 0) ? m_system_clock : 1000000;
     const unsigned int delay_ms = read_confg_value(cd, "repeat_delay", false, (unsigned int)360);
     const unsigned int period_ms = read_confg_value(cd, "repeat_period", false, (unsigned int)28);
@@ -122,7 +122,7 @@ emulator::Result MS7004::load_config(SystemData *sd)
         if (comment != std::string::npos) line = str_trim(line.substr(0, comment));
         if (line.empty()) continue;
 
-        // Двоеточие ищется с конца имени: клавиша хоста сама бывает «:»
+        // Split at the last colon because the host key itself may be a colon.
         const size_t colon = line.find(':', 1);
         if (colon == std::string::npos)
             return emulator::Result::error(emulator::ErrorCode::ConfigError,
@@ -199,11 +199,11 @@ void MS7004::reset(const bool cold)
     m_tone_left = 0;
     m_level = false;
     i_sound.change(0);
-    // При включении прошивка звенит дважды, пока ещё ничего не запрещено
+    // Firmware rings twice on power-up before any inhibit command.
     if (cold) start_tone(BELL_TOGGLES * 2, m_bell_half);
 }
 
-// Таблица клавиш рисунка: `имя: код`, код - LK201, как в map
+// Drawing table entries map name to LK201 code as in map.
 emulator::Result MS7004::parse_key_table(const std::vector<std::string> &body, const std::string &file)
 {
     m_id_codes.clear();
@@ -230,7 +230,7 @@ emulator::Result MS7004::parse_key_table(const std::vector<std::string> &body, c
     return emulator::Result::ok();
 }
 
-// Клавиша рисунка - то же, что клавиша хоста с её кодом, без пометок регистра
+// Treat an on-screen key as a host key with its code and no shift annotations.
 void MS7004::send_key_id(const std::string &id, bool down)
 {
     for (size_t i = 0; i < m_id_codes.size(); i++)
@@ -245,7 +245,7 @@ void MS7004::send_key_id(const std::string &id, bool down)
         }
 }
 
-// Чтобы набор на хосте зажигал клавиши рисунка
+// Highlight on-screen keys during host typing.
 std::string MS7004::id_of_code(unsigned int code) const
 {
     for (size_t i = 0; i < m_id_codes.size(); i++)
@@ -255,8 +255,8 @@ std::string MS7004::id_of_code(unsigned int code) const
 
 std::vector<Keyboard::Indicator> MS7004::indicators() const
 {
-    // РУС/ЛАТ у МС7004 - обычная клавиша, регистр держит терминал: ламп
-    // базового класса (по rus_mode) здесь нет, только то, что велел терминал
+    // МС7004 sends РУС/ЛАТ as an ordinary key. The terminal tracks case.
+    // Show only terminal-controlled indicators, ignoring base rus_mode lamps.
     const unsigned int leds = m_leds;
     std::vector<Indicator> r;
     Indicator wait    = {"led_wait",    (leds & 0x01) != 0, ""};
@@ -272,8 +272,8 @@ std::vector<Keyboard::Indicator> MS7004::indicators() const
     return r;
 }
 
-// Второй байт команды индикаторов (0531, 05FF): 1000abcd - четыре лампы
-// порта P2, 1001xxxx - ЛАТ, остальное прошивка пропускает
+// LED parameter (0531, 05FF). 1000abcd selects four P2
+// lamps and 1001xxxx selects ЛАТ. Ignore other values.
 void MS7004::led_byte(unsigned int command, unsigned int value)
 {
     if ((value & 0xE0) != 0x80) return;
@@ -289,8 +289,8 @@ const MS7004::KeyEntry * MS7004::entry_of(unsigned int host) const
 {
     for (size_t i = 0; i < m_keys.size(); i++)
         if (m_keys[i].host == host) return &m_keys[i];
-    // Клавиша цифрового блока хоста, которой нет в раскладке, - та же, что в
-    // основном поле
+    // Fall back to the main key
+    // for unmapped host keypad keys.
     if (host & EmuKey::Keypad) return entry_of(host & ~(unsigned int)EmuKey::Keypad);
     return nullptr;
 }
@@ -303,11 +303,11 @@ void MS7004::enqueue_locked(unsigned int code)
     }
     m_queue.push_back(code);
     m_queued = true;
-    // ФКС КСМ меняется каждым нажатием; повтор ($B4) после него у КСМ пуст
+    // Each press toggles КСМ ФКС. A subsequent repeat ($B4) produces nothing there.
     if (code == CODE_FKS) m_fks = !m_fks;
 }
 
-// Обратить ли ВР для помеченного знака: ФКС терминала его бы перевернул
+// Invert ВР for a marked symbol if terminal ФКС would reverse it.
 bool MS7004::fks_inverts(const KeyEntry &e) const
 {
     switch (m_fks_mode) {
@@ -320,16 +320,16 @@ bool MS7004::fks_inverts(const KeyEntry &e) const
     }
 }
 
-// Код терминалу; после $89 прошивка его не выдаёт (006F), он пропадает
+// After $89 firmware discards terminal-bound codes (006F).
 void MS7004::send_locked(unsigned int code)
 {
     if (!m_inhibit) enqueue_locked(code);
 }
 
-// Автоповтор переходит к последней из нажатых клавиш. Счётчик у прошивки
-// один: новая клавиша заводит его заново, а после отпускания последней он
-// идёт дальше для предыдущей - с того места, где был, или, если повтор уже
-// шёл и счётчик стоит на нуле, ещё 255 проходов
+// Repeat follows the most recently pressed key still held.
+// Firmware has one counter. A new key restarts it. Releasing
+// that key resumes the previous one at the current count.
+// If already repeating at zero, allow another 255 scans.
 void MS7004::arm_repeat_locked()
 {
     if (m_held.empty() || !repeatable(m_held.back().second)) {
@@ -344,9 +344,9 @@ void MS7004::arm_repeat_locked()
     m_repeat_armed = true;
 }
 
-// ВР в том положении, в каком его должен видеть терминал. Отпускание - $B3,
-// и у КСМ оно снимает сначала СУ: если ВР ставили за хост (пометка знака), а
-// СУ держат, СУ возвращается ещё одним $B3 (снимает ВР) и своим кодом
+// Set ВР as the terminal must see it. Release code $B3 clears СУ
+// first on КСМ. If we synthesized ВР for a marked key while СУ is
+// held, send another $B3 to clear ВР and restore СУ with its own code.
 void MS7004::set_shift(bool down, bool forced)
 {
     if (m_shift_machine == down) return;
@@ -382,8 +382,8 @@ void MS7004::press(const KeyEntry &e, bool down)
     size_t held = 0;
     while (held < m_held.size() && m_held[held].first != e.host) held++;
     if (down) {
-        // Уже нажата (KEYDOWN дважды) или три клавиши уже держат - прошивка
-        // её не замечает
+        // Ignore duplicate KEYDOWN or a fourth
+        // ordinary key as firmware does.
         if (held < m_held.size() || m_held.size() >= MAX_HELD) return;
         if (e.shift != SHIFT_ANY) {
             set_shift((e.shift == SHIFT_ON) != fks_inverts(e), true);
@@ -408,28 +408,28 @@ void MS7004::press(const KeyEntry &e, bool down)
 
 void MS7004::interface_callback(unsigned int callback_id, unsigned int new_value, MAYBE_UNUSED unsigned int old_value)
 {
-    // Линия хранит последний байт до следующего; _FFFF - её никто не ведёт
+    // Hold the last byte until the next arrives. _FFFF means undriven.
     if (callback_id == CALLBACK_RXD && new_value != _FFFF) command(new_value & 0xFF);
 }
 
-// Команда терминала (поток эмуляции: байт приходит от ИРПС), разбор - 0400
+// Terminal command via ИРПС on the emulation thread. Decode per 0400.
 void MS7004::command(unsigned int code)
 {
     compat_lock_guard lock(m_queue_mutex);
     m_commands++;
     m_command_log.push_back(code);
     if (m_command_log.size() > 16) m_command_log.pop_front();
-    // Второй байт команд индикаторов, звука и щелчка ($11, $13, $1B, $23)
-    // разбирается как параметр, а не как $89/$8B (0465)
+    // Interpret the second byte of indicator, bell and click commands
+    // ($11, $13, $1B, $23) as a parameter even for $89/$8B (0465).
     const bool second = m_second;
     const unsigned int led_command = m_led_command;
     const unsigned int sound_command = m_sound_command;
     m_second = (code == 0x11 || code == 0x13 || code == CMD_CLICK_ON || code == CMD_BELL_ON);
     m_led_command = (code == CMD_LEDS_OFF || code == CMD_LEDS_ON) ? code : 0;
     m_sound_command = (code == CMD_CLICK_ON || code == CMD_BELL_ON) ? code : 0;
-    // $99 (запрет щелчка) прошивка разбирает раньше второго байта (044E)
+    // Firmware handles $99 (disable click) before the parameter byte (044E).
     if (second && led_command != 0 && code != 0x99) led_byte(led_command, code);
-    // Байт громкости: 10000xxx, другой значения не имеет (05CD, 05E2)
+    // Only volume bytes matching 10000xxx count (05CD, 05E2).
     if (second && sound_command != 0 && (code & 0xF8) == 0x80) {
         if (sound_command == CMD_BELL_ON) m_bell_on = true;
         else m_click_on = true;
@@ -438,15 +438,15 @@ void MS7004::command(unsigned int code)
 
     switch (code) {
     case CMD_POWER_UP:
-        // Ответ уходит ещё под запретом выдачи, потом запрет снимается и
-        // автоповтор включается (02FC). Нажатое прошивка помнит
+        // Reply while inhibited, then resume codes and enable
+        // repeat (02FC). Firmware retains held keys.
         send_locked(KEYBOARD_ID);
         send_locked(0);
         send_locked(0);
         send_locked(0);
         m_inhibit = false;
         m_repeat_on = true;
-        m_leds = 0;         // 031B: лампы гаснут, ЛАТ тоже
+        m_leds = 0;         // 031B clears all lamps including ЛАТ.
         m_actions = 0;      // 04F3
         m_bell_on = m_click_on = true;
         break;
@@ -497,8 +497,8 @@ void MS7004::start_tone(unsigned int toggles, unsigned int ticks)
     m_tone_wait = 0;
 }
 
-// Пока звучит одно, следующее ждёт в байте действий. За время двух $9F подряд на
-// линии щелчок успевает кончиться
+// While one sound plays the next waits in the action byte.
+// A click finishes between consecutive $9F commands at line speed.
 void MS7004::sound_clock(unsigned int counter)
 {
     if (m_tone_left == 0) {
@@ -517,7 +517,7 @@ void MS7004::sound_clock(unsigned int counter)
         }
         return;
     }
-    // Команда может оказаться длиннее полупериода: длина звука от этого не меняется
+    // An instruction can outlast a half-period. Preserve the sound duration.
     while (counter >= m_tone_wait) {
         counter -= m_tone_wait;
         m_tone_wait = m_tone_ticks;
@@ -544,7 +544,7 @@ void MS7004::key_up(unsigned int key)
     note_id(id_of_code(e->code), false);
 }
 
-// Поток эмуляции: автоповтор и код на линию не чаще, чем раз в символ
+// Emulation thread handles repeat and sends at most one code per character time.
 void MS7004::clock(unsigned int counter)
 {
     if (m_tone_left != 0 || m_actions != 0) sound_clock(counter);
@@ -561,7 +561,7 @@ void MS7004::clock(unsigned int counter)
                 m_actions |= ACTION_CLICK;  // 02B6
                 m_repeat_left = m_repeat_period;
             } else {
-                // Выключенный автоповтор: счётчик заворачивается (02A9)
+                // Repeat disabled. Wrap the counter (02A9).
                 m_repeat_left = m_repeat_delay / REPEAT_PASSES * WRAP_PASSES;
             }
         }
@@ -705,12 +705,12 @@ emulator::Result MS7004::load_state(const StateReader &r)
     r.u("wait", m_wait);
     unsigned int leds = 0;
     if (r.u("leds", leds)) m_leds = leds;
-    // Старый снимок поля не несёт: ФКС выключен, как при пуске
+    // Older snapshots lack this field. Start with ФКС off.
     m_fks = false;
     r.b("fks", m_fks);
     r.b("bell_on", m_bell_on);
     r.b("click_on", m_click_on);
-    // Старый снимок тоже не несёт, и звонка от сброса перед ним быть не должно
+    // Older snapshots omit this too. Suppress the preceding reset bell.
     m_actions = m_tone_left = 0;
     r.u("actions", m_actions);
     r.u("tone_left", m_tone_left);

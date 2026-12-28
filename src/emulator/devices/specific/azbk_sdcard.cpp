@@ -14,9 +14,9 @@
 #include "emulator/utils.h"
 #include "dsk_tools/core.h"
 
-//------------------------------------------------------------------ имена ---
+//------------------------------------------------------------------ Names ---
 
-// Знаки короткого имени FAT, кроме букв и цифр
+// FAT short-name characters in addition to letters and digits
 static const char SFN_EXTRA[] = "$%'-_@~`!(){}^#&";
 
 static bool sfn_char(char c)
@@ -25,8 +25,8 @@ static bool sfn_char(char c)
     return c != 0 && std::strchr(SFN_EXTRA, c) != nullptr;
 }
 
-// Компонент пути (уже большими буквами) - имя 8.3: до 8 знаков имени, точка
-// и до 3 знаков типа, если тип есть. "." и ".." сюда не проходят
+// An uppercased component must be an 8.3 name with up to eight base characters
+// and an optional dot plus up to three extension characters. Reject "." and "..".
 static bool valid_sfn(const std::string &s)
 {
     const size_t dot = s.find('.');
@@ -35,7 +35,7 @@ static bool valid_sfn(const std::string &s)
     if (base.empty() || base.size() > 8 || ext.size() > 3) return false;
     if (dot != std::string::npos && ext.empty()) return false;
     for (size_t i = 0; i < base.size(); i++) if (!sfn_char(base[i])) return false;
-    for (size_t i = 0; i < ext.size(); i++) if (!sfn_char(ext[i])) return false;   // вторая точка - тоже
+    for (size_t i = 0; i < ext.size(); i++) if (!sfn_char(ext[i])) return false;   // reject a second dot too
     return true;
 }
 
@@ -44,7 +44,7 @@ static char upper(char c)
     return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
 }
 
-// Имя файла компьютера так, как его видит карта, или "" - карта его не видит
+// Card-visible host file name, empty if invisible
 static std::string card_name(const std::string &host)
 {
     std::string u;
@@ -56,8 +56,8 @@ static std::string card_name(const std::string &host)
     return valid_sfn(u) ? u : std::string();
 }
 
-// Имена устройств Windows: файл с таким именем открыл бы устройство (COM1 -
-// последовательный порт), а не файл
+// Reject Windows device names. Opening COM1,
+// for example, would access a serial port.
 static bool reserved_name(const std::string &name)
 {
     const std::string base = name.substr(0, name.find('.'));
@@ -79,7 +79,7 @@ static void split_path(const std::string &path, std::string &dir, std::string &n
     }
 }
 
-// Дата и время FAT по местному времени компьютера, как у файлов карты
+// FAT timestamp in host local time as on the card
 static void fat_time(int64_t t, uint16_t &date, uint16_t &time)
 {
     const time_t tt = (time_t)t;
@@ -129,7 +129,7 @@ int AzSdCard::parse(const std::string &guest, std::string &path)
     return FR_OK;
 }
 
-//------------------------------------------------------- диск компьютера ---
+//-------------------------------------------------------------- Host disk ---
 
 void AzSdCard::configure(const std::string &root, bool write, unsigned int size_mb)
 {
@@ -147,8 +147,8 @@ void AzSdCard::configure(const std::string &root, bool write, unsigned int size_
     m_cache_host.clear();
 }
 
-// Первая по имени запись каталога компьютера, которую карта видит под этим
-// именем: ссылки пропускаются
+// Find the first host directory entry in name
+// order matching this card name. Skip links.
 bool AzSdCard::host_entry(const std::string &host_dir, const std::string &name, std::string &host_name,
                           bool &is_dir, uint64_t &size, int64_t &modified) const
 {
@@ -203,7 +203,7 @@ bool AzSdCard::host_file(const std::string &path, std::string &host) const
     return true;
 }
 
-//------------------------------------------------------------- команды ---
+//--------------------------------------------------------------- Commands ---
 
 int AzSdCard::list(const std::string &dir, std::vector<Entry> &out) const
 {
@@ -266,7 +266,7 @@ int AzSdCard::file_size(const std::string &path, uint32_t &size) const
     uint64_t bytes = 0;
     int64_t modified = 0;
     if (!host_entry(hd, name, hn, is_dir, bytes, modified) || is_dir) return FR_NO_FILE;
-    // 051 отдает размер в 31 разряде
+    // 051 returns size in 31 bits.
     if (bytes > 0x7FFFFFFFu) return FR_DENIED;
     size = (uint32_t)bytes;
     return FR_OK;
@@ -290,9 +290,9 @@ bool AzSdCard::read(const std::string &path, uint32_t offset, uint8_t * buffer, 
     return ok;
 }
 
-// Файл компьютера, в который пойдет запись пути карты. Новый - только если
-// под этим именем на диске нет ничего, чего карта не видит: ссылки, длинного
-// имени под псевдонимом 8.3 Windows (LONG-F~1.TXT), устройства (CON, COM1)
+// Resolve a card write to a host file. Create only when no hidden
+// target occupies that name, including links, Windows short
+// aliases for long names (LONG-F~1.TXT) and devices (CON, COM1).
 int AzSdCard::host_target(const std::string &path, std::string &host) const
 {
     if (path.empty()) return FR_INVALID_NAME;
@@ -324,7 +324,7 @@ int AzSdCard::create(const std::string &path, uint16_t date, uint16_t time)
         std::FILE * f = host_fopen(host, "wb");
         if (f == nullptr) return FR_DENIED;
         std::fclose(f);
-        // В каталоге он теперь новый: прежний файл слоя под этим путем забыт
+        // This is now a new directory entry. Discard any previous overlay file at this path.
         std::map<std::string, File>::iterator old = m_overlay.find(path);
         if (old != m_overlay.end()) {
             m_overlay_bytes -= old->second.data.size();
@@ -412,7 +412,7 @@ int AzSdCard::make_dir(const std::string &path)
     if (m_write) {
         materialize(dir);
         if (!host_dir(dir, hd)) return FR_NO_PATH;
-        // Под этим именем на диске нет ничего, чего карта не видит
+        // No hidden host entry occupies this name.
         HostDirEntry st;
         if (host_stat(hd + name, st) || reserved_name(name)) return FR_DENIED;
         return host_mkdir(hd + name) ? FR_OK : FR_DENIED;
@@ -421,7 +421,7 @@ int AzSdCard::make_dir(const std::string &path)
     return FR_OK;
 }
 
-// Каталог слоя (и каталоги слоя над ним) - на диск компьютера: туда идет запись
+// Materialize this overlay directory and its overlay parents on the host for writing.
 bool AzSdCard::materialize(const std::string &dir)
 {
     if (dir.empty() || !overlay_dir(dir)) return true;
@@ -460,8 +460,8 @@ bool AzSdCard::mount_source(const std::string &path, std::string &host, const st
     return host_file(path, host);
 }
 
-// Сколько занято в каталоге: обходит не глубже 16 уровней и не больше 100000
-// записей - каталогом карты бывает и большая библиотека
+// Limit usage scans to depth 16 and 100000 entries
+// since the card root can be a large library.
 uint64_t AzSdCard::host_used(const std::string &host_dir, unsigned int depth, unsigned int &budget) const
 {
     uint64_t used = 0;
@@ -486,7 +486,7 @@ void AzSdCard::sizes(unsigned int &total_mb, unsigned int &free_mb) const
     free_mb = (used_mb < m_size_mb) ? (unsigned int)std::min<uint64_t>(m_size_mb - used_mb, 65535u) : 0;
 }
 
-//---------------------------------------------------------------- снимок ---
+//--------------------------------------------------------------- Snapshot ---
 
 void AzSdCard::save_state(StateWriter &w) const
 {
@@ -536,12 +536,12 @@ void AzSdCard::load_state(const StateReader &r)
     }
 }
 
-//---------------------------------------------------------------- гнездо ---
+//------------------------------------------------------------------ Slot ---
 
-// Каталог по имени: абсолютный, рядом с расширением, с файлом машины
-// (снимок состояния - рядом с собой), со сценарием или в рабочем каталоге;
-// у команды load сценария - сначала рядом со сценарием. Полный путь; нет
-// такого каталога - пусто
+// Resolve an absolute path or look beside the extension,
+// machine file (snapshot itself), script or working
+// directory. Script load searches beside the script
+// first. Return a full path or empty if missing.
 static std::string find_dir(SystemData * sd, const std::string &name, bool script_first)
 {
     std::vector<std::string> c;
@@ -573,15 +573,15 @@ emulator::Result AZBKSdCard::load_config(SystemData *sd)
     emulator::Result res = ComputerDevice::load_config(sd);
     if (!res) return res;
     m_size_mb = read_confg_value(cd, "size", false, 4096u);
-    // Как написано: read_confg_value() приводит строку к нижнему регистру
+    // Preserve case. read_confg_value() lowercases strings.
     const std::string folder = str_trim(cd->get_parameter("folder", false).value);
-    // Каталога нет - гнездо пустое, как у накопителя без образа
+    // No directory means an empty slot, like a drive without an image.
     m_folder = folder.empty() ? std::string() : find_dir(sd, folder, false);
     m_card.configure(m_folder, read_confg_value(cd, "write", false, false), m_size_mb);
     return emulator::Result::ok();
 }
 
-// Другая карта: файлы прежней, записанные в память, пропадают
+// Changing cards discards in-memory files from the previous card.
 void AZBKSdCard::insert(const std::string &folder)
 {
     m_folder = folder;
@@ -606,8 +606,8 @@ ConfigFields AZBKSdCard::get_config_fields()
     return {f, w};
 }
 
-// Каталог - полным путем: его нет в архиве снимка. Снимок, открытый там, где
-// каталога нет, берет каталог из своей конфигурации, если тот находится
+// Save the absolute path since the archive excludes the directory.
+// If missing on restore, try the directory in the snapshot configuration.
 void AZBKSdCard::save_state(StateWriter &w)
 {
     ComputerDevice::save_state(w);

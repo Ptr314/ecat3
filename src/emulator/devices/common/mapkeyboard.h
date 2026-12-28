@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "emulator/utils.h"     // _FFFF в инициализаторе поля ниже
+#include "emulator/utils.h"     // _FFFF in the field initializer below
 #include "emulator/devices/common/keyboard.h"
 
 struct KeyMapData {

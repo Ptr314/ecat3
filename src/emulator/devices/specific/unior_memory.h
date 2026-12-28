@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2023-2025 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Юниор ФВ-6506: дополнительная память и пересылки в нее через ПДП
+// Description: Юниор ФВ-6506 expansion RAM and DMA transfers
 
 #pragma once
 
@@ -9,24 +9,24 @@
 
 class I8257;
 
-// Дополнительная память Юниора - до семи блоков по 64 Кбайт - в адресное
-// пространство процессора не попадает вообще. Добраться до нее можно только
-// пересылкой ПДП парой каналов 0/1 ВТ57: номер блока выставляется разрядами
-// 0-2 порта C системного ВВ55 (активный ноль), сторону, на которой стоит блок,
-// задает триггер направления по порту $50, а какая сторона читается, а какая
-// пишется - разряды режима в счетчиках самих каналов.
+// Юниор expansion RAM (up to seven 64 KiB blocks) is outside
+// CPU space. Only paired ВТ57 DMA channels 0/1 can reach it.
+// Active-low bits 0-2 of system ВВ55 port C select the block.
+// The direction latch at port $50 chooses the block side.
+// Hardware channel count mode bits specify read and write roles.
+// The model uses the latch for the direction programmed by МОНИТОР.
 //
-// Устройство слушает порт $50 и следит за регистром режима ВТ57: включение
-// каналов 0 и 1 вместе и есть команда "перешли". Процессор на время пересылки
-// снимается с шины (hold), как оно и происходит на машине.
+// Watch port $50 and the ВТ57 mode register. Enabling
+// channels 0 and 1 together commands a copy. Use hold
+// to keep the processor off the bus during the transfer.
 class UniorMemory: public AddressableDevice
 {
 private:
-    Interface i_block;              // Разряды номера блока со стороны канала 0
-    // Вторая линия выбора блока. У Юниора ее нет: номер блока там один, а
-    // сторону пересылки задает триггер порта $50. Линия - для машины с двумя
-    // регистрами выбора, где направление задает то, в каком из них стоит
-    // номер блока. В поставляемых машинах не подключена: у Арго свой
+    Interface i_block;              // Channel 0 block number bits
+    // Optional second select line for machines where
+    // the register containing the block number determines
+    // direction. Юниор has one number and a port $50 latch.
+    // No shipped machine uses this line. Арго has its own
     // argo-memory
     Interface i_block2;
 
@@ -35,11 +35,11 @@ private:
     I8257 * DMA = nullptr;
 
     unsigned int m_blocks = 1;
-    unsigned int m_block_mask = 0x07;   // Разряды номера блока в регистре
+    unsigned int m_block_mask = 0x07;   // Block number bits in register
     unsigned int m_block_shift = 0;
-    bool m_block_invert = true;         // Активный ноль, как у Юниора
-    unsigned int m_direction = 0;   // Триггер по порту $50
-    unsigned int m_last_block = 0;  // Номер блока последней пересылки
+    bool m_block_invert = true;         // Active low as on Юниор
+    unsigned int m_direction = 0;   // Port $50 latch
+    unsigned int m_last_block = 0;  // Last block transferred
     unsigned int m_last_count = 0;
     uint64_t m_transfers = 0;
     uint64_t m_bytes = 0;

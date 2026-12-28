@@ -6,14 +6,14 @@
 #include "a16m.h"
 #include "emulator/utils.h"
 
-// Смещения внутри окна 100000-177777
-static const unsigned int OFF_REG     = 077130;     // 177130, регистр режима и дисковода
+// Offsets in the 100000-177777 window
+static const unsigned int OFF_REG     = 077130;     // 177130, mode and floppy register
 static const unsigned int OFF_FDC_END = 077133;
-static const unsigned int OFF_HIGH    = 077000;     // 177000: страница ввода-вывода
+static const unsigned int OFF_HIGH    = 077000;     // 177000, I/O page
 
-// Номер режима - разряды 4-6 кода, то есть код режима / 020
+// Mode index from bits 4-6, i.e. mode code / 020
 enum {
-    M_HLT11 = 0,    // 000 (в описании - 20000; разряд 13 платой не читается)
+    M_HLT11 = 0,    // 000 (documented as 20000, bit 13 ignored by the board)
     M_BASIC = 1,    // 020
     M_RAM11 = 2,    // 040
     M_STD10 = 3,    // 060
@@ -23,29 +23,29 @@ enum {
     M_START = 7     // 160
 };
 
-static const int N = BKMemory::NONE;   // сегмент платой не занят
-static const int R = BKMemory::ROM;    // ПЗУ платы
+static const int N = BKMemory::NONE;   // segment unused by board
+static const int R = BKMemory::ROM;    // board ROM
 
-// Что стоит в сегментах 100000..170000 в каждом режиме: сегмент ОЗУ платы,
-// ее ПЗУ или ничего. Таблица режимов из описания А16М (A16TECH.TXT Новака),
-// сверенная с таблицами COAD16 и COAD16_11 теста контроллеров gid v4.77F.
-// Сегмент 0 в режимах 020 и 100 - только на чтение, сегмент 3 в Hlt11 -
-// только на запись (write_source())
+// Board RAM segment, ROM or no mapping for each segment
+// starting at 100000..170000. Modes follow Novak's А16М manual
+// (A16TECH.TXT), checked against COAD16 and COAD16_11 in gid
+// controller test v4.77F. Segment 0 is read-only in modes 020
+// and 100. Segment 3 is write-only in Hlt11 (write_source()).
 static const int SEGMENTS[8][8] = {
     //  100000 110000 120000 130000 140000 150000 160000 170000
-    {   N,     N,     N,     N,     0,     1,     2,     3 },    // 000 Hlt11, 170000 - только запись
-    {   0,     1,     N,     N,     N,     N,     N,     N },    // 020 Basic, 100000 - только чтение
+    {   N,     N,     N,     N,     0,     1,     2,     3 },    // 000 Hlt11, 170000 write-only
+    {   0,     1,     N,     N,     N,     N,     N,     N },    // 020 Basic, 100000 read-only
     {   N,     N,     N,     N,     0,     1,     2,     N },    // 040 ОЗУ11
     {   N,     N,     2,     3,     0,     1,     R,     N },    // 060 Std10
-    {   0,     1,     2,     3,     N,     N,     R,     N },    // 100 ОЗУзз, 100000 - только чтение
+    {   0,     1,     2,     3,     N,     N,     R,     N },    // 100 ОЗУзз, 100000 read-only
     {   0,     1,     2,     3,     N,     N,     R,     N },    // 120 ОЗУ10
     {   N,     N,     N,     N,     N,     N,     R,     N },    // 140 Std11
-    {   N,     N,     2,     3,     0,     1,     R,     R }     // 160 Start, ПЗУ дважды
+    {   N,     N,     2,     3,     0,     1,     R,     R }     // 160 Start, ROM mapped twice
 };
 
-// Сигналы, которыми плата отключает память самой машины (разъем МПИ):
-// монитор БК0010 (MON10, 100000-117777), ПЗУ БОС БК0011М (MON11, 140000-157777;
-// нужна доработка по контакту B6) и верхнее ОЗУ БК0011М (RAM11, 100000-137777)
+// МПИ signals disabling host memory. MON10 gates the БК0010 monitor
+// (100000-117777), MON11 the БК0011М БОС ROM (140000-157777,
+// requires pin B6 modification), RAM11 its upper RAM (100000-137777).
 static const bool MON10_OFF[8] = { true,  true,  false, false, true,  true,  false, false };
 static const bool MON11_OFF[8] = { true,  true,  true,  true,  false, false, false, false };
 static const bool UP11_OFF[8]  = { false, true,  false, true,  false, true,  false, true  };
@@ -83,8 +83,8 @@ emulator::Result A16M::load_config(SystemData *sd)
 void A16M::reset(bool cold)
 {
     AddressableDevice::reset(cold);
-    // Включение питания и долгий сброс ставят режим Start: с ПЗУ платы БК и
-    // стартует
+    // Power-up and long reset select Start
+    // so the БК boots from board ROM.
     set_register(0160);
     m_strobe = false;
     m_rd_off = false;
@@ -92,8 +92,8 @@ void A16M::reset(bool cold)
     i_basic.change(0);
 }
 
-// Новый режим. Ответы route() зависят от режима и от разряда БЕЙСИКа, поэтому
-// разобранные диспетчером страницы сбрасываются при смене любого из них
+// Both mode and BASIC selection affect route().
+// Invalidate cached mapper pages when either changes.
 void A16M::set_register(unsigned int value)
 {
     const bool mode_changed = ((value ^ m_value) & 0160) != 0;
@@ -101,9 +101,9 @@ void A16M::set_register(unsigned int value)
     if (mode_changed && m_mapper != nullptr) m_mapper->routing_changed();
 }
 
-// Источник байта по смещению в окне для чтения: сегмент ОЗУ, R или N. В режиме
-// Start ПЗУ занимает и страницу ввода-вывода: процессор берет адрес пуска из
-// 177716, а там читается слово ПЗУ 167716
+// Read source by window offset (RAM segment, R or N).
+// Start maps ROM over I/O too. The CPU reads its
+// startup address at 177716 from ROM word 167716.
 int A16M::read_source(unsigned int offset) const
 {
     const unsigned int m = mode_index();
@@ -112,9 +112,9 @@ int A16M::read_source(unsigned int offset) const
     return SEGMENTS[m][offset / BKMemory::SEGMENT_BYTES];
 }
 
-// Куда ложится запись: сегмент ОЗУ или N. В Hlt11 сегмент 3 принимает запись
-// во всем 170000-177777, страница ввода-вывода тоже - так пультовый режим
-// процессора сохраняет PC и PSW по 177674 и 177676
+// Write target (RAM segment or N). Hlt11 writes all
+// of 170000-177777 including I/O into segment 3, letting
+// console mode save PC and PSW at 177674 and 177676.
 int A16M::write_source(unsigned int offset) const
 {
     const unsigned int m = mode_index();
@@ -125,8 +125,8 @@ int A16M::write_source(unsigned int offset) const
     return src;
 }
 
-// Отключена ли сигналом платы собственная память машины в этом сегменте.
-// ПЗУ БЕЙСИКа БК0010-01 сюда не входит: его подключает диспетчер по выходу
+// Does the board disable host memory in this segment? The
+// mapper separately enables БК0010-01 BASIC ROM via the output
 // basic
 bool A16M::base_disabled(unsigned int segment) const
 {
@@ -140,8 +140,8 @@ bool A16M::base_disabled(unsigned int segment) const
     return false;
 }
 
-// Что из памяти самой машины отвечает по смещению в окне, если плата его не
-// занимает: nullptr, когда ее отключает сигнал платы или там ничего нет
+// Host memory at an unoccupied offset, or
+// nullptr when absent or disabled by the board.
 AddressableDevice * A16M::machine_device(unsigned int offset)
 {
     const unsigned int segment = (offset >= OFF_HIGH) ? 7 : offset / BKMemory::SEGMENT_BYTES;
@@ -154,19 +154,19 @@ unsigned int A16M::route(unsigned int address, unsigned int mode)
 {
     const unsigned int m = mode_index();
 
-    // Регистры дисковода отвечают сами, а запись в 177130 плата еще и
-    // защелкивает. Разряд 3 на БК0010-01 отдает адреса ПЗУ БЕЙСИКа, разряд 2
-    // запрещает чтение регистров: отвечает то, что плата ставит на эти
-    // адреса, а если ничего - никто
+    // The floppy registers respond independently. The
+    // board also latches writes to 177130. Bit 3 yields
+    // to БК0010-01 BASIC ROM. Bit 2 blocks register reads,
+    // leaving only the board mapping, possibly no reply.
     if (address >= OFF_REG && address <= OFF_FDC_END) {
         if (mode == MODE_W) return ROUTE_THROUGH;
         if (!m_rd_off || (m_basic && !m_bk11)) return ROUTE_PASS;
         return (read_source(address) != N) ? ROUTE_ANSWER : ROUTE_TIMEOUT;
     }
 
-    // Страница ввода-вывода: в Hlt11 плата пишет ее в сегмент 3 вместе с
-    // регистрами, в Start ее ПЗУ отвечает на чтение вместе с ними (ИЛИ).
-    // 177000-177377 при разряде 3 занимает ПЗУ БЕЙСИКа БК0010-01
+    // In Hlt11 writes to I/O also reach segment 3.
+    // In Start the ROM reply is ORed with register data.
+    // Bit 3 maps БК0010-01 BASIC ROM at 177000-177377.
     if (address >= OFF_HIGH) {
         if (mode == MODE_W) return (m == M_HLT11) ? ROUTE_THROUGH : ROUTE_PASS;
         if (m_basic && !m_bk11 && address < 077400) return ROUTE_PASS;
@@ -174,23 +174,23 @@ unsigned int A16M::route(unsigned int address, unsigned int mode)
     }
 
     const unsigned int segment = address / BKMemory::SEGMENT_BYTES;
-    // ПЗУ БЕЙСИКа БК0010-01 занимает 120000-177377 поверх всего, что плата
-    // там ставит
+    // БК0010-01 BASIC ROM overrides all
+    // board mappings at 120000-177377.
     const bool basic = m_basic && !m_bk11 && segment >= 2;
 
     if (mode != MODE_W) {
         if (basic) return ROUTE_PASS;
         if (read_source(address) == N)
             return base_disabled(segment) ? ROUTE_TIMEOUT : ROUTE_PASS;
-        // ПЗУ БОС БК0011М, которое плата не отключила, выставляет данные
-        // вместе с ее ОЗУ
+        // Enabled БК0011М БОС ROM drives
+        // the bus alongside board RAM.
         if (m_bk11 && (segment == 4 || segment == 5) && !base_disabled(segment)) return ROUTE_OR;
         return ROUTE_ANSWER;
     }
 
     if (write_source(address) == N)
         return base_disabled(segment) ? ROUTE_TIMEOUT : ROUTE_PASS;
-    // Запись видят все: ОЗУ БК0011М под платой тоже ее получает
+    // Writes also reach underlying БК0011М RAM.
     return (m_bk11 && segment < 4 && !base_disabled(segment)) ? ROUTE_THROUGH : ROUTE_ANSWER;
 }
 
@@ -213,9 +213,9 @@ void A16M::write_byte(unsigned int offset, unsigned int value)
     else m_ram->set_value(a, value);
 }
 
-// Запись в 177130. Значение защелкивается записью, которая идет сразу за
-// стробом - записью с единицами в разрядах 1 и 2. Разряды 2 и 3 каждой
-// записи запрещают чтение регистров и подключают БЕЙСИК
+// Latch the first non-strobe write to 177130 following
+// a strobe (bits 1 and 2 set). Every write sets read
+// inhibit and BASIC selection from bits 2 and 3.
 void A16M::write_177130(unsigned int value)
 {
     const bool strobe = (value & 06) == 06;
@@ -242,8 +242,8 @@ unsigned int A16M::get_direct(unsigned int address)
     return read_byte(address, true);
 }
 
-// Слово по четному адресу не пересекает ни сегмент 4 КБ, ни границу 177000:
-// источник у обоих байтов один
+// An aligned word cannot cross a 4 KiB segment
+// or 177000. Both bytes share a source.
 unsigned int A16M::get_value_word(unsigned int address)
 {
     const int src = read_source(address);
@@ -255,7 +255,7 @@ unsigned int A16M::get_value_word(unsigned int address)
     return p[0] | (p[1] << 8);
 }
 
-// Память окна, кроме регистров 177130 и 177132: запись туда переключает режим
+// Exclude 177130 and 177132 from editable window memory. Register writes can switch modes.
 bool A16M::debug_writable(unsigned int address) const
 {
     return (address & ~3u) != OFF_REG;
@@ -341,16 +341,16 @@ bool A16M::get_field(const std::string &field, unsigned int from, unsigned int t
         return true;
     }
     if (field == "layout") {
-        // Одной строкой на сегмент 4 КБ (и отдельно на 177000-177777): что
-        // там читается - сегмент ОЗУ платы, ее ПЗУ, память машины или ничего
+        // Report the read source per 4 KiB segment and separately for
+        // 177000-177777 (board RAM segment, ROM, host memory or none).
         out.numeric = false;
         for (unsigned int s = 0; s < 9; s++) {
             const unsigned int offset = (s < 8) ? (s << 12) : OFF_HIGH;
             const unsigned int segment = (s < 8) ? s : 7;
             const int src = read_source(offset);
             std::string what;
-            // ПЗУ БЕЙСИКа БК0010-01 занимает 120000-177377, и без разряда 3
-            // его там нет
+            // БК0010-01 BASIC ROM occupies
+            // 120000-177377 only when bit 3 is set.
             const bool basic_area = !m_bk11 && segment >= 2 && s < 8;
             if (basic_area && m_basic) what = "machine (basic)";
             else if (src == R) what = "rom";

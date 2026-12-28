@@ -9,7 +9,7 @@
 #include "emulator/utils.h"
 #include "dsk_tools/core.h"
 
-// Регистры платы, абсолютные адреса
+// Absolute board register addresses
 static const unsigned int R_130   = 0177130;
 static const unsigned int R_WIN   = 0177300;    // 177300-177336
 static const unsigned int R_WIN_E = 0177337;
@@ -24,11 +24,11 @@ static const unsigned int R_716   = 0177716;
 
 const unsigned int AZBK::IO_PAGE;
 
-// Разряды 177346, которые программа не пишет: версия платы (0) и тип доработки
+// Read-only bits of 177346 identify board revision (0) and modification.
 static const unsigned int CTRL_READ_ONLY = AZBK::CTRL_REV037 | 3u;
 
-// Окна 8-11 при включении ПЗУ БК0011М через 177716 (Verilog MAXIOL, 5.2.2):
-// разряд 1 - 327 в 100000 и 325 в 120000, разряд 0 - 328 и 329
+// Windows 8-11 when 177716 selects БК0011М ROM (MAXIOL Verilog §5.2.2).
+// Bit 1 maps 327 at 100000 and 325 at 120000. Bit 0 maps 328 and 329.
 static const unsigned int ROM9_PAGES[4] = { 0124, 0125, 0122, 0123 };
 static const unsigned int ROM8_PAGES[4] = { 0126, 0127, 0130, 0131 };
 
@@ -49,7 +49,7 @@ emulator::Result AZBK::load_config(SystemData *sd)
     const std::string bad = "{ComputerDevice|" + std::string(QT_TRANSLATE_NOOP("ComputerDevice", "Incorrect parameters for")) + "} " + name;
 
     m_ram = dynamic_cast<Memory*>(im->dm->get_device_by_name(cd->get_parameter("ram").value));
-    // Не меньше страниц СМК (0377): ниже ими пользуется сам контроллер
+    // Require plain RAM through СМК page 0377 for direct controller access.
     if (m_ram == nullptr || !m_ram->is_plain() || m_ram->get_size() < (SMK_PAGE + SMK_PAGES) * PAGE_BYTES)
         return emulator::Result::error(emulator::ErrorCode::ConfigError, bad);
     m_buf = m_ram->get_buffer();
@@ -66,7 +66,7 @@ emulator::Result AZBK::load_config(SystemData *sd)
 
     m_fpga_version = read_confg_value(cd, "fpga_version", true, 0u) & 0177777;
 
-    // Слоты ПЗУ: rom_NN, NN - десятичный номер слота R00..R63
+    // ROM slots rom_NN use decimal R00..R63 numbering.
     m_slots.clear();
     for (const auto &p : cd->parameters) {
         if (p.name.compare(0, 4, "rom_") != 0) continue;
@@ -82,8 +82,8 @@ emulator::Result AZBK::load_config(SystemData *sd)
     }
     m_logo = str_trim(cd->get_parameter("logo", false).value);
 
-    // Файлы читаются сразу: нет файла или слоты перекрываются - ошибка
-    // конфигурации, а не пустое ПЗУ после сброса
+    // Check files now so missing files or overlapping slots cause
+    // a configuration error instead of blank ROM after reset.
     std::vector<bool> used(ROM_PAGES, false);
     for (Slot &s : m_slots) {
         const std::string file = find_file_location(sd, s.file);
@@ -104,8 +104,8 @@ emulator::Result AZBK::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Микроконтроллер грузит ПЗУ из AZ.INI в страницы 0100+, пока держит БК
-// низким HALT. Остаток страницы за коротким файлом - нули
+// While holding БК HALT low the microcontroller loads AZ.INI
+// ROMs into pages 0100 and up. Pad short files with zeros.
 void AZBK::load_slots()
 {
     if (m_buf == nullptr) return;
@@ -127,8 +127,8 @@ void AZBK::reset(bool cold)
 {
     AddressableDevice::reset(cold);
     if (cold) {
-        // При включении все регистры нулевые: и разряды 6-8 177346, по
-        // которым стартовое ПЗУ делает первый проход с перезапуском
+        // All registers start at zero, including bits 6-8 of 177346
+        // used by the boot ROM to detect its first pass and restart.
         memset(m_win, 0, sizeof(m_win));
         m_active = m_ro = m_shadow = 0;
         m_ctrl = 0;
@@ -139,8 +139,8 @@ void AZBK::reset(bool cold)
         m_pre_b11m_active = m_pre_b11m_shadow = false;
         m_last716 = 0;
     }
-    // Сброс БК для контроллера - низкий HALT: микроконтроллер грузит ПЗУ
-    // заново и ставит стартовую конфигурацию
+    // БК reset means low HALT to the controller.
+    // Reload ROMs and restore the startup mapping.
     restart();
 }
 
@@ -151,8 +151,8 @@ void AZBK::restart()
     halt1();
 }
 
-// STATE_HLT_HALT1 (Verilog MAXIOL, 7.2): стартовое ПЗУ в окне 15, отвечает
-// только оно; 177342 и 177344 остаются как были
+// STATE_HLT_HALT1 (MAXIOL Verilog §7.2). Only window 15
+// with the boot ROM replies. Retain 177342 and 177344.
 void AZBK::halt1()
 {
     m_halts++;
@@ -167,7 +167,7 @@ void AZBK::halt1()
     routes_changed();
 }
 
-//----------------------------------------------------------------- окна ---
+//---------------------------------------------------------------- Windows ---
 
 bool AZBK::window_ro(unsigned int n) const
 {
@@ -175,8 +175,8 @@ bool AZBK::window_ro(unsigned int n) const
     return ((m_ro >> n) & 1) != 0 || (page >= ROM_PAGE && page < ROM_PAGE + ROM_PAGES);
 }
 
-// Доработка 037 отключает ОЗУ БК 000000-137777 (разряд 9 177346, при разряде
-// 14 = 1). ПЗУ в окне 100000 стоят не за 037 и остаются
+// The 037 modification disables БК RAM at 000000-137777 via bit 9 of 177346
+// when bit 14 is set. ROMs in the 100000 window bypass 037 and remain visible.
 bool AZBK::bk_memory_off(unsigned int n) const
 {
     if (n >= 12 || !m_vp037 || (m_ctrl & CTRL_037OFF) == 0) return false;
@@ -209,8 +209,8 @@ void AZBK::routes_changed()
     if (changed && m_mapper != nullptr) m_mapper->routing_changed();
 }
 
-// Под окном n у БК0011М: 0-7 - ОЗУ, 8-11 - ОЗУ или ПЗУ по разрядам 0-4
-// 177716 (3, 4 - внешние ПЗУ, которых нет), 12-13 - ПЗУ БОС, 14-15 - ничего
+// Underlying БК0011М windows 0-7 hold RAM, 8-11 RAM or ROM per 177716 bits 0-4
+// (3 and 4 select absent external ROMs), 12-13 БОС ROM and 14-15 nothing.
 unsigned int AZBK::route(unsigned int address, unsigned int mode)
 {
     const unsigned int n = (address / PAGE_BYTES) & 15;
@@ -222,25 +222,25 @@ unsigned int AZBK::route(unsigned int address, unsigned int mode)
         if (n < 8) bk_answers = !off;
         else if (n < 12) bk_answers = (i_bk_sys.value & 3) != 0 || ((i_bk_sys.value & 030) == 0 && !off);
         else bk_answers = n < 14;
-        // Отвечают оба: на шине данные складываются
+        // Both reply. OR their data on the bus.
         return bk_answers ? ROUTE_OR : ROUTE_ANSWER;
     }
     if (active) {
-        // Окно только для чтения запись не принимает: ее берет то, что под
-        // ним, если есть (так у gid; ответ платы - вопрос Б.12)
+        // A read-only window passes writes to underlying memory if present
+        // (gid behaviour, board reply still open in question Б.12).
         if (window_ro(n)) return off ? ROUTE_TIMEOUT : ROUTE_PASS;
         return bk_ram_under(n) ? ROUTE_THROUGH : ROUTE_ANSWER;
     }
-    // Тень: запись в память БК копируется в страницу окна, RPLY не дает
+    // Shadow writes copy БК memory data into the window page without asserting RPLY.
     if (((m_shadow >> n) & 1) != 0 && !window_ro(n)) return ROUTE_SNOOP;
     return off ? ROUTE_TIMEOUT : ROUTE_PASS;
 }
 
-//------------------------------------------------------- 177716 и 177130 ---
+//------------------------------------------------------- 177716 and 177130 ---
 
-// Запись в 177716 (Verilog MAXIOL, 5.2): принимается с разрядом 11 на
-// БК0011М или на БК0010 с заменой памяти 037; окна 0-11 переписываются по
-// номерам страниц БК11М
+// Accept 177716 writes with bit 11 set on БК0011М
+// or БК0010 with 037 memory replacement. Remap windows
+// 0-11 from БК11М page numbers (MAXIOL Verilog §5.2).
 void AZBK::write_716(unsigned int w)
 {
     w &= 0177777;
@@ -260,7 +260,7 @@ void AZBK::write_716(unsigned int w)
     m_pre_b11m_active = roms01 ? (m_ctrl & CTRL_ROM11) != 0 : roms34 ? false : c9;
     m_pre_b11m_shadow = (roms01 || roms34) ? false : !c9;
 
-    // Начальный блок 000000-037777 - всегда страница БК 0
+    // The initial block 000000-037777 always uses БК page 0.
     for (unsigned int i = 0; i < 4; i++) {
         m_win[i] = 030 + i;
         m_win[4 + i] = (win0 << 2) + i;
@@ -275,7 +275,7 @@ void AZBK::write_716(unsigned int w)
         m_ro &= ~07400u;
         m_shadow = (m_shadow & ~07400u) | (m_pre_b11m_shadow ? 07400u : 0u);
     } else {
-        // Окно 1 отдано эмуляции СМК
+        // Window 1 belongs to СМК emulation.
         for (unsigned int i = 0; i < 4; i++) m_win[8 + i] = m_pre_smk_win[i];
         m_active = (m_active & ~07400u) | ((m_pre_smk_active & 017) << 8);
         m_ro = (m_ro & ~07400u) | ((m_pre_smk_ro & 017) << 8);
@@ -284,8 +284,8 @@ void AZBK::write_716(unsigned int w)
     routes_changed();
 }
 
-// Запись в 177130 (Verilog MAXIOL, 6): запись ровно 6 ставит флаг, следующая
-// запись - режим (разряды 6-4) и страница {10,3,2,0} в страницах 0200-0377
+// At 177130 writing exactly 6 arms the next write. Bits 6-4 select mode
+// and {10,3,2,0} select a page group in 0200-0377 (MAXIOL Verilog §6).
 void AZBK::write_130(unsigned int w)
 {
     w &= 0177777;
@@ -299,9 +299,9 @@ void AZBK::write_130(unsigned int w)
     const unsigned int page = ((w >> 10) & 1) << 3 | ((w >> 3) & 1) << 2 | ((w >> 2) & 1) << 1 | (w & 1);
     const unsigned int base = SMK_PAGE | (page << 3);
     unsigned int *p = m_pre_smk_win;
-    // Окна, которые режим не называет, сохраняют прежнее значение
+    // Keep previous settings for windows omitted by this mode.
     switch ((w >> 4) & 7) {
-    case 7:     // Start: стартовое ПЗУ, ПЗУ КНГМД, страница
+    case 7:     // Start selects boot ROM, КНГМД ROM and page.
         p[7] = 0100; p[6] = 0110; p[5] = base + 1; p[4] = base; p[3] = base + 7; p[2] = base + 6;
         m_pre_smk_active = 0374; m_pre_smk_ro = 0;
         break;
@@ -318,7 +318,7 @@ void AZBK::write_130(unsigned int w)
         p[3] = base + 7; p[2] = base + 6; p[1] = base + 5; p[0] = base + 4;
         m_pre_smk_active = 0377; m_pre_smk_ro = 0;
         break;
-    case 6:     // Std11: стандартное ПЗУ БК11М
+    case 6:     // Std11 selects standard БК11М ROM.
         p[7] = base + 7; p[6] = 0110; p[5] = 0121; p[4] = 0120;
         m_pre_smk_active = 0360; m_pre_smk_ro = 0;
         break;
@@ -326,7 +326,7 @@ void AZBK::write_130(unsigned int w)
         for (unsigned int i = 4; i < 8; i++) p[i] = base + i;
         m_pre_smk_active = 0360; m_pre_smk_ro = 0;
         break;
-    case 4:     // HLT10: окно 100000 только на чтение
+    case 4:     // HLT10 makes window 100000 read-only.
         for (unsigned int i = 0; i < 8; i++) p[i] = base + i;
         m_pre_smk_active = 0377; m_pre_smk_ro = 1;
         break;
@@ -339,7 +339,7 @@ void AZBK::write_130(unsigned int w)
     for (unsigned int i = 0; i < 4; i++) m_win[12 + i] = p[4 + i];
     m_active = (m_active & ~0170000u) | ((m_pre_smk_active & 0360) << 8);
     m_ro = (m_ro & ~0170000u) | ((m_pre_smk_ro & 0360) << 8);
-    m_shadow &= ~0170000u;          // вся память СМК - память AZ
+    m_shadow &= ~0170000u;          // All СМК memory comes from AZ.
 
     if (w & 020) {
         for (unsigned int i = 0; i < 4; i++) m_win[8 + i] = p[i];
@@ -357,7 +357,7 @@ void AZBK::write_130(unsigned int w)
     routes_changed();
 }
 
-//------------------------------------------------------------- регистры ---
+//-------------------------------------------------------------- Registers ---
 
 unsigned int AZBK::read_register(unsigned int address, bool direct)
 {
@@ -372,9 +372,9 @@ unsigned int AZBK::read_register(unsigned int address, bool direct)
     else if (a == R_C716) v = m_copy716;
     else if (a == R_VER)  v = m_fpga_version;
     else if (a == R_716) {
-        // Verilog MAXIOL, 5.1: 15 и 7 - единицы, 14-12 - 170000 на старте или
-        // 140000 при эмуляции БК11М с отключенной 037. Нажатие (разряд 6)
-        // отдается только с PS/2 вместо 014 - ее нет
+        // MAXIOL Verilog §5.1. Bits 15 and 7 read high. Bits 14-12 give the high
+        // address with bit 15, 170000 at startup or 140000 for БК11М emulation
+        // with 037 disabled. Key bit 6 requires PS/2 replacing 014, absent here.
         v = 0100200;
         if (m_start) v |= 070000;
         else if ((m_ctrl & CTRL_REV037) && (m_ctrl & CTRL_037OFF) && (m_ctrl & CTRL_BK11EMU)) v |= 040000;
@@ -406,19 +406,19 @@ void AZBK::write_register(unsigned int address, unsigned int value)
         write_130(value);
         return;
     } else {
-        return;     // 177350, 177352, 177370 - только чтение
+        return;     // 177350, 177352 and 177370 are read-only.
     }
     routes_changed();
 }
 
-// Байт в регистр: слово собирается с тем, что там было
+// Merge a byte write with the existing register word.
 static unsigned int merge_byte(unsigned int old, unsigned int address, unsigned int value)
 {
     value &= 0xFF;
     return (address & 1) ? ((old & 0xFF) | (value << 8)) : ((old & 0xFF00) | value);
 }
 
-//------------------------------------------------------- обращения шины ---
+//-------------------------------------------------------------- Bus access ---
 
 unsigned int AZBK::get_value(unsigned int address)
 {
@@ -498,7 +498,7 @@ bool AZBK::debug_writable(unsigned int address) const
     return address < IO_PAGE && !window_ro(address / PAGE_BYTES);
 }
 
-//---------------------------------------------------------------- снимок ---
+//---------------------------------------------------------------- Snapshot ---
 
 void AZBK::save_state(StateWriter &w)
 {
@@ -542,15 +542,15 @@ emulator::Result AZBK::load_state(const StateReader &r)
     r.array("b11m_windows", m_pre_b11m_win, 4);
     r.b("b11m_active", m_pre_b11m_active);
     r.b("b11m_shadow", m_pre_b11m_shadow);
-    // Ответы route() другие: диспетчер разберет страницы заново, экран -
-    // перерисует все
+    // route() replies changed. Invalidate the
+    // mapper cache and redraw the entire display.
     touch_all();
     for (uint32_t &k : m_route_key) k = ~0u;
     routes_changed();
     return emulator::Result::ok();
 }
 
-//----------------------------------------------------------------- поля ---
+//------------------------------------------------------------------ Fields ---
 
 std::vector<DeviceFieldInfo> AZBK::get_device_fields()
 {

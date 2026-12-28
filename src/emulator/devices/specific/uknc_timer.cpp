@@ -10,23 +10,23 @@
 #define REG_RELOAD      1       // 177712
 #define REG_COUNTER     2       // 177714
 
-#define F_RUN           0001    // разряд 0 - пуск
-#define F_DIV_MASK      0006    // разряды 1-2 - период счёта
-#define F_OVERFLOW      0010    // разряд 3 - ошибка переполнения
-#define F_EVENT_IRQ     0020    // разряд 4 - разрешение прерывания по событию
-#define F_EVENT         0040    // разряд 5 - готовность внешнего события
+#define F_RUN           0001    // bit 0 run
+#define F_DIV_MASK      0006    // bits 1-2 count period
+#define F_OVERFLOW      0010    // bit 3 overflow
+#define F_EVENT_IRQ     0020    // bit 4 external event interrupt enable
+#define F_EVENT         0040    // bit 5 external event ready
 #define F_READY         (F_ZERO | F_EVENT)
-#define F_ZERO_IRQ      0100    // разряд 6 - разрешение прерывания по нулю
-#define F_ZERO          0200    // разряд 7 - готовность при обнулении
+#define F_ZERO_IRQ      0100    // bit 6 zero interrupt enable
+#define F_ZERO          0200    // bit 7 zero ready
 
-// Разряды, которые принадлежат аппаратуре: программа их не пишет
+// Hardware-owned bits ignore software writes.
 #define F_READ_ONLY     (F_OVERFLOW | F_EVENT | F_ZERO)
 
-#define COUNTER_MASK    07777   // счётчик двенадцатиразрядный
+#define COUNTER_MASK    07777   // 12-bit counter
 
 #define CALLBACK_EVENT  1
 
-// Делитель базового периода: разряды 1-2 дают 2, 4, 8 или 16 мкс
+// Bits 1-2 divide the base rate for nominal 2, 4, 8 or 16 us periods.
 static const unsigned int TIMER_DIVIDERS[4] = {1, 2, 4, 8};
 
 UKNCTimer::UKNCTimer(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -39,7 +39,7 @@ UKNCTimer::UKNCTimer(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_event(this, im, 1, "event", MODE_R, CALLBACK_EVENT)
     , i_event_enable(this, im, 1, "event_enable", MODE_R)
 {
-    m_clocked = true;   // clock() переопределён
+    m_clocked = true;   // clock() is overridden
     can_read = true;
     can_write = true;
     addresable_size = 6;
@@ -50,9 +50,9 @@ emulator::Result UKNCTimer::load_config(SystemData *sd)
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
 
-    // Базовый шаг счёта в тактах своего домена: 12 тактов ПП, 1,92 мкс, а
-    // разряды 1-2 регистра состояния делят его дальше. period - тот же шаг
-    // номинально, в микросекундах, как его называет документация
+    // Base step in domain clocks. 12 ПП clocks take 1.92 us
+    // before further division by status bits 1-2. period
+    // gives the manual's nominal value in microseconds.
     m_base_cycles = read_confg_value(cd, "base_cycles", false, (unsigned int)12);
     if (m_base_cycles == 0) m_base_cycles = 12;
     m_period_us = read_confg_value(cd, "period", false, (unsigned int)2);
@@ -79,26 +79,26 @@ void UKNCTimer::reset(MAYBE_UNUSED bool cold)
     update_irq();
 }
 
-//--------------------------- Счёт ------------------------------------------//
+//--------------------------- Counting --------------------------------------//
 
 void UKNCTimer::base_tick()
 {
-    if ((m_flags & F_RUN) == 0) return;         // останов
+    if ((m_flags & F_RUN) == 0) return;         // stopped
 
     m_divider++;
     if (m_divider < TIMER_DIVIDERS[(m_flags & F_DIV_MASK) >> 1]) return;
     m_divider = 0;
 
-    // Ноль держится целый шаг, и с него счётчик переходит сразу в N - 1:
-    // счёт цикличный, однократного режима у этого таймера нет. Так же и после
-    // внешнего события. У ХМ2-001 по реверсу БМК (docs-external/UKNC/BMK_texts,
-    // «таймер») шаг - восемь тактов: в такте 0 загрузка из буфера, если
-    // счётчик обнулился или было событие, в такте 4 вычитание, в такте 7
-    // обнуление и событие - отсюда N - 1 на следующем шаге. Загрузка и
-    // вычитание идут в одном шаге, так что при уставке 1 счётчик обнуляется
-    // каждый шаг: TSSND2 Titus перезапускает таймер с уставкой 1 и снимает
-    // первую готовность чтением 177714 раньше, чем примет прерывание, - ждёт
-    // он второго обнуления
+    // Hold zero for one step then go directly to N - 1. This timer
+    // always cycles. An external event also causes a reload. In
+    // the reverse-engineered ХМ2-001 (docs-external/UKNC/BMK_texts,
+    // «таймер»), one step spans eight internal clocks.
+    // Clock 0 loads the buffer on zero or event, clock 4
+    // decrements and clock 7 handles zero and event. Loading
+    // and decrementing in one step yields N - 1. With reload 1
+    // the counter therefore reaches zero every step. Titus's
+    // TSSND2 restarts with 1 and reads 177714 to clear the first
+    // ready before taking the interrupt. It needs the second zero.
     if (m_counter == 0 || m_event_load) {
         m_event_load = false;
         m_counter = (m_reload - 1) & COUNTER_MASK;
@@ -107,9 +107,9 @@ void UKNCTimer::base_tick()
     log_step();
     if (m_counter != 0) return;
 
-    // Обнуление: если прежняя готовность ещё не снята, это переполнение.
-    // Регистр текущего значения замирает на нуле, если его не заморозило
-    // событие раньше
+    // Reaching zero with zero ready still set
+    // signals overflow. Latch zero unless an earlier
+    // event already froze the current value.
     if (m_flags & F_ZERO) m_flags |= F_OVERFLOW;
     if ((m_flags & F_READY) == 0) m_latch = 0;
     m_flags |= F_ZERO;
@@ -124,8 +124,8 @@ double UKNCTimer::counter_step_cycles() const
 
 double UKNCTimer::counter_phase_cycles() const
 {
-    //Предделитель уже отсчитал m_divider базовых шагов, а внутри текущего
-    //накопилось m_acc тактов
+    //The prescaler has completed m_divider base steps
+    //and accumulated m_acc clocks in the current one.
     return (double)m_divider * m_base_cycles + m_acc;
 }
 
@@ -141,14 +141,14 @@ void UKNCTimer::clock(unsigned int counter)
 void UKNCTimer::interface_callback(unsigned int callback_id, MAYBE_UNUSED unsigned int new_value, MAYBE_UNUSED unsigned int old_value)
 {
     if (callback_id == CALLBACK_EVENT) {
-        // Перепад на линии внешнего события взводит готовность и замораживает
-        // регистр текущего значения на том, что насчитал счётчик, а сам
-        // счётчик на следующем шаге грузится из буфера и считает дальше
-        // (ХМ2-001 по реверсу БМК). ПЗУ читает из 177714 время между
-        // перепадами (130600 `MOV @#177714,R5`), и отсчёт его идёт от
-        // перепада, а не от чтения: задержка обработчика в замер не попадает.
-        // Обратный вызов приходит и без смены уровня - от мультиплексора,
-        // у которого сменился невыбранный вход, - поэтому смотрится разряд
+        // An external transition sets event ready and latches
+        // the count if no previous result is pending.
+        // The counter reloads and continues on the next
+        // step (reverse-engineered ХМ2-001). ROM reads edge
+        // intervals at 130600 with MOV @#177714,R5. Measuring
+        // from the edge excludes handler latency. Check
+        // the actual bit change since a multiplexer may invoke
+        // the callback when only an unselected input changes.
         if (((new_value ^ old_value) & 1) == 0) return;
         if ((i_event_enable.value & 1) == 0) return;
         if ((m_flags & F_READY) == 0) m_latch = m_counter & COUNTER_MASK;
@@ -157,32 +157,32 @@ void UKNCTimer::interface_callback(unsigned int callback_id, MAYBE_UNUSED unsign
         m_events++;
         update_irq();
     } else {
-        // Чужой запрос по цепочке - пересчитать, что предложено процессору
+        // Recompute the vector offered after a downstream change.
         update_irq();
     }
 }
 
-//--------------------------- Прерывания ------------------------------------//
+//--------------------------- Interrupts -----------------------------------//
 
 void UKNCTimer::update_irq()
 {
-    // Свой запрос вперёд чужого: таймер стоит на магистрали ближе к процессору.
-    // Внутри - внешнее событие (310) старше обнуления (304): так у ХМ2-001 по
-    // реверсу БМК (docs-external/UKNC/BMK_texts, «векторные прерывания VIRQ»)
+    // The timer precedes downstream requests on the bus. Among its own
+    // requests external event (310) precedes zero (304), per ХМ2-001 reverse
+    // engineering (docs-external/UKNC/BMK_texts, «векторные прерывания VIRQ»).
     unsigned int own = 0;
     if ((m_flags & F_EVENT) && (m_flags & F_EVENT_IRQ))      own = m_vector_event;
     else if ((m_flags & F_ZERO) && (m_flags & F_ZERO_IRQ))   own = m_vector_zero;
     m_irq.offer(VirqLine::chain(own, i_virq_in, i_vector_in));
 }
 
-//--------------------------- Обращения с шины ------------------------------//
+//--------------------------- Bus access -----------------------------------//
 
 unsigned int UKNCTimer::get_value_word(unsigned int address)
 {
     return read_register(address, false);
 }
 
-// Отладчик и LOG видят регистры, не снимая флагов и не перезагружая счётчик
+// Debugger and LOG reads neither clear flags nor reload the counter.
 unsigned UKNCTimer::get_direct(unsigned address)
 {
     const unsigned int w = read_register(address & ~1u, true);
@@ -194,23 +194,23 @@ unsigned int UKNCTimer::read_register(unsigned int address, bool peek)
     switch (address >> 1) {
     case REG_STATE: {
         const unsigned int v = m_flags;
-        // Чтение регистра состояния снимает ошибку переполнения
+        // Reading status clears overflow.
         if (!peek) m_flags &= ~F_OVERFLOW;
         return v;
     }
     case REG_COUNTER: {
-        // Регистр текущего значения - не сам счётчик: на шину МПИ выходят
-        // только три регистра, а счётчик за ними. Обнулившись, счётчик
-        // считает дальше с N - 1, а регистр держит ноль, пока его не прочтут
-        // и не снимут готовность. Так программа узнаёт, что отмеренное время
-        // вышло: тесты скорости команд ПП Titus читают после очереди команд
-        // ноль, когда таймер переполнился, и время команды, когда нет
-        // После внешнего события регистр держит то, что было на перепаде
+        // Only three registers are visible on МПИ. The
+        // current-value register holds zero until read clears
+        // ready, while the internal counter continues from N - 1.
+        // Titus's ПП instruction timing tests read zero after
+        // a sequence that exceeded the interval and elapsed
+        // timing otherwise. If an external event latched first,
+        // the register keeps the count sampled at that edge.
         const unsigned int v = (m_flags & F_READY)? m_latch : (m_counter & COUNTER_MASK);
         if (peek) return v;
-        // Чтение снимает обе готовности, и регистр снова идёт за счётчиком.
-        // Счётчик не трогается: после нуля тест таймера Titus видит на машине
-        // N - 1, после события он уже перезагружен
+        // Reading clears both ready flags and resumes tracking without
+        // changing the counter. Titus's hardware test sees N - 1 after
+        // zero. After an event the counter may already have reloaded.
         if (m_flags & F_READY) {
             m_flags &= ~F_READY;
             update_irq();
@@ -218,9 +218,9 @@ unsigned int UKNCTimer::read_register(unsigned int address, bool peek)
         return v;
     }
     default:
-        // Буферный регистр только для записи. На машине чтение 177712 не
-        // получает ответа, и это ловится таймаутом магистрали - в карте
-        // памяти диапазон объявлен mode = w, strict = 1
+        // Buffer register 177712 is write-only.
+        // Reads time out on the bus via mode
+        // = w, strict = 1 in the memory map.
         return _FFFF;
     }
 }
@@ -229,13 +229,13 @@ void UKNCTimer::set_value_word(unsigned int address, unsigned int value, MAYBE_U
 {
     switch (address >> 1) {
     case REG_STATE: {
-        // Переход останов -> пуск загружает счётчик из буферного регистра
+        // A stopped-to-running transition loads the counter from the buffer.
         if ((value & F_RUN) && (m_flags & F_RUN) == 0) {
             m_counter = m_reload & COUNTER_MASK;
             m_event_load = false;
         }
 
-        // Разряды готовностей и переполнения принадлежат аппаратуре
+        // Hardware owns ready and overflow flags.
         m_flags = (m_flags & F_READ_ONLY) | (value & ~F_READ_ONLY & 0377);
         m_divider = 0;
         update_irq();
@@ -243,19 +243,19 @@ void UKNCTimer::set_value_word(unsigned int address, unsigned int value, MAYBE_U
     }
     case REG_RELOAD:
         m_reload = value & COUNTER_MASK;
-        // Пока таймер стоит, буфер виден и в счётчике: ПЗУ чистит буфер и
-        // проверяет, что обнулился счётчик
+        // While stopped the counter follows the buffer. The ROM
+        // clears the buffer and checks for zero in the counter.
         if ((m_flags & F_RUN) == 0) m_counter = m_reload;
         break;
     default:
-        // Запись в регистр текущего значения машина игнорирует
+        // Ignore writes to the current-value register.
         break;
     }
 }
 
 unsigned int UKNCTimer::get_value(unsigned int address)
 {
-    // Регистр состояния объявлен байтовым, и ПЗУ читает его через TSTB
+    // Status is byte-wide. ROM reads it with TSTB.
     const unsigned int w = get_value_word(address & ~1u);
     return (address & 1)? ((w >> 8) & 0xFF) : (w & 0xFF);
 }
@@ -263,17 +263,17 @@ unsigned int UKNCTimer::get_value(unsigned int address)
 void UKNCTimer::set_value(unsigned int address, unsigned int value, bool force)
 {
     if (address & 1) {
-        // Старший байт регистра состояния не несёт ничего
+        // The high status byte is unused.
         if ((address >> 1) != REG_STATE)
             set_value_word(address & ~1u, (value & 0xFF) << 8, force);
         return;
     }
-    // CLRB @#177710 останавливает таймер, поэтому байтовая запись в младшую
-    // половину проходит как обычная
+    // Accept low-byte writes normally.
+    // CLRB @#177710 stops the timer.
     set_value_word(address & ~1u, value & 0xFF, force);
 }
 
-//--------------------------- Поля для сценариев ----------------------------//
+//--------------------------- Script fields ---------------------------------//
 
 void UKNCTimer::save_state(StateWriter &w)
 {
@@ -284,8 +284,8 @@ void UKNCTimer::save_state(StateWriter &w)
     w.u("latch", m_latch);
     w.b("event_load", m_event_load);
     w.n("divider", m_divider);
-    // Такты внутри шага. Прежний ключ acc считал их в миллионных долях
-    // такта и при чтении пропускается: там другой масштаб
+    // Clocks within the step. Ignore the legacy
+    // acc key which used millionths of a clock.
     w.n("phase", m_acc);
     w.n("zeroes", m_zeroes);
     w.n("events", m_events);
@@ -301,7 +301,7 @@ emulator::Result UKNCTimer::load_state(const StateReader &r)
     r.u("flags", m_flags);
     r.u("reload", m_reload);
     r.u("counter", m_counter);
-    // Снимок, где счётчик ещё стоял на событии: регистр - это он сам
+    // In older snapshots the counter stopped on events and doubled as the latch.
     if (!r.u("latch", m_latch)) m_latch = (m_flags & F_ZERO)? 0 : m_counter;
     m_event_load = false;
     r.b("event_load", m_event_load);

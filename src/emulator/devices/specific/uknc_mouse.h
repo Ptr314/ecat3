@@ -10,35 +10,35 @@
 #include "emulator/core.h"
 #include "emulator/devices/common/mouse.h"
 
-// Мышь УК-НЦ (github.com/Ptr314/ecat3/issues/62): одно слово 177400 на шине
-// периферийного процессора. Чтение отдаёт смещение с прошлого чтения и кнопки:
-//   разряды 1-7  - X со знаком, растёт слева направо;   разряд 0 - правая кнопка
-//   разряды 9-15 - Y со знаком, растёт снизу вверх;     разряд 8 - левая кнопка
-// Смещение - не больше 63 по модулю: что сверх того, остаётся до следующего
-// чтения. На адаптере -64 по обеим осям с обеими кнопками (100601) значит
-// «мышь не готова» - такого слова эмулятор не выдаёт. Смещения «квадратные»,
-// пиксельный аспект разбирает программа.
+// УК-НЦ mouse (github.com/Ptr314/ecat3/issues/62) at word
+// 177400 on the peripheral bus. Reads return motion since
+// the last read and buttons. Signed X in bits 1-7 grows
+// right, bit 0 is right button. Signed Y in 9-15 grows up,
+// bit 8 is left button. Limit each axis to +/-63 and retain
+// excess. Never emit the adapter's unavailable code 100601
+// (-64 on both axes with both buttons). Report square
+// steps and leave pixel aspect correction to software.
 //
-// Мышь включена с пуска; кнопка на панели инструментов её выключает, и тогда
-// она не отвечает вовсе (диапазон routed, отдаёт адрес дальше): чтение 177400
-// кончается таймаутом шины, как без неё. Указатель хоста окно захватывает
-// только после того, как программа прочла регистр (mouse_used()).
+// Enabled at startup. The toolbar can disable the mouse, causing
+// its routed range to pass the address on. Without another
+// responder 177400 times out as on an absent mouse. The window
+// captures the host pointer only after a guest read (mouse_used()).
 class UKNCMouse: public AddressableDevice, public HostMouse
 {
 private:
     MemoryMapper * m_mapper = nullptr;
     std::string m_icon;
     std::atomic<bool> m_on;
-    // Программа читала регистр после сброса: только тогда щелчок в окне
-    // захватывает указатель
+    // Only a read since reset permits
+    // a window click to capture the pointer.
     std::atomic<bool> m_used;
 
-    // Пишет хост (окно или сценарий), забирает поток эмуляции
-    std::atomic<int> m_dx;              // вправо, влево - отрицательные
-    std::atomic<int> m_dy;              // вниз, вверх - отрицательные
-    std::atomic<unsigned> m_buttons;    // разряд 0 - левая, 1 - правая
+    // Host window or script produces, emulation thread consumes
+    std::atomic<int> m_dx;              // right positive, left negative
+    std::atomic<int> m_dy;              // down positive, up negative
+    std::atomic<unsigned> m_buttons;    // bit 0 left, bit 1 right
 
-    unsigned m_last = 0;                // последнее прочитанное слово
+    unsigned m_last = 0;                // last word read
     unsigned m_reads = 0;
 
     static void add_pending(std::atomic<int> &axis, int delta);

@@ -47,19 +47,19 @@ private:
     bool    rx_enable;
     bool    send_break;
     bool    hunt_mode;
-    bool    sync_second_seen = false;   // Пришел первый символ двойной синхронизации
+    bool    sync_second_seen = false;   // First character of a double sync received
 
-    // Счетчики для отладки обмена. Приемник в синхронном режиме отдает не все,
-    // что слышит: до синхросимвола он выбрасывает, и по одному лишь регистру
-    // состояния не видно, идет ли прием вообще. Поле traffic это показывает,
-    // не останавливая машину, - точками останова такое не поймать, запись в
-    // 33 байта проходит за сотню миллисекунд
-    unsigned int m_rx_count = 0;        // Байт отдано процессору
-    unsigned int m_tx_count = 0;        // Байт передано
-    unsigned int m_hunt_count = 0;      // Входов в режим охоты
-    unsigned int m_sync_count = 0;      // Пойманных синхросимволов
-    unsigned int m_hunt_dropped = 0;    // Байт выброшено в охоте
-    unsigned int m_overruns = 0;        // Потерь по переполнению приемника
+    // Traffic counters. A synchronous receiver discards bytes
+    // until sync, so status alone cannot show whether
+    // data is arriving. The traffic field exposes this
+    // without stopping the machine. A 33-byte record passes
+    // in about 100 ms, too fast to follow with breakpoints.
+    unsigned int m_rx_count = 0;        // Bytes read by the CPU
+    unsigned int m_tx_count = 0;        // Bytes transmitted
+    unsigned int m_hunt_count = 0;      // Entries into hunt mode
+    unsigned int m_sync_count = 0;      // Syncs detected
+    unsigned int m_hunt_dropped = 0;    // Bytes discarded during hunt
+    unsigned int m_overruns = 0;        // Receiver overruns
 
     // Control port state machine
     enum ControlState {
@@ -89,7 +89,7 @@ private:
     void update_status();
     void update_command(uint8_t value);
     void parse_mode_word(uint8_t value);
-    //Тактов передатчика на символ - см. set_char_clocks()
+    //Transmit clocks per character, see set_char_clocks()
     void set_char_clocks();
     bool external_tx_clock() const { return i_txc.connected_bits() || i_c.connected_bits(); }
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;

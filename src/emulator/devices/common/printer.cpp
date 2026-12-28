@@ -18,9 +18,9 @@ Printer::Printer(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_ack(this, im, 1, "ack", MODE_W)
     , i_init(this, im, 1, "init", MODE_R, 2)
 {
-    m_clocked = true;   // clock() переопределён
-    // Положение при пуске. Разъём, на котором стоит принтер, задаёт его сам
-    // в своём load_config(), раньше или позже этого места
+    m_clocked = true;   // clock() is overridden
+    // Initial connection. The socket sets its own state in
+    // load_config(), which may run before or after this call.
     try {
         m_plugged = read_confg_value(cd, "plugged", false, true);
     } catch (const std::exception &) {
@@ -33,7 +33,7 @@ emulator::Result Printer::load_config(SystemData *sd)
     emulator::Result res = PluggableDevice::load_config(sd);
     if (!res) return res;
 
-    // Время байта, мкс: столько принтер занят после строба
+    // Busy time in microseconds after each strobe
     const unsigned int char_us = read_confg_value(cd, "char_time", false, (unsigned int)1000);
     if (char_us == 0 || m_system_clock == 0)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
@@ -48,8 +48,8 @@ emulator::Result Printer::load_config(SystemData *sd)
         m_ack_ticks = unsigned(ticks);
     }
 
-    // Линии, которые никто ещё не вёл, хранят _FFFF: первый раз выходы
-    // выставляются все, совпадает младший разряд или нет
+    // Undriven lines start at _FFFF. Drive every output
+    // initially even if the low bit already matches.
     update_lines(true);
     return emulator::Result::ok();
 }
@@ -67,7 +67,7 @@ void Printer::update_lines(bool all)
 
 void Printer::plug_changed()
 {
-    // Вынутый принтер бумагу не дожёвывает: вставленный снова готов сразу
+    // Unplugging cancels the remaining busy time. Reconnecting starts ready.
     cancel();
 }
 
@@ -83,8 +83,8 @@ const char * Printer::plug_title() const
     return QT_TRANSLATE_NOOP("DeviceOptions", "Printer");
 }
 
-// Принтер - отдельный аппарат, сброс машины его не касается. Только при
-// включении он не занят
+// The printer is independent of machine
+// reset. Only power-up clears busy here.
 void Printer::reset(bool cold)
 {
     if (!cold) return;
@@ -105,8 +105,8 @@ void Printer::interface_callback(unsigned int callback_id, unsigned int new_valu
         return;
     }
     if (callback_id != CALLBACK_STROBE || (i_init.input_level(0) & 1)) return;
-    // Только подъём: 0 -> 1. Линия, которую ещё никто не вёл, хранит _FFFF,
-    // и первое её значение фронтом не считается
+    // Accept only a 0 to 1 transition. The initial
+    // change from undriven (_FFFF) is not an edge.
     if ((old_value & 1) != 0 || (new_value & 1) == 0) return;
     if (!m_plugged || m_busy) return;
 
@@ -128,7 +128,7 @@ void Printer::clock(unsigned int counter)
     if (m_left <= 0) cancel();
 }
 
-//--------------------------- Сценарии --------------------------------------//
+//--------------------------- Scripts ----------------------------------------//
 
 std::vector<DeviceFieldInfo> Printer::get_device_fields()
 {
@@ -178,8 +178,8 @@ emulator::Result Printer::send_command(const std::string &command, const std::st
     return PluggableDevice::send_command(command, parameters);
 }
 
-// Подключён ли принтер - положение разъёма или настройка, как у мыши и
-// джойстика, а не состояние машины. Занятость и счётчик - состояние
+// Connection is a socket or user setting like mouse
+// and joystick attachment. Save only busy state and count.
 void Printer::save_state(StateWriter &w)
 {
     PluggableDevice::save_state(w);

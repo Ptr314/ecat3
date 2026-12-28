@@ -268,25 +268,25 @@ struct DeviceFieldValue {
 };
 
 struct MapperRange {
-    unsigned int        config_mask;		//AND-маска, которая накладывается на значение порта конфигурации
-    unsigned int        config_value;		//Число, с которым сравнивается значение порта после маски
-    unsigned int        range_begin;		//Адрес начала диапазона
-    unsigned int        range_end;      	//Адрес конца диапазона
-    unsigned int        address_mask;		//AND-маска, которая накладывается на адрес
-    unsigned int        address_value;		//Число, с которым сравнивается адрес после маски
+    unsigned int        config_mask;		//AND mask for the configuration port
+    unsigned int        config_value;		//expected masked port value
+    unsigned int        range_begin;		//first address in range
+    unsigned int        range_end;      	//last address in range
+    unsigned int        address_mask;		//address AND mask
+    unsigned int        address_value;		//expected masked address
     //Already downcast: map() is on the path of every byte the CPU reads, and a
     //dynamic_cast there walks the class hierarchy on each of them
-    AddressableDevice * device;             //Устройство, соответствующее наложенным условиям
-    unsigned int        base;				//Адрес во внутр. адр. пр-ве устройства, соотв. range_begin системы
-    unsigned int        mode;				//Режим допустимости чтения-записи для устройства
-    bool                strict;             //Обращение другого режима остается без ответа (таймаут магистрали)
-    bool                through;            //Запись идет дальше, к следующим подходящим диапазонам
-    //Чтение идет дальше, а результаты объединяются по ИЛИ: на шине отвечают
-    //сразу несколько устройств. Так устроены окна УК-НЦ (регистр 177054), где
-    //ПЗУ и ОЗУ отдают данные одновременно
+    AddressableDevice * device;             //device selected by these conditions
+    unsigned int        base;				//device address corresponding to system range_begin
+    unsigned int        mode;				//permitted access modes
+    bool                strict;             //other accesses get no reply (bus timeout)
+    bool                through;            //forward writes to subsequent matching ranges
+    //Continue reading and OR the replies of simultaneous
+    //bus drivers. The УК-НЦ windows (register
+    //177054) can enable ROM and RAM together.
     bool                or_read;
-    //Устройство само решает по каждому адресу, отвечает ли оно (route()):
-    //плата, которая по режиму перекрывает или отключает память машины
+    //The device decides per address in route() whether to respond, e.g.
+    //a board overlaying or disabling system memory according to mode.
     bool                routed;
 };
 
@@ -635,12 +635,12 @@ public:
     void set_size(unsigned int new_size);
     void set_mode(unsigned int new_mode);
     unsigned int get_mode();
-    void change(unsigned int new_value); //Вызывается устройством для изменения выхода
+    void change(unsigned int new_value); //Called by the device to drive its output
     //Taken by reference: a LinkData is 40 bytes, and this is called for
     //every link of every interface on every change
-    void changed(const LinkData &link, unsigned int value); //Вызывается связанными интерфейсами при изменении значения на них
+    void changed(const LinkData &link, unsigned int value); //Called when a connected interface changes
     void clear();
-    bool pos_edge(); //Триггеры фронтов для 0-го бита
+    bool pos_edge(); //Edge triggers on bit 0
     bool neg_edge();
     void pull(unsigned new_value, unsigned bits);
     // Physical links and constant inputs. Only actual links take up slots.
@@ -716,8 +716,8 @@ class ROM: public Memory
 private:
     ROMMode rom_mode = ROMMode::Normal;
     unsigned stream_counter = 0;
-    // partial = 1: образ короче окна - остаток гнёзд пуст и на шине не
-    // отвечает (диапазон в карте помечается routed = 1)
+    // partial = 1 leaves sockets beyond a short image empty.
+    // They give no bus reply (set routed = 1 on the range).
     bool m_partial = false;
     unsigned m_image_length = 0;
     std::string m_image;            // the image as the configuration names it

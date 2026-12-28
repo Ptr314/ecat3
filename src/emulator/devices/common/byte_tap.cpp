@@ -8,8 +8,8 @@
 void ByteTap::put(uint8_t b)
 {
     m_output[m_put++ & (OUTPUT_SIZE - 1)] = b;
-    // Флаг проверяется ещё раз под замком: окно могло выключить отвод
-    // между проверкой и захватом, и байт лёг бы в следующий сеанс
+    // Recheck under the lock. The window may have disabled the tap
+    // since the first check, letting a byte leak into the next session.
     if (m_tap_on) {
         compat_lock_guard g(m_tap_mutex);
         if (m_tap_on && m_tap.size() < TAP_LIMIT) m_tap.push_back(b);
@@ -19,8 +19,8 @@ void ByteTap::put(uint8_t b)
 void ByteTap::set_tap(bool on)
 {
     compat_lock_guard g(m_tap_mutex);
-    // Новый сеанс начинается с пустого отвода и при включении: окно,
-    // закрытое без set_tap(false), не должно отдать старые байты
+    // Clear on enable too. A window closed without
+    // set_tap(false) must not leave bytes for its successor.
     m_tap_on = on;
     m_tap.clear();
 }

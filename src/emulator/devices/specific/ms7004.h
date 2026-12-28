@@ -10,78 +10,78 @@
 #include "emulator/devices/common/keyboard.h"
 #include "emulator/thread_compat.h"
 
-// Клавиатура МС7004 - копия DEC LK201 с лишними клавишами для кириллицы. У
-// неё свой микроконтроллер (КР1816ВЕ35), и терминалу она отдаёт не символы, а
-// КОДЫ КЛАВИШ LK201 по последовательной линии на 4800 бод. Символ из кода
-// делает терминал: у КСМ это таблица 0AFD + ~код в его ПЗУ.
+// МС7004 is a DEC LK201 derivative with extra Cyrillic
+// keys. Its КР1816ВЕ35 sends LK201 key codes over
+// a 4800 baud serial link. The terminal translates codes
+// to characters. КСМ uses the ROM table at 0AFD + ~code.
 //
-// Поведение снято с её прошивки (docs-external/DVK/MC7004_keyboard_original.rom,
-// разбор - ms7004.lst), а не с описания LK201, от которого она отличается:
-//   - обычная клавиша отдаёт свой код при нажатии и ничего при отпускании;
-//     держать можно три такие клавиши, четвёртая не замечается (017D);
-//   - ВР ($AE, правый ВР тоже) и СУ ($AF) отдают код при нажатии, а при
-//     отпускании КАЖДОЙ из них - $B3 (0231), даже если другая ещё нажата. У
-//     КСМ «$B3» снимает сначала СУ и только потом ВР (0587), поэтому ВР,
-//     отпущенный под СУ, оставляет у терминала нажатым ВР вместо СУ - так на
-//     настоящей машине, до отпускания СУ;
-//   - автоповтор делает сама клавиатура: последняя нажатая клавиша, если её
-//     держат, через repeat_delay даёт $B4, потом $B4 каждые repeat_period
-//     (029B). Терминал повторяет свой последний символ (КСМ - 057A, если
-//     автоповтор не выключен в его установках; КЦГД - так же). Не повторяются
-//     ВК ($BD), верхний ряд (коды до $80) и коды $80-$8F. Повтор хоста окно
-//     отбрасывает (isAutoRepeat);
-//   - команды терминала (~rxd): $FD - перезапуск, ответ $01 и три нуля (его
-//     ждёт заводской тест КЦГД KC.SAV, ошибка 17), автоповтор снова включён;
-//     $AB - $01, $00; $89 - ответ $B7, и до $8B клавиатура молчит (коды
-//     пропадают); $D3 - ответ $BA; $E1 и $D9 выключают автоповтор, $E3
-//     включает;
-//   - звук - порт P1.3 на пьезозвонок (~sound). Звонок (00E4) - 254 полупериода
-//     по 78 циклов, 1,97 кГц и 65 мс; щелчок (00C7) - один импульс 870 мкс. $A7
-//     и $9F только ставят разряд в байте действий (045D, 0494), и звук идёт на
-//     проходе матрицы, звонок раньше щелчка (02CA); разрешение проверяется в
-//     этот момент, а не при команде. $A1 и $99 запрещают звонок и щелчок, $23 и
-//     $1B с байтом 10000xxx разрешают; xxx, громкость LK201, прошивка не
-//     смотрит, громкость одна. $FD разрешает оба и сбрасывает байт действий.
-//     При включении - два звонка подряд, без проверки (013E). ОБЫЧНОЕ НАЖАТИЕ НЕ
-//     ЩЁЛКАЕТ, хотя ТО пишет иначе: щелчок вызывается только из автоповтора, на
-//     каждый $B4 (02B6), и по $9F;
-//   - индикаторы (0421-066E): $13 и байт зажигает, $11 и байт гасит. Байт
-//     1000abcd: d - ОЖИД (порт P2.4), c - КОМПОЗ (P2.5), b - ФКС (P2.6), a -
-//     СТОП КАДР (P2.7); 1001xxxx - ЛАТ (P1.5), и он наоборот: $13 снимает
-//     разряд, $11 ставит. $89 зажигает ОЖИД, $8B гасит; при включении и по
-//     $FD все гаснут. Лампа ЛАТ горит при поставленном P1.5.
-// Времена автоповтора посчитаны по тактам прошивки (46 машинных циклов - 150
-// мкс по её комментарию): проход матрицы ~33 мс, задержка 11 проходов, между
-// повторами 7710 циклов ожидания с передачей и щелчком. Не воспроизведено:
-// пока идёт автоповтор, прошивка не опрашивает других клавиш; пока звучит
-// звонок, она не опрашивает никаких.
+// Behaviour follows docs-external/DVK/MC7004_keyboard_original.rom
+// and its listing ms7004.lst. It differs from the LK201 specification.
+// Ordinary keys send their code on press only. Firmware
+// tracks three held keys and ignores a fourth (017D).
+// Both ВР keys send $AE and СУ sends $AF. Releasing either
+// modifier sends $B3 (0231), even with the other held.
+// КСМ clears СУ first and then ВР (0587). Releasing ВР
+// while holding СУ therefore leaves ВР active instead
+// of СУ until СУ is released, as on the machine.
+// Keyboard repeat sends $B4 for the last held key after
+// repeat_delay and every repeat_period thereafter (029B). The
+// terminal repeats its last character (КСМ 057A unless disabled
+// in setup, likewise КЦГД). Exclude ВК ($BD), the top row below $80
+// and $80-$8F. The window discards host repeats via isAutoRepeat.
+// Terminal commands arrive on ~rxd. Restart $FD replies
+// $01 and three zeros (КЦГД factory test KC.SAV error
+// 17) and enables repeat. $AB replies $01 $00. $89
+// replies $B7 and discards codes until $8B. $D3 replies
+// $BA. $E1 and $D9 disable repeat, $E3 enables it.
+// P1.3 drives the piezo (~sound). Bell (00E4) lasts 254
+// half-periods of 78 cycles, 1.97 kHz for 65 ms. Click (00C7) is
+// one 870 us pulse. $A7 and $9F set action bits (045D, 0494).
+// Matrix scan processes bell before click (02CA), checking
+// enables at that point. $A1 and $99 disable bell and click.
+// $23 and $1B followed by 10000xxx enable them. Firmware
+// ignores LK201 volume xxx. $FD enables both and clears
+// actions. Power-up rings twice unconditionally (013E).
+// Despite the manual, ordinary key presses do not click.
+// Only repeat ($B4 at 02B6) and $9F trigger clicks.
+// For LEDs (0421-066E) $13 plus a byte lights and $11
+// plus a byte clears. In 1000abcd, d selects ОЖИД (P2.4),
+// c КОМПОЗ (P2.5), b ФКС (P2.6), a СТОП КАДР (P2.7).
+// For 1001xxxx the sense reverses. $13 clears P1.5 and $11
+// sets it. ЛАТ lights when P1.5 is set. $89 lights ОЖИД
+// and $8B clears it. Power-up and $FD clear all lamps.
+// Firmware timing assumes 46 machine cycles per 150 us per
+// its listing, about 33 ms per scan, 11 scans before repeat
+// and a 7710-cycle wait plus transmission and click between
+// repeats. Two firmware limitations remain unmodelled. During
+// repeat it ignores other keys and during bell it scans none.
 //
-// Цифровой блок хоста - цифровой блок МС7004 со своими кодами (92h-A0h, ВВОД
-// 95h): клавиатура берёт клавиши с EmuKey::Keypad (keypad_keys()), а клавиша
-// блока, которой нет в раскладке, - то же, что в основном поле.
+// Host keypad maps to МС7004 codes 92h-A0h (ВВОД
+// 95h) via EmuKey::Keypad and keypad_keys(). Unmapped
+// keypad keys fall back to their main counterparts.
 //
-// Раскладка - файл map, строки `клавиша хоста: код [+shift|-shift]`, как у
-// УК-НЦ: латинские буквы отданы клавишам с той же латинской надписью, в
-// русском регистре получается ЙЦУКЕН самой МС7004 (use_remap = 0). Пометка
-// `+shift` - знак набирается с ВР, `-shift` - без него, хотя хост держит
-// Shift: на время нажатия ВР ставится как надо, потом возвращается.
-// Пометка `letter` - знак из группы букв (клавиши Ш Щ Э Ч Ю Ъ в латинском
-// регистре: [ \ ] ^ _ @ и они же с ВР).
+// As on УК-НЦ, map entries use host key: code
+// [+shift|-shift]. Match Latin legends so Russian mode
+// follows the МС7004 ЙЦУКЕН layout (use_remap = 0).
+// +shift forces ВР and -shift suppresses it even with
+// host Shift down. Restore it on release. The letter
+// tag marks symbols in the letter group (Ш Щ Э Ч Ю Ъ
+// in Latin mode give [ \ ] ^ _ @ and their shifted forms).
 //
-// ФКС терминал помнит сам, и помеченный знак с ним выходит другим. Чтобы
-// знак от ФКС не зависел, клавиатура обращает для него ВР, если ФКС у
-// терминала включён. Откуда это известно, задаёт параметр fks:
-//   - lamp (КЦГД): по лампе ФКС, которую зажигает сам терминал. ФКС КЦГД
-//     меняет регистр только группы букв, и обращается ВР только в латинском
-//     регистре (лампа ЛАТ): в русском эти клавиши - буквы, им ФКС положен;
-//   - toggle (КСМ): лампами КСМ не управляет, но его ФКС меняется каждым
-//     нажатием (05CD), и клавиатура считает отданные коды $B0 сама. ФКС КСМ
-//     меняет и буквы, и цифры со знаками - всё помеченное;
-//   - без параметра ФКС не учитывается.
+// The terminal maintains ФКС. To keep marked symbols
+// stable, invert ВР when ФКС would alter them. The fks
+// parameter selects how to track it. In lamp mode КЦГД
+// drives the ФКС lamp and changes only the letter group.
+// Invert ВР only with ЛАТ lit because in Russian
+// mode those keys are letters and should follow ФКС.
+// In toggle mode КСМ drives no lamps but toggles ФКС
+// on every press (05CD). Count outgoing $B0 codes.
+// КСМ changes letters, digits and symbols, so
+// compensate all marked keys. Omit fks to ignore ФКС.
 //
-// Код уходит на линию (~data, байт целиком) не чаще, чем раз в interval
-// тактов - столько идёт символ на 4800 бод. Очередь пополняет поток окна,
-// разбирает поток эмуляции, как у клавиатуры УК-НЦ.
+// Send a whole byte on ~data at most once per interval clocks
+// (one character at 4800 baud). As on УК-НЦ the window
+// thread queues codes and the emulation thread drains them.
 class MS7004: public Keyboard
 {
 private:
@@ -97,57 +97,57 @@ private:
     std::vector<KeyEntry> m_keys;
 
     Interface i_data;
-    Interface i_rxd;                    // команды от терминала, байт целиком
-    Interface i_sound;                  // порт P1.3, пьезозвонок
+    Interface i_rxd;                    // terminal commands, whole bytes
+    Interface i_sound;                  // piezo output P1.3
 
     unsigned int m_interval = 3000;
-    unsigned int m_wait = 0;            // тактов до следующего кода
+    unsigned int m_wait = 0;            // clocks until next code
 
-    // Клавиши «вниз/вверх»: какими их держит хост и какими их отметила
-    // клавиатура (её байт 36H)
+    // Host and firmware down/up key
+    // states (firmware byte 36H)
     bool m_shift_host = false;
     bool m_ctrl_host = false;
     bool m_shift_machine = false;
     bool m_ctrl_machine = false;
-    unsigned int m_forced = 0;          // сколько знаков с пометкой нажато
+    unsigned int m_forced = 0;          // marked keys held
     FksMode m_fks_mode = FKS_NONE;
-    bool m_fks = false;                 // ФКС терминала по счёту кодов $B0 (toggle)
+    bool m_fks = false;                 // terminal ФКС from $B0 count (toggle)
 
-    // Обычные клавиши, которые держат: клавиша хоста и её код (не больше
-    // трёх, последняя нажатая - в конце)
+    // Held ordinary keys with host key
+    // and code, up to three, newest last
     std::vector<std::pair<unsigned int, unsigned int> > m_held;
-    // Автоповтор последней нажатой
-    unsigned int m_repeat_delay = 0;    // такты до первого $B4
-    unsigned int m_repeat_period = 0;   // такты между $B4
-    unsigned int m_repeat_left = 0;     // такты до следующего $B4
+    // Repeat the last key pressed
+    unsigned int m_repeat_delay = 0;    // clocks to first $B4
+    unsigned int m_repeat_period = 0;   // clocks between $B4 codes
+    unsigned int m_repeat_left = 0;     // clocks to next $B4
     volatile bool m_repeat_armed = false;
     bool m_repeating = false;
-    // Режимы, заданные терминалом
+    // Terminal-selected modes
     bool m_repeat_on = true;
     bool m_inhibit = false;
-    bool m_second = false;              // команда ждёт второго байта
-    unsigned int m_led_command = 0;     // $11 или $13, ждущая своего байта
-    unsigned int m_sound_command = 0;   // $1B или $23, ждущая своего байта
+    bool m_second = false;              // command waiting for second byte
+    unsigned int m_led_command = 0;     // pending $11 or $13
+    unsigned int m_sound_command = 0;   // pending $1B or $23
 
-    // Звук: разрешения (байт 22H), байт действий (25H) и то, что звучит сейчас
+    // Sound enables (22H), actions (25H) and current sound
     bool m_bell_on = true;
     bool m_click_on = true;
     unsigned int m_actions = 0;
-    unsigned int m_tone_left = 0;       // сколько раз ещё переключить линию
-    unsigned int m_tone_wait = 0;       // тактов до следующего переключения
-    unsigned int m_tone_ticks = 0;      // тактов между переключениями
+    unsigned int m_tone_left = 0;       // remaining toggles
+    unsigned int m_tone_wait = 0;       // clocks to next toggle
+    unsigned int m_tone_ticks = 0;      // clocks between toggles
     bool m_level = false;
-    unsigned int m_bell_half = 1;       // полупериод звонка, такты
-    unsigned int m_click_pulse = 1;     // длина щелчка, такты
+    unsigned int m_bell_half = 1;       // bell half-period in clocks
+    unsigned int m_click_pulse = 1;     // click duration in clocks
     unsigned int m_bells = 0;
     unsigned int m_clicks = 0;
 
-    // Индикаторы: разряды 0-3 - ОЖИД, КОМПОЗ, ФКС, СТОП КАДР (P2.4-P2.7),
-    // разряд 4 - P1.5 (ЛАТ)
+    // LED bits 0-3 select ОЖИД, КОМПОЗ, ФКС,
+    // СТОП КАДР (P2.4-P2.7). Bit 4 is P1.5 (ЛАТ).
     volatile unsigned int m_leds = 0;
 
-    // Клавиши рисунка (keys): имя и код. Нажатая с рисунка клавиша держится
-    // под «кодом хоста» KEY_ID_BASE + номер, чтобы не спутаться с хостом
+    // On-screen keys (keys) have names and codes. Use KEY_ID_BASE +
+    // index as a synthetic host code to distinguish them from host keys.
     std::vector<std::pair<std::string, unsigned int> > m_id_codes;
     std::string id_of_code(unsigned int code) const;
 
@@ -158,7 +158,7 @@ private:
     unsigned int m_codes = 0;
     unsigned int m_last = 0;
     unsigned int m_commands = 0;
-    std::deque<unsigned int> m_command_log;     // последние 16 байтов от терминала
+    std::deque<unsigned int> m_command_log;     // last 16 terminal bytes
     unsigned int m_repeats = 0;
 
     const KeyEntry * entry_of(unsigned int host) const;
@@ -192,9 +192,9 @@ public:
     std::vector<DeviceFieldInfo> get_device_fields() override;
     bool get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) override;
     std::vector<DeviceCommandInfo> get_device_commands() override;
-    // ВР и СУ, какими их отметила клавиатура, режимы терминала и темп линии -
-    // состояние машины; очередь кодов и нажатые клавиши - ввод хоста, его
-    // снимок не несёт
+    // Save firmware ВР and СУ state, terminal
+    // modes and serial timing. Omit queued
+    // codes and held keys as host input.
     void save_state(StateWriter &w) override;
     emulator::Result load_state(const StateReader &r) override;
     emulator::Result send_command(const std::string &command, const std::string &parameters) override;

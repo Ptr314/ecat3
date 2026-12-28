@@ -7,9 +7,9 @@
 
 #include "disasm_i8051.h"
 
-// Операнды шаблона: d - байт прямого адреса, b - адрес бита, i - непосредственный
-// байт, r - относительный переход, a - адрес из двух байтов, s - адрес 11 разрядов
-// команд AJMP и ACALL, j - 16-разрядный непосредственный
+// Template operands are direct address byte (d), bit address
+// (b), immediate byte (i), relative branch (r), two-byte address
+// (a), 11-bit AJMP/ACALL target (s) and 16-bit immediate (j).
 static const char * const TEMPLATES[256] = {
     "NOP", "AJMP s", "LJMP a", "RR A", "INC A", "INC d", "INC @R0", "INC @R1",
     "INC R0", "INC R1", "INC R2", "INC R3", "INC R4", "INC R5", "INC R6", "INC R7",
@@ -119,8 +119,8 @@ unsigned int DisAsmI8051::decode(CommandBytes bytes, unsigned int PC, unsigned i
         return 1;
     }
 
-    // Операнды идут в байтах по порядку шаблона; только MOV d,d хранит
-    // источник первым, и шаблон пишет его заглавной буквой
+    // Operand bytes follow template order except MOV d,d, which
+    // encodes the source first. Uppercase marks that source.
     for (const char * p = t; *p != 0; p++) {
         const bool word_start = p == t || p[-1] == ' ' || p[-1] == ',' || p[-1] == '#' || p[-1] == '/';
         const bool word_end = p[1] == 0 || p[1] == ',';

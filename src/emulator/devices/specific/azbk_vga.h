@@ -13,45 +13,45 @@
 class AZBK;
 class AZBKDisplay;
 
-// По чему рисуется строка: регистры, как они стоят для нее
+// Effective register values for one scan line
 struct AZBKLineState {
-    unsigned int mode;          // 177230, защелкнутый на кадр
-    unsigned int pages[3];      // слои 0 (верх), 1, 2
+    unsigned int mode;          // 177230 latched for the frame
+    unsigned int pages[3];      // layers 0 (top), 1 and 2
     unsigned int vscroll[3];
     unsigned int hscroll[3];
-    unsigned int legacy_pal;    // палитра 4-цветного режима из 177662
-    bool quarter;               // 177664 бит 9 = 0: видна четверть экрана БК
+    unsigned int legacy_pal;    // four-colour palette from 177662
+    bool quarter;               // 177664 bit 9 clear shows a quarter of the БК screen
 };
 
-// Видеоконтроллер AZBK: развертка VGA 1024x768@60 (65 МГц, строка 1344
-// точки, кадр 806 строк - таблица VESA у MAXIOL, тема 5556), регистры режима,
-// слоев, скроллов и палитры (177230-177256), кадровый таймер вектора 100
-// (60 Гц от кадра VGA или 48.8 Гц делителем 65 МГц - разряды 2-3 177346),
-// регистры блиттера (177270/177272) и LFSR 177550.
+// AZBK VGA controller. Raster 1024x768 at 60 Hz (65 MHz, 1344 dots per
+// line, 806 lines per frame per MAXIOL's VESA table in thread 5556).
+// Mode, layers, scrolling and palette at 177230-177256. Vector
+// 100 timer runs at VGA frame rate or 48.8 Hz divided from 65 MHz
+// (177346 bits 2-3). Blitter at 177270/177272 and LFSR at 177550.
 //
-// Запись программы в 177662/177664 доходит и сюда (through): старший байт
-// 177662 задает палитру 4-цветного режима и страницу слоя 0 (034 или 4), а
-// 177664 - вертикальный скролл слоя 0 и «расширенную память» (бит 9).
+// Observe writes to 177662/177664 via through. The high byte of 177662
+// selects the four-colour palette and layer 0 page (034 or 4). Register
+// 177664 sets layer 0 vertical scroll and extended memory (bit 9).
 //
-// Устройство тактируется 1:1 с процессором и само пересчитывает его такты в
-// точки 65 МГц (frequency). Кадровое прерывание - импульс длиной в строку на
-// выходе irq (1 - запрос), начиная со строки 769.
+// Run 1:1 with the CPU and convert clocks to 65 MHz
+// dots internally (frequency). The frame source
+// pulses irq high for one line starting at line 769.
 //
-// Параметры:
-//   board     - устройство azbk
-//   frequency - частота точек, Гц (65 МГц)
+// Parameters
+// board      azbk device
+// frequency  dot clock in Hz (65 MHz)
 class AZBKVga: public AddressableDevice
 {
 public:
     static const unsigned int DOTS_PER_LINE = 1344;     // 1024 + 24 + 136 + 160
     static const unsigned int LINES = 806;              // 768 + 3 + 6 + 29
     static const unsigned int VISIBLE_LINES = 768;
-    static const unsigned int IRQ_LINE = 769;           // кадровое прерывание, пуск блиттера
+    static const unsigned int IRQ_LINE = 769;           // frame interrupt and blitter start
     static const unsigned int DOTS_PER_FRAME = DOTS_PER_LINE * LINES;
-    static const unsigned int DIV48 = 1331200;          // 65 МГц / 1331200 = 48.8 Гц
+    static const unsigned int DIV48 = 1331200;          // 65 MHz / 1331200 = 48.8 Hz
     static const unsigned int PALETTE_SIZE = 338;
 
-    // Длины рулона в словах, поле 15-12 177230 (больше 11 - как 11)
+    // Scroll buffer lengths in words from bits 15-12 of 177230 (clamp to 11)
     static const unsigned int ROLL_WORDS[12];
 
     unsigned int mode_reg() const { return m_mode; }
@@ -63,33 +63,33 @@ private:
     Interface i_irq;
 
     uint64_t m_dot_freq = 65000000;
-    uint64_t m_acc = 0;                 // остаток: такты ЦП * частота точек
-    uint64_t m_ticks = 0;               // точки с включения
-    unsigned int m_dot = 0;             // точка внутри кадра
-    unsigned int m_div48 = 0;           // делитель 48.8 Гц
-    unsigned int m_irq_left = 0;        // точек до снятия запроса
+    uint64_t m_acc = 0;                 // remainder of CPU clocks times dot frequency
+    uint64_t m_ticks = 0;               // dots since power-up
+    unsigned int m_dot = 0;             // dot within frame
+    unsigned int m_div48 = 0;           // 48.8 Hz divider
+    unsigned int m_irq_left = 0;        // dots until IRQ release
     uint64_t m_frames = 0;
     uint64_t m_irqs = 0;
 
-    // Регистры
+    // Registers
     unsigned int m_mode = 012100;       // 177230
-    unsigned int m_page[3]{};           // слои 0 (верх), 1, 2: 177232, 177240, 177242
-    unsigned int m_vscroll[3]{};        // слои 0, 1, 2: 177250, 177246, 177244
-    unsigned int m_hscroll[3]{};        // слои 0, 1, 2: 177252, 177254, 177256
+    unsigned int m_page[3]{};           // layers 0 (top), 1 and 2 at 177232, 177240, 177242
+    unsigned int m_vscroll[3]{};        // layers 0, 1 and 2 at 177250, 177246, 177244
+    unsigned int m_hscroll[3]{};        // layers 0, 1 and 2 at 177252, 177254, 177256
     unsigned int m_pal_index = 0;       // 177234
     uint16_t m_palette[PALETTE_SIZE]{}; // R5G5B5
-    unsigned int m_legacy_pal = 0;      // разряды 8-11 177662
-    bool m_extended = false;            // 177664 бит 9 = 0: видна четверть экрана
+    unsigned int m_legacy_pal = 0;      // 177662 bits 8-11
+    bool m_extended = false;            // 177664 bit 9 clear shows a quarter screen
     AZBKBlitter m_blit{nullptr};        // 177270, 177272
-    // Блиттер, пущенный записью процессора, работает с момента записи, а не с
-    // начала команды: такты команды, в которой он встал, ему не достаются
+    // Start blitter timing at the CPU write.
+    // Exclude clocks of the instruction issuing the start.
     bool m_blit_was_busy = false;
     bool m_blit_hold = false;
-    unsigned int m_halts_seen = 0;      // низкий HALT сбрасывает блиттер
-    uint32_t m_palette_version = 0;     // растет с каждой записью палитры
+    unsigned int m_halts_seen = 0;      // low HALT resets blitter
+    uint32_t m_palette_version = 0;     // increment on each palette write
 
-    // Защелкнуто в начале кадра: режим, вертикальные скроллы, четверть
-    // экрана; с разрядом 11 режима - и страницы с горизонтальными скроллами
+    // Latch mode, vertical scroll and quarter screen at frame start.
+    // With mode bit 11 also latch pages and horizontal scroll.
     unsigned int m_f_mode = 012100;
     unsigned int m_f_pages[3]{};
     unsigned int m_f_vscroll[3]{};
@@ -97,15 +97,15 @@ private:
     bool m_f_quarter = false;
     void latch_frame();
 
-    // LFSR 177550: 128 бит, шаг 65 МГц. Отводы программе не видны - новое
-    // слово на каждое обращение; здесь xorshift128 и время в точках
+    // 177550 models a 128-bit LFSR clocked at 65 MHz. Software sees a new word
+    // per access without seeing the taps. Use xorshift128 and elapsed dots.
     uint32_t m_lfsr[4]{};
 
     void advance(unsigned int dots);
     void frame_event();
     void line_event(unsigned int line);
     void raise_irq();
-    // Точек до события таймера (lines - и до начала следующей строки)
+    // Dots to timer event, including next line start if lines is set
     unsigned int dots_to_event(bool lines) const;
 
     unsigned int read_register(unsigned int address, bool direct);
@@ -127,7 +127,7 @@ public:
 
     static void default_palette(uint16_t * palette);
 
-    // Для экрана
+    // Display interface
     void attach_display(AZBKDisplay * display) { m_display = display; }
     AZBK * board() const { return m_board; }
     void line_state(AZBKLineState &s) const;

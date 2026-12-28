@@ -204,9 +204,9 @@ WAIT 50
 LOG tape.transport
 
 # SAVE decodes the same waveform in reverse. The Spectrum ROM uses bit 3
-# of port $FE (SA-BYTES, $04C2) with the read timings. eCat3-selftest
-# checks the pulse generator and decoder together. This test exercises
-# the port, signal, transport and file on the machine.
+# of port $FE (SA-BYTES, $04C2) with the read timings. The test_zx_tape
+# case in tests/check_headless.py checks the pulse generator and decoder
+# together. This script exercises the port, signal, transport and file on the machine.
 #
 # ZX.COM в наборе нет, поэтому волну выдает своя программа - ровно то, что
 # делает SA-BYTES: пилот-тон, два синхроимпульса и блок старшим битом вперед.

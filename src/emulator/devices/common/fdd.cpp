@@ -12,9 +12,9 @@
 #include "emulator/utils.h"
 #include "libs/mfm_tools.h"
 #include "dsk_tools/core.h"
-//Часть помощников dsk_tools объявлена в его внутреннем заголовке, и звать
-//его надо по полному пути: короткий "utils.h" из dsk_tools.h у MSVC попадает
-//в emulator/utils.h - он ищет кавычечный include и по цепочке включающих
+//Include private dsk_tools helpers by full path. MSVC
+//searches the chain of including files for quoted includes, so
+//"utils.h" from dsk_tools.h could resolve to emulator/utils.h.
 #include "libs/dsk_tools/src/utils.h"
 
 #define FDD_MODE_LOGICAL    0
@@ -266,7 +266,7 @@ emulator::Result FDD::load_image(const std::string &file_name)
             loaded = true;
             m_generation++;
             this->file_name = base_name;
-            // Пометок синхро в .mfm нет: у IBM MFM их видно по самим байтам
+            // .mfm omits sync marks. Recognize IBM MFM sync by byte pattern.
             for (size_t i = 0; i < entries && i < sizeof(aim_codes) / sizeof(aim_codes[0]); i++) {
                 aim_codes[i].clear();
                 if (fdd_mode == FDD_MODE_IBM_MFM)
@@ -300,7 +300,7 @@ emulator::Result FDD::load_image(const std::string &file_name)
         if (fdd_mode == FDD_MODE_LOGICAL)
             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "FDD device is working in a logical mode, no physical formats are supported")) + "}");
-        // 35-40 дорожек: у .nib по 6656 байт, у .nic по 16 блоков из 512
+        // 35-40 tracks of 6656 bytes (.nib) or 16 blocks of 512 bytes (.nic)
         const long long track_size = (ext == ".nib") ? 6656 : 16 * 512;
         long long actual_size = dsk_tools::utf8_file_size(file_name);
         const long long file_tracks = actual_size / track_size;
@@ -404,8 +404,8 @@ emulator::Result FDD::load_image(const std::string &file_name)
             try {
                 switch (fdd_mode) {
                     case FDD_MODE_DVK_MX: {
-                        // Плоский образ секторов - дорожки, какими их пишет
-                        // RT-11. Образ короче геометрии - недостающие пустые
+                        // Build tracks as written by RT-11 from
+                        // flat sectors. Leave missing tracks blank.
                         const long long file_size = dsk_tools::utf8_file_size(file_name);
                         const long long flat_size = (long long)sides * tracks * DVK_MX_SECTORS * DVK_MX_SECTOR_SIZE;
                         if (file_size <= 0 || file_size > flat_size)
@@ -422,12 +422,12 @@ emulator::Result FDD::load_image(const std::string &file_name)
                     }
                     case FDD_MODE_IBM_FM:
                     case FDD_MODE_IBM_MFM: {
-                        // Плоский образ секторов - дорожки, как их размечает
-                        // ПЗУ. Образ короче геометрии привода - остаток пустой;
-                        // длиннее (MK-DOS размечает 81-83 дорожки) - привод
-                        // растет под него до max_tracks целыми дорожками, и
-                        // сохраняется столько же. Каждый образ начинает с
-                        // геометрии конфигурации, а не с прежнего диска
+                        // Build ROM-formatted tracks from flat sectors.
+                        // Pad short images with blank tracks. Grow to fit
+                        // longer images (MK-DOS formats 81-83 tracks)
+                        // in whole tracks up to max_tracks and save
+                        // the same count. Start each mount with configured
+                        // geometry, independent of the previous disk.
                         const long long file_size = dsk_tools::utf8_file_size(file_name);
                         const long long track_bytes = (long long)sides * sectors * sector_size;
                         long long want = m_config_tracks;
@@ -692,8 +692,8 @@ void FDD::WriteByte(uint8_t value)
 
 //------------------------- HFE ---------------------------------------------//
 
-// Режим дорожек привода - в разметку dsk_tools: скорость, обороты и
-// кодирование HFE берутся оттуда (MX - 125 кбит/с, FM - 360 об/мин)
+// Map drive track mode to dsk_tools layout for HFE
+// bit rate, rpm and encoding (MX 125 kbit/s, FM 360 rpm).
 static dsk_tools::TrackLayout hfe_layout(int mode)
 {
     switch (mode) {
@@ -704,15 +704,15 @@ static dsk_tools::TrackLayout hfe_layout(int mode)
     }
 }
 
-// Байт дорожки в буфере привода: у MX целые слова, оборот же 1562,5 слова
+// Drive buffer byte at this track offset. MX stores whole words but turns once per 1562.5 words.
 static int hfe_buffer_bytes(int mode, const dsk_tools::DiskFormatParams &format)
 {
     return (mode == FDD_MODE_DVK_MX) ? DVK_MX_TRACK_WORDS * 2 : dsk_tools::track_bytes(format);
 }
 
-// Дорожки в ячейках - как они проходят под головкой. Пометки синхро
-// становятся байтами без синхроимпульса: у MFM вся серия A1 от пометки, у
-// FM каждая метка. Слово MX уходит старшим разрядом вперёд
+// Encode cells in head order. Omit clock pulses on every
+// A1 in an MFM sync run starting at a mark, or on each
+// FM mark. Send MX words most significant bit first.
 emulator::Result FDD::save_hfe(const std::string &file_name, const ImageWriter &writer)
 {
     if (fdd_mode == FDD_MODE_LOGICAL) return sectors_to_hfe(file_name, writer);
@@ -727,8 +727,8 @@ emulator::Result FDD::save_hfe(const std::string &file_name, const ImageWriter &
     format.heads = sides;
     dsk_tools::HfeImage img;
     if (agat) {
-        // Заголовок - как у dsk_tools: MFM 250 кбит/с; дорожка - сколько
-        // байт в ней у привода (6381 у построенной из образа, 6464 у AIM)
+        // Use the dsk_tools MFM header at 250 kbit/s. Keep the drive
+        // track length (6381 bytes for synthesized tracks, 6464 for AIM).
         img.tracks = tracks;
         img.sides = sides;
         img.bitrate = 250;
@@ -738,9 +738,9 @@ emulator::Result FDD::save_hfe(const std::string &file_name, const ImageWriter &
         img.cells.resize((size_t)tracks * sides);
     } else
     if (gcr) {
-        // Заголовок - как у dsk_tools для дисков 140 Кб: одна сторона, 250
-        // кбит/с, кодирование не указано (его видно по ячейкам), шаг через
-        // дорожку - дорожка файла на каждые два шага головки
+        // Use the dsk_tools 140 KiB header, single sided
+        // at 250 kbit/s. Cells identify the encoding.
+        // Double step, one file track per two head steps.
         img.tracks = tracks;
         img.sides = 1;
         img.bitrate = 250;
@@ -769,7 +769,7 @@ emulator::Result FDD::save_hfe(const std::string &file_name, const ImageWriter &
             std::vector<uint8_t> special(data.size(), 0);
             if (fdd_mode == FDD_MODE_DVK_MX) {
                 for (size_t k = 0; k + 1 < data.size(); k += 2) std::swap(data[k], data[k + 1]);
-                // Оборот - 1562,5 слова: последние полслова - нули
+                // 1562.5 words per revolution. Pad the final half word with zeros.
                 data.resize(turn, 0);
                 special.resize(turn, 0);
             } else
@@ -815,17 +815,17 @@ emulator::Result FDD::load_hfe(const std::string &file_name, long long size)
     dsk_tools::DiskFormatParams format;
     format.layout = hfe_layout(fdd_mode);
     const bool agat = (fdd_mode == FDD_MODE_AGAT_840);
-    // У Агата дорожка - сколько байт в ячейках (у образов dsk_tools 6464), у
-    // всех одна, по самой длинной: контроллер длины не знает, от неё зависит
-    // только оборот
+    // Агат counts bytes in track cells (6464 for dsk_tools
+    // images). Use the longest length throughout. It determines
+    // rotation only and is invisible to the controller.
     size_t agat_len = 0;
     if (agat)
         for (size_t i = 0; i < img.cells.size(); i++)
             if (img.cells[i].size() / 2 > agat_len) agat_len = img.cells[i].size() / 2;
-    // Диск 140 Кб - одна сторона из 35-40 дорожек в Apple II GCR или в
-    // кодировании, которого заголовок не называет; вторая сторона, если есть,
-    // не берётся. Дорожка - байты одного оборота, у всех одна длина, по самой
-    // длинной, как у Агата 840
+    // A 140 KiB disk has 35-40 tracks on one side with
+    // Apple II GCR or unspecified encoding. Ignore
+    // a second side. As on Агат 840 use the longest
+    // track's byte count for one revolution throughout.
     const bool gcr = (fdd_mode == FDD_MODE_AGAT_140);
     std::vector<dsk_tools::BYTES> gcr_tracks;
     size_t gcr_len = 0;
@@ -875,7 +875,7 @@ emulator::Result FDD::load_hfe(const std::string &file_name, long long size)
             dsk_tools::BYTES data, special;
             const dsk_tools::BYTES &cells = img.cells[(size_t)i];
             if (agat) {
-                // Короткая дорожка добивается щелью: ячейки 22h - это $AA
+                // Pad a short track with gap bytes. Cells 22h encode $AA.
                 std::vector<uint8_t> padded(cells);
                 padded.resize(turn * 2, 0x22);
                 std::vector<uint8_t> track;
@@ -892,7 +892,7 @@ emulator::Result FDD::load_hfe(const std::string &file_name, long long size)
             if (fdd_mode == FDD_MODE_DVK_MX)
                 for (size_t k = 0; k + 1 < (size_t)track_bytes; k += 2) std::swap(data[k], data[k + 1]);
             memcpy(new_buffer + (size_t)i * track_bytes, data.data(), track_bytes);
-            // Пометка у MFM - первый байт серии синхро, у FM - каждая метка
+            // Mark the first sync byte of an MFM run or each individual FM mark.
             special.resize(track_bytes);
             marks_from_special(special, fdd_mode == FDD_MODE_IBM_MFM, aim_codes[i], m_strict_mfm);
             track_indexes[i].track_number = (uint16_t)t;
@@ -908,8 +908,8 @@ emulator::Result FDD::load_hfe(const std::string &file_name, long long size)
     track_mode = FDD_MODE_WHOLE_TRACK;
     position = 0;
     loaded = true;
-    // Защищённый от записи образ (у Gotek - флаг в заголовке) защищает и
-    // привод; снять защиту можно как обычно
+    // Image write protection (Gotek header flag) initially
+    // protects the drive. It can be cleared normally.
     if (!img.write_allowed) write_protect = true;
     m_generation++;
     return emulator::Result::ok();
@@ -1011,9 +1011,9 @@ bool FDD::whole_track() const
     return loaded && buffer != nullptr && track_mode == FDD_MODE_WHOLE_TRACK;
 }
 
-// Дорожка целиком - для контроллера, который пишет и читает её от индекса до
-// индекса сам. Сторона задана явно: у одностороннего привода её выбирает
-// контроллер (head_side), линию стороны привод не слушает
+// Whole-track access for controllers handling index-to-index
+// transfers. Pass the side explicitly since the controller selects
+// head_side on a single-sided drive that ignores the side line.
 bool FDD::read_track(int track, int side, std::vector<uint8_t> &out, std::vector<uint8_t> *special)
 {
     out.clear();
@@ -1025,13 +1025,13 @@ bool FDD::read_track(int track, int side, std::vector<uint8_t> &out, std::vector
     out.assign(buffer + ti.mfmtrackoffset, buffer + ti.mfmtrackoffset + ti.mfmtracksize);
     if (special)
         special_from_marks(aim_codes[i], out.data(), out.size(), fdd_mode == FDD_MODE_IBM_MFM, *special);
-    // Головка привода - над этой дорожкой (поля track и side)
+    // Reflect head position in track and side.
     this->track = track;
     this->side = side;
     return true;
 }
 
-// Записанное ложится с начала дорожки (с индекса); что дальше - остаётся
+// Write from index and leave the rest of the track intact.
 bool FDD::write_track(int track, int side, const std::vector<uint8_t> &data)
 {
     if (!whole_track() || track < 0 || track >= tracks || side < 0 || side >= sides) return false;
@@ -1049,7 +1049,7 @@ bool FDD::write_track(int track, int side, const std::vector<uint8_t> &data)
     return true;
 }
 
-// Пометки синхро дорожки - позиции байтов
+// Sync marks are byte positions.
 void FDD::read_track_marks(int track, int side, std::vector<int> &positions)
 {
     positions.clear();
@@ -1072,9 +1072,9 @@ void FDD::write_track_marks(int track, int side, const std::vector<int> &positio
     m_modified = true;
 }
 
-// Привод в режиме секторов (снимок или конфигурация до режима дорожек):
-// плоский образ в памяти перестраивается в дорожки IBM MFM. deleted - метки
-// удаления по физическим дорожкам, если они известны
+// For a sector-mode drive (older snapshot or configuration)
+// rebuild IBM MFM tracks from flat sectors in memory. If
+// available, deleted supplies deleted marks by physical track.
 void FDD::rebuild_ibm_mfm(const uint16_t * deleted)
 {
     if (!loaded || buffer == nullptr || track_mode != FDD_MODE_SECTORS) return;
@@ -1089,7 +1089,7 @@ void FDD::rebuild_ibm_mfm(const uint16_t * deleted)
     position = 0;
 }
 
-// То же для дорожек IBM 3740 FM (RX01)
+// Likewise for IBM 3740 FM tracks (RX01).
 void FDD::rebuild_ibm_fm()
 {
     if (!loaded || buffer == nullptr || track_mode != FDD_MODE_SECTORS) return;
@@ -1104,8 +1104,8 @@ void FDD::rebuild_ibm_fm()
     position = 0;
 }
 
-// Привод, восстановленный из снимка, сделанного до режима дорожек: плоский
-// образ в памяти перестраивается в дорожки MX
+// Rebuild MX tracks from flat sectors in memory
+// when restoring a snapshot predating track mode.
 void FDD::rebuild_dvk_mx()
 {
     if (!loaded || buffer == nullptr || track_mode != FDD_MODE_SECTORS) return;
@@ -1288,7 +1288,7 @@ emulator::Result FDD::save_image(const std::string &file_name, const ImageWriter
                 dsk_tools::BYTES raw_data;
                 const dsk_tools::Result decode_res = dsk_tools::decode_agat_140_image(raw_data, encoded_data, track_indexes[0].mfmtracksize);
                 if (decode_res) {
-                    // Сектора приходят в порядке DOS 3.3, а .po хранит их в порядке ProDOS
+                    // Sectors arrive in DOS 3.3 order. A .po file uses ProDOS order.
                     if (ext == ".po") agat_140_dos_to_prodos(raw_data);
                     return writer(file_name, raw_data.data(), raw_data.size());
                 } else {
@@ -1297,8 +1297,8 @@ emulator::Result FDD::save_image(const std::string &file_name, const ImageWriter
                 }
             } else
             if ((fdd_mode == FDD_MODE_IBM_MFM || fdd_mode == FDD_MODE_IBM_FM) && track_mode == FDD_MODE_WHOLE_TRACK) {
-                // Сектора по меткам; метки удаления и нестандартная
-                // разметка в плоский образ не попадают
+                // Locate sectors by marks. Flat images
+                // lose deleted marks and custom formatting.
                 std::vector<uint8_t> flat;
                 if (fdd_mode == FDD_MODE_IBM_FM)
                     decode_tracks_ibm_fm(buffer, sides, tracks, sectors, sector_size, layout_for_file(file_name),
@@ -1309,8 +1309,8 @@ emulator::Result FDD::save_image(const std::string &file_name, const ImageWriter
                 return writer(file_name, flat.data(), flat.size());
             } else
             if (fdd_mode == FDD_MODE_DVK_MX && track_mode == FDD_MODE_WHOLE_TRACK) {
-                // Сектора дорожек по синхрослову; служебные слова и
-                // нестандартная разметка в плоский образ не попадают
+                // Locate sectors by sync word. Flat images
+                // lose service words and custom formatting.
                 std::vector<uint8_t> flat;
                 decode_tracks_dvk_mx(buffer, sides, tracks, track_indexes, flat);
                 return writer(file_name, flat.data(), flat.size());

@@ -23,14 +23,14 @@ static const unsigned int R_CTRL    = 0177212;
 static const unsigned int R_LEGACY  = 0177714;
 
 // 177212
-static const unsigned int CTRL_STEREO = 1;      // Covox через 177714 - стерео
-static const unsigned int CTRL_NO_714 = 2;      // перехват 177714 запрещен
+static const unsigned int CTRL_STEREO = 1;      // stereo Covox via 177714
+static const unsigned int CTRL_NO_714 = 2;      // disable 177714 interception
 
-// 177714: вид последней записи
+// Last write type at 177714
 static const unsigned int LEGACY_NONE = 0;
 static const unsigned int LEGACY_WORD = 1;
 static const unsigned int LEGACY_BYTE = 2;
-// С какой записи подряд одного вида начинается поток Covox
+// Consecutive writes of one type needed to start Covox streaming
 static const unsigned int LEGACY_STREAM = 3;
 
 // 177160
@@ -40,7 +40,7 @@ static const unsigned int DMA_STOP    = 4;
 static const unsigned int DMA_DONE    = 010;
 static const unsigned int DMA_STREAM  = 020;
 
-// Таблицы IMA ADPCM (стандарт IMA, как у кодировщика MAXIOL)
+// Standard IMA ADPCM tables as in MAXIOL's encoder
 static const int16_t IMA_STEP[89] = {
         7,     8,     9,    10,    11,    12,    13,    14,    16,    17,
        19,    21,    23,    25,    28,    31,    34,    37,    41,    45,
@@ -103,8 +103,8 @@ void AZBKSound::reset(bool cold)
     m_legacy_run = 0;
     m_legacy_pending = false;
     m_legacy_word = 0;
-    // После включения 177212 = 0: YM2149 (стартовое ПЗУ потом пишет туда
-    // выбор SETUP, по умолчанию тоже YM)
+    // At power-up 177212 reads zero (YM2149). Boot
+    // ROM later applies SETUP, also YM by default.
     i_ym.change(1);
     sound_changed();
 }
@@ -150,7 +150,7 @@ void AZBKSound::dma_start()
     if (format != 0 && format != 4 && format != 5) note_unsupported("DMA format " + std::to_string(format));
 }
 
-// Запись 177160: 2 - немедленная остановка, 0 - пуск (если не идет)
+// 177160 write. 2 stops immediately, 0 starts if idle.
 void AZBKSound::dma_control(unsigned int value)
 {
     m_dma_csr = (m_dma_csr & DMA_DONE) | (value & 07767);
@@ -164,11 +164,11 @@ void AZBKSound::dma_control(unsigned int value)
     if ((value & DMA_START) && !m_dma_on) dma_start();
 }
 
-// Очередной отсчет 44100 Гц
+// Next 44100 Hz sample
 void AZBKSound::dma_sample()
 {
     if (m_dma_pos >= m_dma_bytes) {
-        // Конец: однократный встает с флагом 3, циклический идет сначала
+        // At end, one-shot stops with flag 3 and looping playback restarts.
         if (m_dma_csr & DMA_ONESHOT) {
             m_dma_on = false;
             m_dma_csr = (m_dma_csr | DMA_DONE) & ~DMA_START;
@@ -183,16 +183,16 @@ void AZBKSound::dma_sample()
     }
     const unsigned int format = (m_dma_csr >> 9) & 7;
     int32_t l = 0, r = 0;
-    if (format == 0) {              // PCM16 моно
+    if (format == 0) {              // mono PCM16
         const uint8_t lo = dma_byte(m_dma_pos), hi = dma_byte(m_dma_pos + 1);
         l = r = (int16_t)(lo | (hi << 8));
         m_dma_pos += 2;
-    } else if (format == 4) {       // IMA моно: младший полубайт первым
+    } else if (format == 4) {       // mono IMA, low nibble first
         const uint8_t b = dma_byte(m_dma_pos);
         l = r = ima_step(m_pred[0], m_index[0], m_nibble ? (b >> 4) : (b & 15));
         if (m_nibble) m_dma_pos++;
         m_nibble ^= 1;
-    } else if (format == 5) {       // IMA стерео: кадр в байте
+    } else if (format == 5) {       // stereo IMA, one frame per byte
         const uint8_t b = dma_byte(m_dma_pos);
         l = ima_step(m_pred[0], m_index[0], b & 15);
         r = ima_step(m_pred[1], m_index[1], b >> 4);
@@ -220,10 +220,10 @@ void AZBKSound::clock(unsigned int counter)
     }
 }
 
-//------------------------------------------------------------ регистры ---
+//-------------------------------------------------------------- Registers ---
 
-// Covox читается (плата, AZHWT 2026-11-17, вопрос Б.6): 177200 - левый канал,
-// 177202, 177204 и 177206 - правый
+// Covox readback on hardware (AZHWT 2026-11-17, question Б.6).
+// 177200 returns left, 177202, 177204 and 177206 return right.
 unsigned int AZBKSound::read_register(unsigned int address) const
 {
     switch (address & ~1u) {
@@ -253,9 +253,9 @@ void AZBKSound::write_register(unsigned int address, unsigned int value, bool wo
     case R_COV_R:   m_right = (int16_t)value; sound_changed(); break;
     case R_COV_M:   m_left = m_right = (int16_t)value; sound_changed(); break;
     case R_COV_8:
-        // Слово - стерео: младший байт левый, старший правый; байт - моно.
-        // Плата кладет байт в 16-битный регистр канала сдвигом на 7 (041501 ->
-        // 020200 и 020600): 8 бит без знака дают 0-077600, только положительные
+        // A word carries stereo (low left, high right), a byte mono. Shift
+        // each unsigned byte left seven into its 16-bit channel (041501 gives
+        // 020200 and 020600), yielding only nonnegative values 0-077600.
         if (word) {
             m_left = (int32_t)(value & 0377) << 7;
             m_right = (int32_t)((value >> 8) & 0377) << 7;
@@ -264,7 +264,7 @@ void AZBKSound::write_register(unsigned int address, unsigned int value, bool wo
         sound_changed();
         break;
     case R_CTRL:
-        // Перехват 0177714 включили или выключили: поток начинается заново
+        // Restart stream detection when 0177714 interception changes.
         if ((m_control ^ value) & CTRL_NO_714) {
             m_legacy_last = LEGACY_NONE;
             m_legacy_run = 0;
@@ -277,16 +277,16 @@ void AZBKSound::write_register(unsigned int address, unsigned int value, bool wo
     }
 }
 
-// Запись в 177714, перехваченная платой (в порт БК она уходит и так). Слово
-// всегда выбирает регистр AY, байт - ее данные: так пишут приставку AY,
-// парами. Третья и дальше запись подряд одного вида (слово за словом, байт за
-// байтом) - выборка Covox: так пишет поток Covox. Слово из потока звучит,
-// только когда следом пришло еще слово: если за ним байт, это был выбор
-// регистра. ANDOS обнуляет порт двумя словами, и первый выбор регистра
-// программой - третье слово подряд. По этому правилу звучат обе программы
-// автора платы: AZPSG17 пишет AY парами, SNDTST09 перед Covox выбирает
-// регистр 14 AY и пишет 12 байтов подряд (первые два уходят в регистр 14),
-// затем выборки словами
+// Observe 177714 writes alongside the БК port. Words select
+// AY registers and bytes supply data, as in paired AY writes.
+// Treat the third and later consecutive writes of the same width
+// as Covox samples. Delay a word until another word follows.
+// A following byte means it selected an AY register. ANDOS
+// clears the port with two words, making the application's
+// first AY selection the third word. This interpretation fits
+// both programs by the board's author. AZPSG17 writes AY pairs.
+// SNDTST09 selects AY register 14 before Covox and writes 12
+// consecutive bytes (first two to register 14), then word samples.
 void AZBKSound::legacy_write(unsigned int value, bool word)
 {
     if (m_control & CTRL_NO_714) return;
@@ -308,8 +308,8 @@ void AZBKSound::legacy_write(unsigned int value, bool word)
     covox_sample(value, false);
 }
 
-// Выборка Covox через 177714 - как запись в 177206: байт в 16-битный канал
-// сдвигом на 7
+// As at 177206, shift the Covox sample byte
+// from 177714 left seven into a 16-bit channel.
 void AZBKSound::covox_sample(unsigned int value, bool word)
 {
     if ((m_control & CTRL_STEREO) == 0)
@@ -338,7 +338,7 @@ void AZBKSound::set_value(unsigned int address, unsigned int value, bool force)
     const unsigned int a = address & ~1u;
     value &= 0xFF;
     if (a == R_LEGACY) {
-        // Байт в старшую половину порта плата не разбирает
+        // The board ignores writes to the high byte of this port.
         if ((address & 1) == 0) legacy_write(value, false);
         return;
     }
@@ -360,7 +360,7 @@ void AZBKSound::set_value_word(unsigned int address, unsigned int value, bool fo
     write_register(address, value & 0177777, true);
 }
 
-//----------------------------------------------------------------- звук ---
+//------------------------------------------------------------------ Sound ---
 
 static int32_t mix(int32_t a, int32_t b, int64_t amplitude)
 {
@@ -386,7 +386,7 @@ int32_t AZBKSound::sound_sample_mono(int64_t amplitude)
     return mix((m_left + m_right) / 2, (m_dma_left + m_dma_right) / 2, amplitude);
 }
 
-//---------------------------------------------------------------- снимок ---
+//--------------------------------------------------------------- Snapshot ---
 
 void AZBKSound::save_state(StateWriter &w)
 {

@@ -54,16 +54,16 @@ private:
     Interface i_address;
     Interface i_data;
     Interface i_irq;
-    //Вход "прекратить запросы": у Юниора на него заведен конечный счет ВТ57.
-    //Дойдя до конца буфера, контроллер экрана замолкает до конца кадра, и
-    //следующий кадр выбирается с адреса перезагрузки. Без этой связи одна
-    //потерянная строка сдвигала бы картинку навсегда
+    //Stop-request input wired to ВТ57 terminal count on Юниор.
+    //Stop DMA at buffer end until the next frame starts
+    //at the reload address. Without this connection one
+    //missed row would displace all subsequent frames.
     Interface i_stop_drq;
-    //Строчный синхроимпульс: один импульс на строку растра. У Юниора с него
-    //тактируется звуковой канал ВИ53, и высота тона поэтому идет за разверткой
+    //One horizontal sync pulse per scan line. On Юниор this clocks
+    //the ВИ53 audio channel, tying pitch to raster timing.
     Interface i_hrtc;
-    //Кадровый синхроимпульс. У микросхемы это отдельный вывод, и держится он
-    //всю обратную ходку - те строки кадра, что идут за последней видимой
+    //Vertical sync has its own pin and stays asserted
+    //for all retrace rows following the last visible row.
     Interface i_vrtc;
     bool m_vrtc = false;
 

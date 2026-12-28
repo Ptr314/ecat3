@@ -20,10 +20,10 @@ private:
 
     uint8_t registers[4] = {};
 
-    //Управляющее слово, с которым микросхема оказывается после сброса. У
-    //отдельной ВВ55 его пишет программа, но в машине порт бывает и жёстко
-    //разведённым: параллельный порт УК-НЦ всегда выводит порт A, и ни ПЗУ, ни
-    //программы управляющего слова ему не пишут
+    //Control word after reset. Software normally programs
+    //a standalone ВВ55, but some ports are hardwired.
+    //The УК-НЦ parallel interface always drives port A and
+    //neither the ROM nor applications write its mode word.
     unsigned int m_control_default;
     bool m_has_control_default;
 

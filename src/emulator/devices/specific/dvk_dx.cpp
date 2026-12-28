@@ -17,9 +17,9 @@
 #define RX_ERROR    0100000
 
 #define RXES_CRC    0000001
-#define RXES_ID     0000004     // сброс закончен
-#define RXES_DD     0000100     // сектор с меткой удаления
-#define RXES_DRDY   0000200     // привод готов
+#define RXES_ID     0000004     // initialization complete
+#define RXES_DD     0000100     // deleted data mark
+#define RXES_DRDY   0000200     // drive ready
 
 #define FN_FILL     0
 #define FN_EMPTY    1
@@ -29,11 +29,11 @@
 #define FN_WRITE_DD 6
 #define FN_ERROR    7
 
-// Коды ошибок RX11 (регистр ошибок, функция 7)
-#define ERR_DRIVE0  0010        // привод 0 не нашёл дорожку 0 при сбросе
-#define ERR_TRACK   0040        // дорожка больше 76
-#define ERR_SECTOR  0070        // сектор не найден
-#define ERR_NODISK  0110        // нет дискеты - то же «не найден»
+// RX11 error register codes (function 7)
+#define ERR_DRIVE0  0010        // drive 0 failed to find track zero on reset
+#define ERR_TRACK   0040        // track above 76
+#define ERR_SECTOR  0070        // sector missing
+#define ERR_NODISK  0110        // no disk also reports missing sector
 
 #define CALLBACK_CHAIN  1
 #define CALLBACK_IAKO   2
@@ -67,8 +67,8 @@ emulator::Result DVKDX::load_config(SystemData *sd)
 
     m_vector = read_confg_value(cd, "vector", false, (unsigned int)0264);
 
-    // Сектор и шаг головки ГМД-70: оборот 166 мс на 26 секторов, около
-    // 10 мс на операцию с поиском дорожки
+    // ГМД-70 sector and head step timing. One revolution takes 166 ms
+    // for 26 sectors, roughly 10 ms per operation including seek.
     const unsigned int us = read_confg_value(cd, "op_us", false, (unsigned int)10000);
     const uint64_t clock = (m_system_clock != 0) ? m_system_clock : 4000000;
     m_op_ticks = clock * us / 1000000;
@@ -83,7 +83,7 @@ void DVKDX::reset(MAYBE_UNUSED bool cold)
     init_controller();
 }
 
-// Сброс контроллера: сектор 1 дорожки 1 привода 0 - в буфер, «готово»
+// Reset loads sector 1 of track 1 on drive 0 into the buffer and sets done.
 void DVKDX::init_controller()
 {
     m_phase = PH_IDLE;
@@ -141,9 +141,9 @@ void DVKDX::finish(bool error, unsigned int code)
     update_irq();
 }
 
-// Диск в приводе - дорожки IBM 3740 FM (режим fm_ibm). Привод с образом
-// секторов - конфигурация без этого режима или снимок, сделанный до него, -
-// перестраивается в дорожки при первом обращении
+// The drive holds IBM 3740 FM tracks (fm_ibm).
+// Convert flat sectors from older configurations
+// or snapshots to tracks on first access.
 FDD * DVKDX::track_drive(FDD * f)
 {
     if (f == nullptr || f->get_loaded() == 0) return nullptr;
@@ -151,7 +151,7 @@ FDD * DVKDX::track_drive(FDD * f)
     return f->whole_track() ? f : nullptr;
 }
 
-// Сектор в буфер - по его заголовку на дорожке; deleted - метка удаления F8
+// Find the sector by its track header and load the buffer. deleted denotes mark F8.
 bool DVKDX::read_sector(FDD * drive, unsigned int track, unsigned int sector, bool &deleted)
 {
     FDD * f = track_drive(drive);
@@ -164,7 +164,7 @@ bool DVKDX::read_sector(FDD * drive, unsigned int track, unsigned int sector, bo
     return true;
 }
 
-// Операция с диском, когда дорожка и сектор приняты
+// Perform disk access after receiving track and sector.
 void DVKDX::execute()
 {
     FDD * drive = (m_unit < m_drives_count) ? m_drives[m_unit] : nullptr;
@@ -177,7 +177,7 @@ void DVKDX::execute()
     if (m_func == FN_READ) {
         bool deleted = false;
         if (!read_sector(f, m_track, m_sector, deleted)) { finish(true, ERR_SECTOR); return; }
-        // Сектор с меткой удаления читается, и RXES это показывает
+        // Read deleted sectors normally and report the mark in RXES.
         if (deleted) m_rxes |= RXES_DD;
         m_reads++;
     } else {
@@ -188,7 +188,7 @@ void DVKDX::execute()
         const int mark = f->read_track((int)m_track, 0, t)
             ? dsk_tools::ibm_fm_find_sector(t.data(), t.size(), (int)m_track, (int)m_sector, deleted, size) : -1;
         if (mark < 0 || size != DVK_DX_SECTOR_SIZE) { finish(true, ERR_SECTOR); return; }
-        // Функция 6 пишет метку удаления F8, функция 2 - обычную FB
+        // Function 6 writes deleted mark F8, function 2 normal mark FB.
         dsk_tools::ibm_fm_put_sector(t.data(), t.size(), mark, m_buffer, DVK_DX_SECTOR_SIZE, m_func == FN_WRITE_DD);
         f->write_track((int)m_track, 0, t);
         m_writes++;
@@ -213,7 +213,7 @@ void DVKDX::clock(unsigned int counter)
 void DVKDX::interface_callback(unsigned int callback_id, unsigned int new_value, MAYBE_UNUSED unsigned int old_value)
 {
     if (callback_id == CALLBACK_INIT) {
-        // INIT снимает и разрешение прерывания
+        // INIT also disables interrupts.
         if (new_value & 1) { m_ie = false; init_controller(); }
         return;
     }
@@ -227,8 +227,8 @@ unsigned DVKDX::get_direct(unsigned address)
 {
     unsigned int v;
     if ((address & 2) == 0) {
-        // Функция и привод только пишутся: загрузчик ждёт готовности по
-        // маске 100247, где они тоже есть
+        // Function and drive are write-only. The loader
+        // polls done with mask 100247 including these bits.
         v = (m_done ? RX_DONE : 0) | (m_ie ? RX_IE : 0)
           | (m_tr ? RX_TR : 0) | (m_err ? RX_ERROR : 0);
     } else
@@ -240,7 +240,7 @@ unsigned int DVKDX::get_value_word(unsigned int address)
 {
     const unsigned int v = get_direct(address & ~1u);
     if ((address & 2) != 0 && m_phase == PH_EMPTY && m_tr) {
-        // Байт взят - следующий; на последнем буфер выдан
+        // Advance after each byte, finishing on the last one.
         if (++m_pos >= DVK_DX_SECTOR_SIZE) {
             m_pos = 0;
             finish(false, 0);
@@ -278,13 +278,13 @@ void DVKDX::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSE
             case FN_WRITE: case FN_READ: case FN_WRITE_DD:
                 m_phase = PH_SECTOR; m_tr = true; break;
             default:
-                // Состояние, ошибки и резервная 4 - без обращения к диску
+                // Status, error and reserved function 4 require no disk access.
                 m_phase = PH_BUSY;
                 m_left = 1;
                 break;
             }
         } else if (!was_ie && m_ie && m_done) {
-            // Разрешение при готовности тоже даёт прерывание
+            // Enabling interrupts while done also requests one.
             m_pending = true;
         }
         update_irq();
@@ -308,8 +308,8 @@ void DVKDX::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSE
         m_track = value & 0177;
         m_tr = false;
         m_phase = PH_BUSY;
-        // Головка опущена, пока идёт обмен: по этой линии горит индикатор
-        // привода. Номер привода уже выставлен - привод берёт его вместе с ней
+        // Load the head during transfers to light the activity lamp.
+        // Set drive select first since the drive samples it with this line.
         i_motor_on.change(0);
         m_left = m_op_ticks;
         break;

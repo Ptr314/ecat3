@@ -16,19 +16,19 @@ private:
     Interface i_gate;
     Interface i_clk;
 
-    uint8_t Modes[3];           //Режим работы счетчиков
-    uint8_t IsBCD[3];           //Тип загруженных данных
-    uint8_t Orders[3];          //Порядок загрузки данных
+    uint8_t Modes[3];           //Counter modes
+    uint8_t IsBCD[3];           //Count format
+    uint8_t Orders[3];          //Byte access order
     uint8_t Indexes[3];         //Next byte for a read
-    uint8_t Loaded[3];          //Загружены ли счетчики
+    uint8_t Loaded[3];          //Counters loaded
     uint8_t Counting[3];        //0 stopped, 1 active, 2 wrapping after terminal count
-    uint8_t StartData[6];       //Начальные данные
-    uint8_t LowByte[3];         //Младший байт счета, ждущий старшего (порядок 3)
-    uint8_t Counters[6];        //Текущие значения счетчиков
-    uint8_t ReadData[6];        //Данные для считывания
-    uint8_t Latched[3];         //Счетчик зафиксирован командой и еще не прочитан
-    uint8_t Gates[3];           //Состояния входов GATE
-    uint8_t NeedRestart[3];     //Старт счетчиков по следующему тактовому импульсу
+    uint8_t StartData[6];       //Initial counts
+    uint8_t LowByte[3];         //Low byte awaiting the high byte (order 3)
+    uint8_t Counters[6];        //Current counts
+    uint8_t ReadData[6];        //Read latches
+    uint8_t Latched[3];         //Latched by command and still unread
+    uint8_t Gates[3];           //GATE input levels
+    uint8_t NeedRestart[3];     //Start counting on the next clock
 
     // Per-channel clock scaling (relative to device clock)
     unsigned int ch_clock_multiplier[3];

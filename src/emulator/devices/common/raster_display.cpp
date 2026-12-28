@@ -70,9 +70,9 @@ emulator::Result RasterDisplay::load_config(SystemData *sd)
         m_counts_sync_end = m_counts_per_line;
         seek_progressive(0, 0);
     } else if (m_standart == "uknc") {
-        // Видеоконтроллер УК-НЦ: 312 строк по 64 мкс без чересстрочности,
-        // 288 из них видимые (строки 19..306), по 640 точек в строке.
-        // Тактируется от периферийного процессора, который им и владеет.
+        // The УК-НЦ peripheral processor clocks its video controller.
+        // Each progressive frame has 312 lines of 64 us.
+        // The 288 visible lines are 19..306, 640 pixels each.
         m_lines = 312;
         m_half_frame_lines = m_lines;
         m_frame_rate = 50;

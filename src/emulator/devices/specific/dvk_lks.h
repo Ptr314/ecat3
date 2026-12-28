@@ -7,22 +7,22 @@
 
 #include "emulator/core.h"
 
-// Сетевой таймер платы МС1201.04 с регистром LKS (как KW11-L DEC):
-//   разряд 6 - разрешение прерывания (запись и чтение),
-//   разряд 7 - тик был (ставится каждым импульсом, снимается записью 0).
-// Импульс при разрешённом прерывании уходит на вход EVNT процессора
-// (~irq, вектор 100, уровень 6). После сброса прерывание запрещено, а
-// разряд 7 взведён - так у реплики платы (mc1201-04.v).
+// МС1201.04 line clock with LKS register (DEC KW11-L
+// style). Bit 6 enables interrupts (read/write).
+// Each pulse sets tick bit 7, cleared by writing zero.
+// If enabled, each pulse reaches CPU EVNT (~irq,
+// vector 100, level 6). Reset disables interrupts
+// and sets bit 7 as in the replica (mc1201-04.v).
 //
-// Частоту у настоящей платы даёт линия ПРТ магистрали (от пульта, тумблер
-// «Прерывания»): с frequency = 0 свой генератор молчит, а тик - нарастающий
-// фронт на ~prt.
+// Real hardware takes timing from bus ПРТ (panel
+// «Прерывания» switch). Set frequency = 0 to disable
+// the internal clock and tick on rising ~prt.
 class DVKLKS: public AddressableDevice
 {
 private:
-    Interface i_irq;            // импульс запроса, положительный
-    Interface i_init;           // INIT магистрали
-    Interface i_prt;            // ПРТ магистрали, при frequency = 0
+    Interface i_irq;            // active-high request pulse
+    Interface i_init;           // bus INIT
+    Interface i_prt;            // bus ПРТ when frequency = 0
 
     bool m_ie = false;
     bool m_monitor = true;
@@ -30,7 +30,7 @@ private:
     unsigned int m_ticks = 0;
     bool m_pulse = false;
     unsigned int m_count = 0;
-    bool m_internal = true;     // свой генератор (frequency не 0)
+    bool m_internal = true;     // internal generator (nonzero frequency)
 
     void tick();
 

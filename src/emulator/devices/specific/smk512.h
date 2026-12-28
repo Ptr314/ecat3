@@ -8,28 +8,28 @@
 #include "emulator/core.h"
 #include "bk_memory.h"
 
-// Плата СМК-512 (АльтПро), как ее делает ПЛИС-реплика: 512 КБ ОЗУ и ПЗУ BIOS
-// 4 КБ в окне 100000-177777 БК0010-01 и БК0011М. Контроллер дисковода и
-// винчестера на той же плате - отдельные устройства (bk-fdc, uknc-hdd).
+// СМК-512 (АльтПро) FPGA replica with 512 KiB RAM and 4 KiB BIOS ROM
+// in the БК0010-01 and БК0011М window 100000-177777. Separate bk-fdc
+// and uknc-hdd devices model the onboard floppy and hard disk controllers.
 //
-// Память - страницы по 32 КБ из восьми сегментов по 4 КБ. Режим и страницу
-// задает запись в 177130 (тот же адрес, что у регистра дисковода): сначала
-// MOV #6, затем MOV режим+страница - значение защелкивается записью, идущей за
-// младшей тетрадой 0110. Режим - разряды 4-6 (восемь режимов, см. таблицу в
-// .cpp), страница - разряды 10, 2, 3 и 0. Разряд 2 любой записи в 177130
-// запрещает чтение 177130 и 177132, пока следующая запись его не сбросит.
+// Each 32 KiB page holds eight 4 KiB segments. Write MOV
+// #6 then MOV mode+page to floppy register address 177130.
+// Low nibble 0110 arms the latch for the following write.
+// Bits 4-6 select eight modes (table in .cpp). Bits 10,
+// 2, 3 and 0 select the page. Bit 2 of any write inhibits
+// reads of 177130 and 177132 until a later write clears it.
 //
-// Устройство стоит в диспетчере одним диапазоном 100000-177777 с routed = 1 и
-// по каждому адресу само решает (route()), отвечает ли плата, остается ли
-// адрес за памятью БК или никто не отвечает: плата не только перекрывает
-// память машины, но и отключает ее - монитор БК0010, ПЗУ БОС и верхнее ОЗУ
-// БК0011М. У реплики ее память на чтение перебивает ПЗУ и ОЗУ машины на тех же
-// адресах, с регистрами ввода-вывода складывается по ИЛИ, а запись видят все.
+// A single routed = 1 range covers 100000-177777. At each
+// address route() chooses board, host memory or no reply.
+// The board can overlay or disable the БК0010 monitor,
+// БК0011М БОС ROM and upper RAM. On the replica board
+// memory overrides host ROM and RAM reads and combines with
+// I/O registers by OR. Writes reach all selected devices.
 //
-// Параметры:
-//   ram     - устройство ram на 512 КБ, память платы
-//   rom     - устройство rom на 4 КБ, BIOS
-//   machine - bk10 или bk11: какую память машины отключают сигналы платы
+// Parameters
+// ram      512 KiB board RAM
+// rom      4 KiB BIOS ROM
+// machine  bk10 or bk11 selects which host memories can be disabled
 class SMK512: public AddressableDevice
 {
 public:
@@ -52,19 +52,19 @@ private:
     Memory * m_rom = nullptr;
     bool m_bk11 = false;
 
-    // Память платы читается и пишется прямо в буферах smk-ram и smk-rom: у
-    // них нет обработчиков обращений, а плата сама следит за границами
+    // Avoid per-byte dispatch for bounded accesses to smk-ram and smk-rom.
+    // ROM reads are passive. Only plain RAM bypasses handlers.
     uint8_t * m_ram_buf = nullptr;
     const uint8_t * m_rom_buf = nullptr;
 
-    // Смена режима меняет ответы route(), и диспетчер забывает разобранные
-    // страницы (routing_changed())
+    // Mode changes affect route(). Notify the mapper
+    // via routing_changed() to discard decoded pages.
     MemoryMapper * m_mapper = nullptr;
 
-    unsigned int m_value = 0160;    // защелкнутые режим и страница
+    unsigned int m_value = 0160;    // latched mode and page
     Layout m_layout = decode(m_value);
-    bool m_strobe = false;          // предыдущая запись в 177130 была стробом 0110
-    bool m_rd_off = false;          // чтение 177130/177132 запрещено разрядом 2
+    bool m_strobe = false;          // previous 177130 write was strobe 0110
+    bool m_rd_off = false;          // bit 2 inhibits 177130/177132 reads
 
     static Layout decode(unsigned int value);
     void set_register(unsigned int value);
@@ -78,8 +78,8 @@ public:
     Layout layout() const { return m_layout; }
     bool read_off() const { return m_rd_off; }
     bool machine_disabled(unsigned int mode, unsigned int segment) const;
-    // Что из памяти самой машины отвечает по смещению в окне, если плата его
-    // не занимает: nullptr, когда ее отключает сигнал платы или там ничего нет
+    // Host memory at an unoccupied offset, or
+    // nullptr when absent or disabled by the board.
     AddressableDevice * machine_device(unsigned int mode, unsigned int offset);
     Memory * board_ram() const { return m_ram; }
     Memory * board_rom() const { return m_rom; }

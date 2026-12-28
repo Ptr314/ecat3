@@ -56,9 +56,9 @@ I8251::I8251(InterfaceManager *im, EmulatorConfigDevice *cd):
     init();
 }
 
-//Кто тактирует передатчик. Линия подведена - считать его такты системным
-//клоком нельзя: символ уходил бы за несколько машинных циклов вместо своих
-//восьми битовых интервалов
+//When an external line clocks the transmitter,
+//counting system clocks too would send a character
+//in a few machine cycles instead of eight bit periods.
 emulator::Result I8251::load_config(SystemData *sd)
 {
     m_low_byte = read_confg_value(cd, "low_byte", false, false);
@@ -76,8 +76,8 @@ emulator::Result I8251::wiring_complete()
 void I8251::reset(const bool cold)
 {
     AddressableDevice::reset(cold);
-    //Счетчики обмена обнуляются только сбросом машины: внутренний сброс
-    //микросхемы ПЗУ шлет перед каждой записью ленты, и по нему их терять нельзя
+    //Only a machine reset clears traffic counters. The ROM issues an internal
+    //chip reset before each tape write, which must preserve the counts.
     m_rx_count = m_tx_count = m_hunt_count = m_sync_count = 0;
     m_hunt_dropped = m_overruns = 0;
     init();
@@ -126,11 +126,11 @@ void I8251::init()
     i_rts.change(0);
 }
 
-//Сколько тактов передатчика уходит на символ. В синхронном режиме это его
-//разряды (плюс четность), в асинхронном к ним добавляются старт и стоп, и
-//каждый разряд идет baud_factor тактов. Раньше символ уходил за один такт,
-//то есть в восемь-одиннадцать раз быстрее живой микросхемы: запись на ленту
-//Юниора укладывалась в миллисекунды вместо секунд, и услышать ее было нечем
+//Synchronous transmission takes one clock per data or parity bit.
+//Asynchronous transmission adds start and stop bits and takes
+//baud_factor clocks per bit. Sending a whole character
+//in one clock ran 8 to 11 times too fast. A Юниор tape write
+//took milliseconds instead of seconds and was inaudible.
 void I8251::set_char_clocks()
 {
     unsigned int bits = char_length + (parity_enable?1u:0u);
@@ -271,8 +271,8 @@ unsigned int I8251::get_value(unsigned int address)
         // A0=1: Read status
         update_status();
         const uint8_t v = status;
-        //SYNDET снимается чтением статуса (паспорт микросхемы), иначе ПЗУ
-        //Юниора приняло бы одну засечку синхронизации за все последующие
+        //Reading status clears SYNDET per the data sheet. Otherwise the
+        //Юниор ROM would mistake the first sync for every subsequent one.
         status &= ~STATUS_SYNDET;
         if ((v & STATUS_SYNDET) != 0) i_syndet.change(0);
         return v;
@@ -304,10 +304,10 @@ void I8251::set_value(const unsigned address, const unsigned value, bool force)
                 parse_mode_word(value & 0xFF);
                 break;
             case STATE_SYNC_CHAR: {
-                //Индекс считается от того, сколько символов вообще ожидается:
-                //при одиночной синхронизации единственный символ - нулевой, а
-                //не первый. Раньше он ложился в sync_chars[1], и приемник искал
-                //в потоке совсем не тот байт
+                //Index from the total number of sync
+                //characters. Single sync uses slot zero.
+                //Storing it in sync_chars[1] made
+                //the receiver hunt for the wrong byte.
                 const unsigned int total = single_sync?1:2;
                 sync_chars[total - sync_chars_remaining] = value & 0xFF;
                 sync_chars_remaining--;
@@ -367,10 +367,10 @@ void I8251::interface_callback(MAYBE_UNUSED unsigned callback_id, const unsigned
     if (callback_id == CALLBACK_RXD) {
         // Data received on rxd interface
         if (rx_enable) {
-            // В синхронном режиме приемник сначала ищет синхросимвол и все, что
-            // до него, выбрасывает. Юниор на этом и держится: лента идет
-            // сплошным потоком, началом записи считается байт $E6, а ПЗУ ждет
-            // SYNDET, прежде чем брать данные (FBB3)
+            // In synchronous mode discard everything before
+            // sync. The Юниор tape runs continuously with
+            // $E6 marking the start of each record. The ROM
+            // waits for SYNDET before reading data (FBB3).
             if (sync_mode && hunt_mode) {
                 const uint8_t v = (uint8_t)(new_value & 0xFF);
                 if (v == sync_chars[0]) {
@@ -381,7 +381,7 @@ void I8251::interface_callback(MAYBE_UNUSED unsigned callback_id, const unsigned
                         m_sync_count++;
                         i_syndet.change(1);
                     } else {
-                        // Двойной синхросимвол: первый только что пришел
+                        // First byte of a double sync just arrived.
                         sync_second_seen = true;
                     }
                 } else
@@ -395,7 +395,7 @@ void I8251::interface_callback(MAYBE_UNUSED unsigned callback_id, const unsigned
                     sync_second_seen = false;
                 }
                 m_hunt_dropped++;
-                //Сам синхросимвол в буфер не попадает
+                //Keep the sync character out of the data buffer.
                 return;
             }
             if (rx_buffer_full) {

@@ -41,10 +41,10 @@ private:
     Interface i_nmi;
     Interface i_int;
     Interface i_m1;
-    //Полный адрес обращения к порту. У Z80 во время IN/OUT на старших
-    //разрядах адреса стоит B (или A для команд с непосредственным номером
-    //порта), и машины этим пользуются: Арго держит там номер столбца
-    //клавиатуры, а сам порт декодирует только младший байт
+    //Full I/O address. During IN/OUT the Z80 drives B
+    //on the upper address lines (A for an immediate port
+    //number). Арго uses these bits to select the keyboard
+    //column while decoding only the low byte for the port.
     Interface i_io_address;
 
 #ifndef EXTERNAL_Z80

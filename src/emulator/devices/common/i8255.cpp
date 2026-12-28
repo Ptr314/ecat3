@@ -135,10 +135,10 @@ void I8255::set_value(unsigned int address, unsigned int value, bool force)
             if (i_port_cl.get_mode() == MODE_R) interface_callback(PORT_CL, i_port_cl.value, registers[2] & 0xF);
             i_cl_output.change(is_input(value, INPUT_CL) ? 0 : 1);
         } else {
-            //Bitwise operations on C. Номер разряда - это только разряды 1-3
-            //слова, остальные по паспорту безразличны: без маски команда
-            //`MOV #177,@#177103` (проигрыватель Bad Apple на УК-НЦ) давала
-            //сдвиг на 63 разряда
+            //Bit set/reset on C. Only bits 1-3 select
+            //the bit per the data sheet. Without
+            //masking, MOV #177,@#177103 (Bad Apple
+            //player on УК-НЦ) shifted by 63 bits.
             unsigned int bn = (value >> 1) & 7;
             unsigned int bv = (value & 1) << bn;
             unsigned int bm = 1 << bn;

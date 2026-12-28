@@ -11,19 +11,19 @@
 #define KSM_ROWS        25
 #define KSM_CELL_W      10
 #define KSM_CELL_H      11
-#define KSM_RING        48          // строк в кольце видеопамяти
+#define KSM_RING        48          // rows in video RAM ring
 #define KSM_ROW_BYTES   128
-#define KSM_TEXT        0x2030      // начало кольца относительно C000
-#define KSM_STATUS      0x38B0      // служебная строка, F8B0
-#define KSM_CURSOR      0x2000      // курсорная плоскость на 8 КБ ниже
-#define KSM_BLANK_ROW   0x3830      // F830: строка над служебной (строки 4-6 ПЗУ D16)
-#define KSM_KGD_TOP     11          // линия растра КГД, с которой идёт текст
+#define KSM_TEXT        0x2030      // ring start relative to C000
+#define KSM_STATUS      0x38B0      // status row at F8B0
+#define KSM_CURSOR      0x2000      // cursor plane 8 KiB below
+#define KSM_BLANK_ROW   0x3830      // F830 above status row (D16 ROM rows 4-6)
+#define KSM_KGD_TOP     11          // first КГД scan line containing text
 
 KSMDisplay::KSMDisplay(InterfaceManager *im, EmulatorConfigDevice *cd):
       GenericDisplay(im, cd)
     , i_line(this, im, 8, "line", MODE_R)
 {
-    m_clocked = true;   // clock() отсчитывает кадры
+    m_clocked = true;   // clock() counts frames
     sx = KSM_COLUMNS * KSM_CELL_W;
     sy = KSM_ROWS * KSM_CELL_H;
 }
@@ -44,7 +44,7 @@ emulator::Result KSMDisplay::load_config(SystemData *sd)
             "{KSMDisplay|" + std::string(QT_TRANSLATE_NOOP("KSMDisplay", "Character generator device is expected")) + "} " + name);
     m_font.assign(2048, 0);
 
-    // Графический контроллер на том же мониторе
+    // Graphics controller sharing the monitor
     const std::string kgd = cd->get_parameter("kgd", false).value;
     if (!kgd.empty()) {
         m_kgd = dynamic_cast<DVKKGD*>(im->dm->get_device_by_name(kgd, false));
@@ -55,7 +55,7 @@ emulator::Result KSMDisplay::load_config(SystemData *sd)
         m_text_top = KSM_KGD_TOP;
     }
 
-    // Цвет люминофора, $RRGGBB
+    // Phosphor colour, $RRGGBB
     const unsigned int color = read_confg_value(cd, "color", false, (unsigned int)0x33FF66);
     m_palette[1][0] = (color >> 16) & 0xFF;
     m_palette[1][1] = (color >> 8) & 0xFF;
@@ -66,9 +66,9 @@ emulator::Result KSMDisplay::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Знакогенератор копируется: это ПЗУ, и отрисовке незачем ходить в чужое
-// устройство из своего потока. При сбросе, а не в load_config: ПЗУ,
-// объявленное после дисплея, к тому времени своего образа ещё не прочло
+// Copy the immutable font so rendering need not access another
+// device from its thread. Wait for reset because a ROM declared
+// after the display has no image yet during load_config.
 void KSMDisplay::reset(bool cold)
 {
     GenericDisplay::reset(cold);
@@ -104,7 +104,7 @@ void KSMDisplay::clock(unsigned int counter)
     }
 }
 
-// Строка знаков с линии растра top
+// Draw a character row from scan line top.
 void KSMDisplay::render_row(unsigned top, unsigned offset, bool blink)
 {
     const uint8_t * vram = m_vram->get_buffer();
@@ -127,7 +127,7 @@ void KSMDisplay::render_row(unsigned top, unsigned offset, bool blink)
     }
 }
 
-// Картинка КГД поверх текста: горящая точка КГД - две горящие точки растра
+// Overlay each lit КГД pixel as two lit raster pixels.
 void KSMDisplay::render_graphics()
 {
     for (unsigned y = 0; y < KGD_HEIGHT && y < sy; y++) {
@@ -147,8 +147,8 @@ void KSMDisplay::render_all(MAYBE_UNUSED bool force_render)
         if (text) {
             const bool blink = (m_frame % 10) > 4;
             const unsigned line = i_line.value & 0xFF;
-            // Над служебной строкой растра КГД - строка знаков из F830
-            // (прошивка держит там пробелы)
+            // Show the F830 row above the status row on the
+            // КГД raster. Firmware fills it with spaces.
             if (m_text_top >= KSM_CELL_H) render_row(m_text_top - KSM_CELL_H, KSM_BLANK_ROW, blink);
             render_row(m_text_top, KSM_STATUS, blink);
             for (unsigned r = 1; r < KSM_ROWS; r++)
@@ -181,10 +181,10 @@ bool KSMDisplay::get_field(const std::string &field, unsigned int from, unsigned
         out.values.push_back(field == "line" ? (i_line.value & 0xFF) : m_frame);
         return true;
     }
-    // Экран текстом - то, что сценарий сравнивает вместо снимка. Старший
-    // разряд кода отбрасывается, коды ниже 040 и 0177 показываются точкой:
-    // кириллица КОИ-7 - те же коды, что латиница, её от латиницы здесь не
-    // отличить
+    // Scripts can compare screen text instead of images.
+    // Drop the top bit and replace codes below 040
+    // and code 0177 with dots. КОИ-7 Cyrillic shares
+    // Latin codes and cannot be distinguished here.
     if (field == "text") {
         out.numeric = false;
         out.text.clear();

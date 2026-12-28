@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2023-2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Арго ФВ-6511: диспетчер памяти и пересылки ПДП
+// Description: Арго ФВ-6511 memory mapping and DMA transfers
 
 #include <cstring>
 
@@ -9,10 +9,10 @@
 #include "emulator/devices/common/i8257.h"
 #include "argo_memory.h"
 
-// Столько тактов ВТ57 тратит на байт: два цикла шины на пересылку, по четыре
-// такта каждый - как у Юниора, машины того же семейства. Процессор на это время
-// снят с шины, и эмулятору важно не столько точное число, сколько то, что время
-// идет: иначе пересылка 16 Кбайт обходилась бы машине в ноль
+// Estimate ВТ57 clocks per byte as on the related Юниор,
+// two bus cycles of four clocks each. The CPU releases
+// the bus for this interval. Even an approximate hold matters
+// since a 16 KiB transfer would otherwise take no time.
 #define ARGO_DMA_CYCLES_PER_BYTE 8
 
 ArgoMemory::ArgoMemory(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -26,8 +26,8 @@ ArgoMemory::ArgoMemory(InterfaceManager *im, EmulatorConfigDevice *cd):
     memset(&m_log, 0, sizeof(m_log));
 }
 
-// Список разрядов через запятую, младший первым. Разряды - не числа машины,
-// поэтому читаются десятичными независимо от radix
+// Comma-separated bit positions, least significant first.
+// These use decimal regardless of machine radix.
 emulator::Result ArgoMemory::read_bits(EmulatorConfigDevice *cd, const std::string &name,
                                        unsigned int *bits, unsigned int count)
 {
@@ -95,8 +95,8 @@ unsigned int ArgoMemory::config_index(unsigned int value) const
     return idx;
 }
 
-// Ячейку, в которую никто не писал, надо читать нулевым блоком: до первой
-// записи линия несет единицы, и маскировать их номером блока нельзя
+// An unwritten cell means block zero. Its initial all-ones
+// line value must not be masked into a block number.
 unsigned int ArgoMemory::block_of(const Interface &i) const
 {
     if (i.linked == 0) return 0;
@@ -104,8 +104,8 @@ unsigned int ArgoMemory::block_of(const Interface &i) const
     return (b < m_blocks)?b:0;
 }
 
-// Страничное отображение: два старших разряда адреса и три разряда значения
-// адресуют прошивку, в ответе - номер страницы и банки
+// Use the top two address bits and three
+// configuration bits to look up page and bank in the PROM.
 unsigned int ArgoMemory::translate(unsigned int address, unsigned int value) const
 {
     const unsigned int idx = ((address >> 14) & 0x03) | (config_index(value) << 2);
@@ -121,8 +121,8 @@ unsigned int ArgoMemory::translate(unsigned int address, unsigned int value) con
     return (bank << 16) | (page << 14) | (address & 0x3FFF);
 }
 
-// То же для процессора, но по заранее посчитанным страницам: это делается на
-// каждое обращение к памяти
+// Use precomputed pages for the same
+// translation on every CPU memory access.
 unsigned int ArgoMemory::translate_cpu(unsigned int address) const
 {
     if (!m_cpu_valid || m_cpu_value != i_cpu.value)
@@ -135,9 +135,9 @@ unsigned int ArgoMemory::translate_cpu(unsigned int address) const
     return m_cpu_pages[(address >> 14) & 3] | (address & 0x3FFF);
 }
 
-// Отображение канала ПДП: номер блока берет банку расширения целиком. Нулевой
-// номер - основная память, и это те же разряды значения, что дают нулевую
-// строку прошивки, так что канал получает ровно то отображение, что и $61
+// DMA selects an entire expansion bank.
+// Block zero selects main memory with the same
+// configuration bits as PROM row zero, so it matches $61.
 unsigned int ArgoMemory::translate_dma(unsigned int address, unsigned int block) const
 {
     if (block == 0) return translate(address, 0);
@@ -149,54 +149,54 @@ unsigned int ArgoMemory::get_value(unsigned int address)
     return Memory->get_value(translate_cpu(address));
 }
 
-// Отладочные чтения идут мимо кеша страниц, и это не мелочь: get_direct зовут
-// окно дампа, LOG mem.value и отладчик - то есть поток GUI, - а кеш
-// перестраивает поток эмуляции на каждой записи в регистр конфигурации (TCP/M
-// делает это на каждую пересылку квазидиска). Два потока, считающие в одни и
-// те же mutable поля, разъезжаются так: один прочитал старое значение, второй
-// пересчитал все четыре страницы и пометил кеш свежим, первый дописал в него
-// страницу по старому отображению. Процессор после этого молча ходит в чужую
-// банку до следующей смены конфигурации
+// Bypass the CPU page cache for get_direct (dump, LOG
+// mem.value and debugger). The emulation thread rebuilds
+// it on configuration changes, including every TCP/M RAM
+// disk transfer. Sharing mutable cache updates with a GUI
+// reader risks stale pages. A reader could fetch the old
+// configuration, let the CPU rebuild all four pages and mark
+// them current, then overwrite one with the old translation.
+// The CPU would silently use the wrong bank until the next switch.
 unsigned int ArgoMemory::get_direct(unsigned int address)
 {
     return Memory->get_direct(translate(address, i_cpu.value));
 }
 
-// Разряд 0 действующей ячейки - защита первых 16 Кбайт от записи, и включает
-// ее НОЛЬ. Полярность видна по самим значениям, которые пишут программы:
-// монитор и TCP/M ставят $61, а система обязана писать в TPA с $0100 - значит
-// единица разрешает; ZX.COM последним действием пишет $D8, и по $0000-$3FFF в
-// этот момент лежит копия ПЗУ Спектрума, которой полагается быть ПЗУ. Для того
-// разряд и нужен: без него первая же программа, записавшая что-нибудь по
-// младшим адресам - а на Спектруме так делают, - убила бы образ ПЗУ вместе с
-// собственной машиной.
+// Active configuration bit 0 protects the low 16 KiB
+// when clear. The monitor and TCP/M write $61 and must
+// be able to write the TPA starting at $0100, so
+// one enables writes. ZX.COM finishes by writing
+// $D8 with the Spectrum ROM copy at $0000-$3FFF.
+// That copy must behave as ROM. Spectrum software
+// sometimes writes to low addresses and would otherwise
+// destroy the ROM image and crash the machine.
 //
-// Проверяется адрес до отображения: на схеме это разряды A14 и A15, то есть
-// первая страница адресного пространства, куда бы прошивка ее ни отправила.
+// Test A14 and A15 before translation, as wired. Protection
+// follows the first logical page wherever the PROM maps it.
 //
-// Пересылки ПДП здесь не проверяются. Гасит ли этот разряд запись и им, со
-// схемы не выяснить, а увидеть разницу не на чем: во всех значениях, которые
-// программы кладут в ячейки каналов ($61, $63, $CB), он стоит.
+// Do not apply this check to DMA. The schematic leaves DMA
+// protection unclear and all observed channel values ($61, $63,
+// $CB) set the bit, so software cannot distinguish the cases.
 void ArgoMemory::set_value(unsigned int address, unsigned int value, bool force)
 {
-    //force - это внутренняя запись мимо шины (COMMAND mem.set, редактор дампа,
-    //загрузка образа), и защита шины ее не касается: иначе правка ПЗУ Спектрума
-    //из скрипта молча пропадала бы, не сказав почему
+    //Internal forced writes bypass bus protection (COMMAND
+    //mem.set, dump editor and image loader). Otherwise script
+    //edits to the Spectrum ROM would silently disappear.
     if (!force && (address & 0xC000) == 0 && (i_cpu.value & 1) == 0) return;
     Memory->set_value(translate_cpu(address), value);
 }
 
-// Пересылка парой каналов: у каждого своя ячейка регистрового файла, то есть
-// своя память. Что канал 0 читает, а канал 1 пишет, задано словами счета
-// ($8000 у нулевого, $4000 у первого, $FA52-$FA62), но МОНИТОР других сочетаний
-// не строит, и направление здесь взято таким же
+// Each channel uses its own register file cell and
+// mapping. Count words select channel 0 read ($8000)
+// and 1 write ($4000) at $FA52-$FA62. Model that fixed
+// direction since МОНИТОР sets up no other combination.
 void ArgoMemory::run_transfer()
 {
     const unsigned int addr0 = DMA->RgA[0] | (DMA->RgA[1] << 8);
     const unsigned int addr1 = DMA->RgA[2] | (DMA->RgA[3] << 8);
-    //Длина - по более короткому из двух каналов: конечный счет останавливает
-    //оба (TC STOP, разряд 6 режима), и первый досчитавший обрывает пересылку.
-    //МОНИТОР строит одинаковые, так что сегодня это ничего не меняет
+    //Stop at the shorter count. TC STOP (mode
+    //bit 6) ends the pair as soon as either channel
+    //finishes. МОНИТОР programs equal lengths.
     const unsigned int c0 = (DMA->RgC[0] | (DMA->RgC[1] << 8)) & 0x3FFF;
     const unsigned int c1 = (DMA->RgC[2] | (DMA->RgC[3] << 8)) & 0x3FFF;
     const unsigned int count = ((c0 < c1)?c0:c1) + 1;
@@ -211,27 +211,27 @@ void ArgoMemory::run_transfer()
         Memory->set_value(a1, Memory->get_value(a0));
     }
 
-    // Адреса каналов остаются на конце пересылки, счетчики перешли через ноль
-    // в $3FFF, сами
-    // каналы выключены по конечному счету: разряд 6 регистра режима (TC STOP),
-    // который МОНИТОР ставит словом $E3
+    // Commit both channels directly at burst end,
+    // avoiding per-byte register dispatch. Leave final
+    // addresses, counts wrapped to $3FFF and channels
+    // disabled per TC STOP (mode bit 6 in МОНИТОР's $E3).
     for (unsigned int ch = 0; ch < 2; ch++)
     {
         const unsigned int a = ((ch == 0)?addr0:addr1) + count;
         DMA->RgA[ch*2]     = (uint8_t)(a & 0xFF);
         DMA->RgA[ch*2 + 1] = (uint8_t)((a >> 8) & 0xFF);
-        //Счетчик на конечном счете переходит через ноль в $3FFF - так его
-        //кончает dma_next() у самого ВТ57, и одна микросхема должна кончать
-        //счет одинаково, чьей бы рукой пересылка ни была сделана
+        //Match ВТ57 dma_next() by wrapping
+        //terminal count through zero to $3FFF even
+        //when the board performs the transfer.
         DMA->RgC[ch*2]     = 0xFF;
         DMA->RgC[ch*2 + 1] = (uint8_t)((DMA->RgC[ch*2 + 1] & 0xC0) | 0x3F);
     }
     DMA->RgMode &= ~0x03;
     DMA->RgState |= 0x03;
 
-    //Журнал кольцевой: разбирают в нем ту пересылку, которая только что была,
-    //а не первые шестнадцать со сброса - после загрузки TCP/M с квазидиска их
-    //набирается на порядок больше
+    //Keep a ring of the latest transfers. Booting
+    //TCP/M from the RAM disk produces an order
+    //of magnitude more than the first sixteen.
     {
         LogEntry &e = m_log[m_log_count % ARGO_LOG_SIZE];
         m_log_count++;
@@ -249,8 +249,8 @@ void ArgoMemory::run_transfer()
 
 void ArgoMemory::clock(MAYBE_UNUSED unsigned int counter)
 {
-    // Включение каналов 0 и 1 вместе - это и есть запуск пересылки: иначе они
-    // на этой машине не используются, экран выдает канал 2
+    // Enabling channels 0 and 1 together starts a transfer.
+    // They have no other use here. Channel 2 feeds the display.
     if (DMA != nullptr && DMA->channel_enabled(0) && DMA->channel_enabled(1))
         run_transfer();
 }
@@ -295,7 +295,7 @@ bool ArgoMemory::get_field(const std::string &field, unsigned int from, unsigned
     if (field == "log")
     {
         out.numeric = true; out.width = 32;
-        //Кольцо отдается по порядку, от самой старой из сохранившихся
+        //Return ring entries oldest first.
         const unsigned int n = (m_log_count < ARGO_LOG_SIZE)?m_log_count:ARGO_LOG_SIZE;
         const unsigned int first = m_log_count - n;
         for (unsigned int i = 0; i < n; i++)
@@ -315,8 +315,8 @@ bool ArgoMemory::get_field(const std::string &field, unsigned int from, unsigned
     return AddressableDevice::get_field(field, from, to, out);
 }
 
-// Посчитанные страницы выведены из линии, а линии восстанавливаются без
-// оповещения - значит, считать их заново
+// Recompute pages from the restored line
+// because restoration sends no callback.
 void ArgoMemory::state_restored()
 {
     m_cpu_valid = false;

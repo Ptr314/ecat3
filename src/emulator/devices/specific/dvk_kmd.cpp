@@ -19,19 +19,19 @@
 #define CSR_HOST_WR     (CSR_IE | 077437)
 #define CSR_LOCAL_WR    (CSR_ERR | CSR_TR | CSR_DONE)
 
-// Адреса на устройстве (базы диапазонов в конфигурации)
+// Device offsets used as range bases in configuration
 #define BASE_HOST       0000000     // 172140-172143
 #define BASE_LOCAL      0000100     // 177100-177103
 #define BASE_MODE       0000110     // 177716
 #define BASE_DMA        0400000     // 40000-77777
 
-// Регистр режима платы (177716), по нетлисту: на SEL1 процессора платы
-// драйвер D18 (531АП2) выставляет AD12 - старший байт 020, пуск с 010000 - и
-// через двухпозиционный переключатель SA1 разряды AD0 и AD1. Прошивка 255
-// сравнивает младший байт с 3 (оба замкнуты - каждый самотест повторяется
-// 31 раз) и проверяет на ноль (тогда другие параметры привода в таблице:
-// 020200/020200/006060/030 вместо 014140/014140/001274/0120). MAME читает
-// 010001 - замкнут первый
+// Board mode register 177716 per netlist. On local
+// SEL1 driver D18 (531АП2) drives AD12 (high byte
+// 020, start at 010000) and SA1 selects AD0 and AD1.
+// Firmware 255 checks the low byte for 3 (both closed,
+// repeat each self-test 31 times) and zero (drive table
+// 020200/020200/006060/030 instead of 014140/014140/001274/0120).
+// MAME reads 010001 with the first switch closed.
 #define MODE_START      0010000
 
 DVKKMD::DVKKMD(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -45,7 +45,7 @@ DVKKMD::DVKKMD(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_init(this, im, 1, "init", MODE_R, CALLBACK_INIT)
     , i_local_init(this, im, 1, "local_init", MODE_W)
 {
-    m_clocked = true;   // снимает импульс INIT платы
+    m_clocked = true;   // release board INIT pulse
     can_read = true;
     can_write = true;
     addresable_size = 0500000;
@@ -56,7 +56,7 @@ emulator::Result DVKKMD::load_config(SystemData *sd)
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
 
-    // Память машины, с которой плата обменивается сама
+    // Host memory accessible from the controller
     const std::string mapper = read_confg_value(cd, "host_mapper", false, std::string("mapper"));
     m_host = dynamic_cast<MemoryMapper*>(im->dm->get_device_by_name(mapper, false));
     if (m_host == nullptr)
@@ -92,7 +92,7 @@ void DVKKMD::clock(MAYBE_UNUSED unsigned int counter)
 void DVKKMD::interface_callback(unsigned int callback_id, unsigned int new_value, MAYBE_UNUSED unsigned int old_value)
 {
     if (callback_id == CALLBACK_INIT) {
-        // INIT магистрали машины: сбросить регистры и подать прошивке IRQ2
+        // Host bus INIT resets registers and signals IRQ2 to firmware.
         if (new_value & 1) {
             m_cr = m_go = m_dr = 0;
             m_pending = false;
@@ -114,8 +114,8 @@ void DVKKMD::update_irq()
     m_irq.offer(VirqLine::chain(m_pending ? m_vector : 0, i_virq_in, i_vector_in));
 }
 
-// «Готово» от прошивки: появление при разрешённом прерывании - запрос,
-// снятие - отзыв запроса
+// Firmware raising done with interrupts enabled
+// requests an interrupt. Clearing done withdraws it.
 void DVKKMD::set_done(bool done)
 {
     const bool was = (m_cr & CSR_DONE) != 0;
@@ -123,11 +123,11 @@ void DVKKMD::set_done(bool done)
     if (!done && was) m_pending = false;
 }
 
-// Адрес в памяти машины для окна платы: разряды 0-13 - смещение в окне,
-// 14-21 - младший байт MYDR. Прошивка (подпрограмма 007550) сама сдвигает
-// туда разряды 14-15 адреса буфера и 16-21 из MYCSR и пишет этот байт в обе
-// половины MYDR - по одной на каждую ВП1-095. Разряды 16-21 доходят до шины
-// через перемычки S1-S6, у 16-разрядной машины их нет
+// Host address comprises window offset bits 0-13 and MYDR low
+// byte for bits 14-21. Firmware routine 007550 combines buffer
+// address bits 14-15 with MYCSR address bits 16-21 and duplicates
+// that byte into both halves of MYDR, one per ВП1-095. Jumpers S1-S6
+// connect bits 16-21 to the bus and are absent on 16-bit hosts.
 uint32_t DVKKMD::host_address(unsigned offset) const
 {
     return (((uint32_t)(m_dr & 0377) << 14) | (offset & 037776)) & m_address_mask;
@@ -151,7 +151,7 @@ unsigned int DVKKMD::get_value_word(unsigned int address)
 
 unsigned DVKKMD::get_direct(unsigned address)
 {
-    // Окно в память машины смотрится без счёта обращений
+    // Inspect the host window without counting accesses.
     unsigned w;
     if (address >= BASE_DMA) w = m_host->get_direct(host_address(address - BASE_DMA))
                                   | (m_host->get_direct(host_address(address - BASE_DMA) + 1) << 8);
@@ -179,8 +179,8 @@ void DVKKMD::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUS
     }
     switch (address & ~1u) {
     case BASE_HOST:
-        // Машина: снятое разрешение отзывает запрос; пуск запоминает команду
-        // и снимает «готово»
+        // Host disabling interrupts withdraws the
+        // request. Go latches command and clears done.
         if ((value & CSR_IE) == 0) m_pending = false;
         m_cr = (m_cr & ~CSR_HOST_WR) | (value & CSR_HOST_WR);
         if (value & CSR_GO) {
@@ -191,12 +191,12 @@ void DVKKMD::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUS
         update_irq();
         break;
     case BASE_HOST + 2:
-        // Машина: запись данных снимает запрос данных
+        // Host data write clears data request.
         m_dr = value;
         m_cr &= ~CSR_TR;
         break;
     case BASE_LOCAL:
-        // Прошивка: «готово», ошибка, запрос данных
+        // Firmware controls done, error and data request.
         set_done((value & CSR_DONE) != 0);
         m_cr = (m_cr & ~CSR_LOCAL_WR) | (value & CSR_LOCAL_WR);
         update_irq();
@@ -216,11 +216,11 @@ void DVKKMD::set_value(unsigned int address, unsigned int value, bool force)
         m_host->write(host_address(address - BASE_DMA) | (address & 1), value & 0xFF);
         return;
     }
-    // Байтовая запись в регистр - половина слова
+    // A register byte write affects half a word.
     const unsigned a = address & ~1u;
     const unsigned w = (a == BASE_HOST || a == BASE_LOCAL) ? m_cr : m_dr;
     const unsigned v = (address & 1) ? ((w & 0x00FF) | ((value & 0xFF) << 8)) : ((w & 0xFF00) | (value & 0xFF));
-    // Пуск только младшим байтом: старший байт MYCSR пуск не повторяет
+    // Only low-byte writes start commands. A MYCSR high-byte write must not repeat go.
     if ((address & 1) && a == BASE_HOST) {
         m_cr = (m_cr & ~(CSR_HOST_WR & 0xFF00)) | (v & CSR_HOST_WR & 0xFF00);
         return;

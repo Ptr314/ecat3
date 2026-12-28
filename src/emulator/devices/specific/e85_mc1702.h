@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Сопроцессор МС 1702 Электроники МС 0585: плата с К1810ВМ86 в позиции магистрали
+// Description: Электроника МС 0585 slot-mounted МС 1702 coprocessor with К1810ВМ86
 
 #pragma once
 
@@ -10,37 +10,37 @@
 #include "emulator/core.h"
 #include "emulator/devices/cpu/i8086.h"
 
-// Плата - отдельная машина на 8086 (ТО 3.098.002): 512 КБ ОЗУ, ПЗУ на FC000,
-// видеопамять 16 КБ на B8000. Устройств ввода-вывода у неё нет: цикл ввода-вывода
-// и запись в видеопамять обслуживает ЦП комплекса, а процессор платы его ждёт.
-// ОЗУ и ПЗУ - свои устройства; здесь регистры позиции, видеопамять и сам обмен.
+// Separate 8086 computer (ТО 3.098.002) with 512 KiB RAM, ROM
+// at FC000 and 16 KiB video RAM at B8000. It waits for the host
+// to handle I/O and video writes. RAM and ROM are separate devices.
+// This module handles slot registers, video RAM and transfers.
 //
-// Со стороны ЦП комплекса (ТО, таблица 2, смещения слов):
-//   0  чтение - байт тестового ПЗУ со счётчиком адреса; запись - NMI
-//   2  чтение - слово состояния; запись - сброс счётчика
-//   4  чтение - адрес цикла A0-A15; запись - RES, INTR и вектор
-//   6  чтение - данные цикла, завершает запись; запись - данные, завершает чтение
-//      (данные инвертированы в обе стороны: BA1M и EMUL.TSK)
+// Host CPU interface (ТО table 2, word offsets)
+// 0  Read test ROM byte through address counter, write triggers NMI.
+// 2  Read status word, write resets counter.
+// 4  Read cycle address A0-A15, write RES, INTR and vector.
+// 6  Read data to finish a write or supply data to finish a read.
+//    Data is inverted in both directions (BA1M and EMUL.TSK).
 //
-// Слово состояния (таблица 3): 0 ВНЕ, 1 нет сброса, 2 нет записи в видеопамять,
-// 3 нет ожидания, 4 есть INTR, 5 нет HALT, 6 нет записи, 7 нет чтения УВВ. Разряды
-// 7 и 6 выведены на магистраль как ЗОА и ЗОБ, поэтому линии здесь ~irqa и ~irqb.
+// Status (table 3) bits 0 ВНЕ, 1 no reset, 2 no video write,
+// 3 no wait, 4 INTR, 5 no HALT, 6 no write, 7 no I/O read.
+// Bits 7 and 6 reach the bus as ЗОА and ЗОБ (~irqa and ~irqb).
 //
-// Как держит процессор: запись защёлкивается сразу, а 8086 останавливается на границе
-// следующей команды, пока хост её не примет (I8086Gate::ready). Чтение ядро узнаёт до
-// выполнения команды: плата поднимает ЗОА, а команда идёт, когда данные пришли
-// (I8086Gate::input), а прерывание ждёт конца начатого IN. Для хоста это те же циклы.
-// Слово по нечётному порту - один цикл,
-// а не два, как на кристалле. Очередь записей нужна для слова в видеопамяти по
-// нечётному адресу: это два цикла одной команды.
+// Latch a write immediately and stall the 8086 at the next
+// instruction boundary until accepted (I8086Gate::ready).
+// Detect reads before execution and raise ЗОА. Execute IN when
+// data arrives (I8086Gate::input), deferring interrupts until
+// it finishes. The host sees equivalent cycles. Odd-port words
+// use one cycle despite hardware taking two. Odd video words
+// require two writes in one instruction, hence the queue.
 class E85Mc1702: public AddressableDevice, public I8086Gate, public WaitSource
 {
 public:
     enum { VRAM_SIZE = 16384, PORT_VRAM = 0x20000 };
 
 private:
-    Interface i_irqa;               // ЗОА, чтение УВВ
-    Interface i_irqb;               // ЗОБ, запись УВВ или видеопамяти
+    Interface i_irqa;               // ЗОА for I/O read
+    Interface i_irqb;               // ЗОБ for I/O or video write
     Interface i_init;
     Interface i_res;
     Interface i_intr;
@@ -51,7 +51,7 @@ private:
     i8086 * m_cpu = nullptr;
     AddressableDevice * m_test_rom = nullptr;
     std::vector<uint8_t> m_vram;
-    unsigned int m_intr_delay = 0;  // тактов 8086 между записью INTR и его приёмом
+    unsigned int m_intr_delay = 0;  // 8086 clocks from INTR write to acceptance
 
     struct Write { uint16_t address; uint16_t data; bool word; bool vram; };
     enum { QUEUE = 8 };
@@ -64,11 +64,11 @@ private:
     bool m_res = true;
     bool m_intr = false;
 
-    bool m_reading = false;         // ЗОА поднят: ждём данные от хоста
-    bool m_read_done = false;       // данные пришли, команда IN может идти
+    bool m_reading = false;         // ЗОА asserted, awaiting host data
+    bool m_read_done = false;       // data available for IN
     uint16_t m_read_data = 0;
-    uint16_t m_address = 0;         // адрес цикла, как его держат D22, D23
-    uint16_t m_data = 0;            // данные цикла
+    uint16_t m_address = 0;         // cycle address held by D22 and D23
+    uint16_t m_data = 0;            // cycle data
     bool m_word = false;
 
     unsigned int m_reads = 0;
@@ -77,8 +77,8 @@ private:
     unsigned int m_nmis = 0;
     unsigned int m_ints = 0;
 
-    // Отладка: кольцо обращений хоста - чтение или запись, регистр, значение, адрес
-    // цикла; тестовое ПЗУ и подряд одинаковые чтения состояния не пишутся
+    // Host trace records direction, register, value and cycle
+    // address. Omit test ROM and consecutive identical status reads.
     struct TraceEntry { uint16_t kind; uint16_t reg; uint16_t value; uint16_t address; };
     TraceEntry m_trace[1024] = {};
     unsigned int m_trace_next = 0;
@@ -113,7 +113,7 @@ public:
     uint16_t gate_in(uint16_t port, bool word) override;
     void gate_out(uint16_t port, uint16_t value, bool word) override;
 
-    // Такты ожидания ДОЗУ: wait у памяти платы. ПЗУ и видеопамять отвечают сразу
+    // ДОЗУ wait states via board RAM wait setting. ROM and video RAM reply immediately.
     unsigned int wait_states(unsigned int address, bool write, unsigned int offset) override;
 
     std::vector<DeviceFieldInfo> get_device_fields() override;

@@ -21,8 +21,8 @@ emulator::Result DVKPanel::load_config(SystemData *sd)
     emulator::Result res = ComputerDevice::load_config(sd);
     if (!res) return res;
 
-    // Времена - в миллисекундах; в конфигурации ДВК числа восьмеричные, так
-    // что пишутся с «_»
+    // Milliseconds. Prefix decimal values
+    // with _ in octal ДВК configurations.
     const uint64_t clock = (m_system_clock != 0) ? m_system_clock : 1000000;
     const unsigned int pg_ms = read_confg_value(cd, "power_good", false, (unsigned int)500);
     const unsigned int aip_ms = read_confg_value(cd, "aip_delay", false, (unsigned int)13);
@@ -36,7 +36,7 @@ emulator::Result DVKPanel::load_config(SystemData *sd)
     m_prt_half = (hz != 0) ? (unsigned int)(clock / (2 * hz)) : 1;
     if (m_prt_half == 0) m_prt_half = 1;
 
-    // Положение тумблеров при включении; потом их переключают на панели
+    // Initial switch positions. The panel controls them thereafter.
     m_halt = read_confg_value(cd, "halt", false, false);
     m_prt = read_confg_value(cd, "prt", false, false);
     m_halt_icon = str_trim(cd->get_parameter("halt_icon", false).value);
@@ -45,7 +45,7 @@ emulator::Result DVKPanel::load_config(SystemData *sd)
     i_prt.change(0);
     m_prt_ticks = 0;
 
-    // До пуска машина выключена: обе аварии стоят
+    // Before power-up both faults are asserted.
     i_aip.change(0);
     i_asp.change(0);
     m_phase = PH_WAIT_PG;
@@ -60,7 +60,7 @@ void DVKPanel::set_phase(unsigned int phase)
     update_prt();
 }
 
-// ПРТ идёт, пока машина включена (и при нажатом «Сбросе») и включён тумблер
+// ПРТ runs while powered with the switch on, even during reset.
 void DVKPanel::update_prt()
 {
     const bool run = m_prt && (m_phase == PH_ON || m_phase == PH_RESET);
@@ -68,8 +68,8 @@ void DVKPanel::update_prt()
     if (!run) m_prt_ticks = 0;
 }
 
-// Холодный пуск - это включение питания: последовательность заново. Тёплый
-// сброс машины пульта не касается
+// Cold start repeats power sequencing.
+// Warm reset leaves the panel alone.
 void DVKPanel::reset(bool cold)
 {
     if (!cold) return;
@@ -106,7 +106,7 @@ void DVKPanel::clock(unsigned int counter)
         }
         break;
     case PH_RESET:
-        // Кнопка «Сброс» отпущена: АИП снова в норме, АСП так и не падала
+        // Releasing «Сброс» restores АИП. АСП stayed high.
         if (m_ticks >= m_reset_ticks) {
             i_aip.change(1);
             set_phase(PH_ON);
@@ -142,7 +142,7 @@ DeviceOptions DVKPanel::get_device_options()
     };
 }
 
-// На потоке эмуляции (окно зовёт через invoke): линии можно вести сразу
+// The window uses invoke(), so this runs on the emulation thread and can drive lines immediately.
 void DVKPanel::set_device_option(unsigned option_id, unsigned value_id)
 {
     if (option_id == OPTION_HALT) {
@@ -210,7 +210,7 @@ emulator::Result DVKPanel::load_state(const StateReader &r)
 {
     emulator::Result res = ComputerDevice::load_state(r);
     if (!res) return res;
-    // Снимок без пульта или старый - машина уже работает
+    // Legacy or panel-less snapshot, machine already running
     m_phase = PH_ON;
     m_ticks = 0;
     r.u("phase", m_phase);

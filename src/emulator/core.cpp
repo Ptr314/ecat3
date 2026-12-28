@@ -99,11 +99,11 @@ void Interface::set_mode(unsigned int new_mode)
 {
     unsigned int prev_mode = mode;
     mode = new_mode;
-    //Если интерфейс переключился с вывода на ввод, нужно правильно
-    //установить его значение, если оно контролируется другим интерфейсом.
-    //Поэтому просматриваем все соединенные интерфейсы, и если один из них
-    //находится в режиме вывода, то имитируем установку его значения,
-    //чтобы правильно выставились значения на текущем интерфейсе
+    //When an output switches to input another interface
+    //may already be driving the line. Check all
+    //connections and replay the levels of active outputs
+    //so that the new input sees the correct value
+    //even if the external signals have not changed.
     if (new_mode == MODE_R) value = with_ties(value);
     if (new_mode == MODE_R && prev_mode == MODE_W)
     {
@@ -1586,9 +1586,9 @@ emulator::Result ROM::load_config(SystemData *sd)
     m_partial = read_confg_value(cd, "partial", false, false);
     m_image_length = 0;
 
-    // Сменные микросхемы гнезда: image_1, image_2, ... - список, из которого
-    // выбирают в редакторе конфигурации; выбранная пишется в image. Без него
-    // стоит первая
+    // The configuration editor offers image_1, image_2, ...
+    // as interchangeable chips for this socket. The
+    // choice goes in image, defaulting to the first entry.
     if (image.empty()) image = str_trim(cd->get_parameter("image_1", false).value);
     m_image = str_trim(image);
 

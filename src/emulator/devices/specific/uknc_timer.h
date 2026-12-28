@@ -8,10 +8,10 @@
 #include "emulator/core.h"
 #include "emulator/devices/common/virq_line.h"
 
-// Сколько последних значений счётчика таймер держит для динамика. Команда
-// периферийного процессора - это десяток-другой тактов, шаг счёта - 12
-// такта, так что в одну команду укладывается пара шагов; тридцати двух хватает
-// и на самую длинную команду, и на догон после остановки
+// Keep recent counter values for the speaker. Peripheral
+// instructions typically take ten to twenty clocks, so two
+// 12-clock steps can fall within one instruction. A 32-entry
+// history covers long instructions and catch-up after stops.
 #define UKNC_TIMER_STEP_LOG 32
 
 // The programmable timer of the УК-НЦ, registers 177710-177714 on the
@@ -20,110 +20,110 @@
 // vector 304, and reloads itself from the buffer register - there is no
 // one-shot mode, it is always cyclic.
 //
-// «2 мкс» номинальные: шаг - 12 тактов ПП (6,25 МГц), 1,92 мкс. Тест
-// таймера Titus (TSTMR v0.1d) на машине с 1515ХМ1-031 насчитывает 2600
-// шагов по «8 мкс» за кадр 19,968 мс и минимальный период 1,920 мкс. Ноль
-// счётчик держит целый шаг и с него переходит сразу в N - 1 (уставка 99:
-// ... 1, 0, 98, 97 ...), так что период остаётся N шагов. При уставке 1
-// N - 1 - снова ноль, и готовность встаёт каждый шаг.
+// The nominal 2 us step takes 12 ПП clocks at 6.25 MHz
+// (1.92 us). Titus's TSTMR v0.1d measured 2600 nominal
+// 8 us steps per 19.968 ms frame and a 1.920 us minimum
+// on 1515ХМ1-031. Hold zero for a full step then go to N
+// - 1 (reload 99 gives ... 1, 0, 98, 97 ...). The period
+// stays N steps. Reload 1 produces zero ready every step.
 //
-//   177710  состояние    чтение и запись, байт
-//   177712  буферный     только запись, 12 разрядов (уставка)
-//   177714  текущее      только чтение, 12 разрядов
+//   177710  Status    read/write byte
+//   177712  Buffer    write-only 12-bit reload value
+//   177714  Current   read-only 12-bit value
 //
 // Register 177710:
 //
-//   разряд 0    пуск (1) или останов (0). Переход 0->1 загружает счётчик
-//               из буферного регистра
-//   разряды 1-2 период счёта: 2, 4, 8 или 16 мкс
-//   разряд 3    ошибка переполнения: счётчик обнулился, когда разряд 7 ещё
-//               не был снят. Только чтение, снимается чтением 177710
-//   разряд 4    разрешение прерывания по внешнему событию, вектор 310
-//   разряд 5    готовность внешнего события. Только чтение, снимается
-//               чтением 177714. Пока он взведён, счёт стоит
-//   разряд 6    разрешение прерывания при обнулении счётчика, вектор 304
-//   разряд 7    готовность при обнулении счётчика. Только чтение,
-//               снимается чтением 177714
+//   bit 0     Run (1) or stop (0). A rising edge loads the counter
+//             from the buffer register.
+//   bits 1-2  Nominal period of 2, 4, 8 or 16 us.
+//   bit 3     Overflow if zero recurs with bit 7 still set.
+//             Read-only, cleared by reading 177710.
+//   bit 4     External event interrupt enable, vector 310.
+//   bit 5     External event ready. Read-only, cleared by reading 177714.
+//             The visible value freezes while the counter continues.
+//   bit 6     Zero interrupt enable, vector 304.
+//   bit 7     Zero ready. Read-only,
+//             cleared by reading 177714.
 //
-// Прототипная документация машины говорит про разряд 0 обратное - «ЛОГ.0 -
-// ПУСК, ЛОГ.1 - СТОП», - но ПЗУ самой машины пишет `CLR @#177710` с
-// комментарием «Остановить программируемый таймер» и `MOV #101,@#177710` с
-// комментарием «Пуск таймера», так что единица здесь пускает.
+// The prototype manual reverses bit 0 (low starts,
+// high stops). The machine ROM identifies CLR
+// @#177710 as stopping the programmable timer and MOV
+// #101,@#177710 as starting it. Follow the ROM.
 class UKNCTimer: public AddressableDevice
 {
 private:
     unsigned int m_flags = 0;           // 177710
-    unsigned int m_reload = 0;          // 177712, 12 разрядов
-    unsigned int m_counter = 0;         // сам счётчик, 12 разрядов
-    // Регистр текущего значения 177714 - не счётчик, а его копия. Пока взведена
-    // готовность обнуления или события, она заморожена на том, что было в
-    // момент первой из них, и чтение отдаёт её; иначе читается счётчик
+    unsigned int m_reload = 0;          // 177712, 12 bits
+    unsigned int m_counter = 0;         // 12-bit internal counter
+    // 177714 holds a copy of the count at the first pending
+    // zero or event. Read that frozen value while either
+    // flag is set, otherwise read the running counter.
     unsigned int m_latch = 0;
-    // Событие пришло: на следующем шаге счётчик грузится из буфера
+    // An event schedules reload from the buffer on the next step.
     bool m_event_load = false;
 
-    unsigned int m_divider = 0;         // предделитель внутри выбранного периода
-    unsigned int m_acc = 0;             // такты, накопленные до следующего шага
-    unsigned int m_base_cycles = 12;    // базовый шаг в тактах своего домена
-    unsigned int m_period_us = 2;       // тот же шаг номинально, мкс (поле period)
+    unsigned int m_divider = 0;         // prescaler within selected period
+    unsigned int m_acc = 0;             // clocks accumulated towards next step
+    unsigned int m_base_cycles = 12;    // base step in domain clocks
+    unsigned int m_period_us = 2;       // nominal microseconds per base step (period field)
 
-    unsigned int m_zeroes = 0;          // сколько раз счётчик обнулялся
+    unsigned int m_zeroes = 0;          // zero crossings
 
-    // Векторы прерываний
+    // Interrupt vectors
     unsigned int m_vector_zero = 0304;
     unsigned int m_vector_event = 0310;
 
-    // Запрос прерывания процессору. Линия активна нулём, как всё на
-    // магистрали 1801. Вход virq_in даёт цепочку приоритетов: если у таймера
-    // своего запроса нет, он пропускает чужой дальше, и на один вход
-    // процессора можно навесить несколько источников
+    // Active-low interrupt request to the CPU as
+    // on the 1801 bus. Pass downstream requests from
+    // virq_in when the timer has none of its own
+    // so multiple sources can share a CPU input.
     Interface i_virq;
     Interface i_vector;
     Interface i_virq_in;
     Interface i_vector_in;
     VirqLine m_irq;
 
-    // Внешнее событие: перепад на этой линии взводит разряд 5. У машины это
-    // вход магнитофона, и перепады проходят только при единице на
-    // event_enable (разряд 2 регистра 177716); неподключённый вход открыт.
-    // Счётчик не останавливается, а перезагружается из буфера и считает
-    // дальше; регистр 177714 хранит его значение в момент перепада - обработчик
-    // ПЗУ читает оттуда длительность полупериода, от перепада до перепада
+    // An edge sets bit 5. The tape input on this
+    // machine requires event_enable high (177716 bit 2).
+    // An open enable permits events. The counter
+    // reloads and continues while 177714 holds the edge
+    // sample. ROM uses the latched count to measure
+    // the half-period between tape transitions.
     Interface i_event;
     Interface i_event_enable;
-    unsigned int m_events = 0;          // сколько событий принято
+    unsigned int m_events = 0;          // accepted event count
 
-    void base_tick();                   // один шаг базовой частоты
+    void base_tick();                   // one base clock step
     void update_irq();
 
-    // След последних значений счётчика, кольцом. Динамик снимает сетку частот
-    // с этого же счётчика, а тактуется раз в команду - на порядок реже, чем
-    // счётчик шагает. Посмотреть, где счётчик стоит сейчас, ему мало: пауза в
-    // мелодии УК-НЦ - это 55 кГц, и между двумя взглядами она успевает
-    // повториться дважды. Поэтому он спрашивает не точку, а пройденный путь
+    // Recent counter values in a ring. The speaker uses
+    // these taps but runs only once per instruction.
+    // A 55 kHz rest waveform can cycle more than once
+    // between observations. Supply all intervening steps
+    // to preserve the waveform without per-step device calls.
     unsigned int m_step_log[UKNC_TIMER_STEP_LOG];
-    uint64_t m_steps = 0;               // сколько шагов сделано с пуска машины
+    uint64_t m_steps = 0;               // steps since machine startup
     void log_step() { m_step_log[m_steps % UKNC_TIMER_STEP_LOG] = m_counter; m_steps++; }
 
 public:
     UKNCTimer(InterfaceManager *im, EmulatorConfigDevice *cd);
 
-    // Текущее значение счётчика. Отводы этого же счётчика идут на динамик:
-    // разряды 8-12 регистра 177716 выбирают, какой из них пропустить, так что
-    // уставка таймера задаёт и высоту тона. См. UKNCSound
+    // Current count. Bits 8-12 of 177716 select
+    // speaker taps on this counter, so the reload
+    // value determines pitch too. See UKNCSound.
     unsigned int counter() const { return m_counter; }
 
-    // Пройденный путь: steps() монотонно растёт с каждым шагом счёта, а
-    // step_value(0) - значение после последнего шага, step_value(1) - перед
-    // ним и так далее, не глубже UKNC_TIMER_STEP_LOG
+    // steps() advances monotonically per count step.
+    // step_value(0) returns the latest result and step_value(1)
+    // its predecessor, up to UKNC_TIMER_STEP_LOG entries.
     uint64_t steps() const { return m_steps; }
     unsigned int step_value(unsigned int back) const
         { return m_step_log[(m_steps - 1 - back) % UKNC_TIMER_STEP_LOG]; }
 
-    // Сколько тактов занимает один шаг счёта и сколько их прошло с последнего
-    // шага. С этим динамик считает уровень точно по времени, а не по числу
-    // шагов: шаг - 12 тактов, команда - десяток-другой, и граница команды
-    // почти никогда не совпадает с границей шага
+    // Clocks per step and elapsed clocks within
+    // the step. The speaker weights levels
+    // by duration. A 12-clock step rarely aligns
+    // with an instruction of ten to twenty clocks.
     double counter_step_cycles() const;
     double counter_phase_cycles() const;
 

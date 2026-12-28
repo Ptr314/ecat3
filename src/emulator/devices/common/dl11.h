@@ -13,31 +13,31 @@
 #include "emulator/devices/common/virq_line.h"
 
 // A serial line of the PDP-11 kind: four registers, a receiver and a
-// transmitter, each with its ready flag, interrupt enable and vector. У УК-НЦ
-// это стык С2, 176570-176576, векторы 370 и 374.
+// transmitter, each with its ready flag, interrupt enable and vector.
+// The УК-НЦ С2 interface uses 176570-176576 and vectors 370 and 374.
 //
-//   +0  RCSR  разряд 7 - принят байт, 6 - разрешение прерывания,
-//             12 - переполнение; программа пишет только разряд 6
-//   +2  RBUF  принятый байт; чтение снимает разряды 7 и 12 RCSR
-//   +4  XCSR  разряд 7 - передатчик свободен, 6 - разрешение прерывания,
-//             2 - петля (переданное возвращается в приёмник), 0 - обрыв
-//   +6  XBUF  запись - байт на передачу, снимает разряд 7 XCSR
+//   +0  RCSR  Bit 7 received, 6 interrupt enable, 12 overrun.
+//             Only bit 6 is normally writable.
+//   +2  RBUF  Received byte. Reading clears RCSR bits 7 and 12.
+//   +4  XCSR  Bit 7 transmitter ready, 6 interrupt enable,
+//             2 loopback to receiver, 0 break.
+//   +6  XBUF  Writing queues a byte and clears XCSR bit 7.
 //
-// Байт идёт по линии время десяти посылок (8N1) на скорости baud. Линия
-// выходит на последовательный порт хоста (параметр port или команда connect),
-// и туда же можно подать байты командами send и sendfile - так сценарий
-// играет роль машины на другом конце. Третий вариант - ~txd/~rxd: байтовая
-// линия к другому устройству машины, например к 8251 терминала КСМ.
+// Each byte takes ten bit periods (8N1) at baud. Connect
+// a host serial port via the port parameter or connect command.
+// A script can act as the remote end with send and sendfile.
+// Alternatively connect ~txd/~rxd to another emulated
+// device such as the КСМ terminal's 8251 for byte transfers.
 //
-// Сетевой адаптер УК-НЦ (СА, 176560-176566, векторы 360 и 364) - такой же
-// порт, но в старших разрядах всех его регистров виден номер станции: разряды
-// 8-11 и 13-14, разряд 12 пропущен, он занят переполнением (параметр station).
-// И программа пишет в его RCSR ещё разряд 2 (параметр rcsr_mask).
+// The УК-НЦ network adapter (СА, 176560-176566, vectors
+// 360 and 364) also exposes station in bits 8-11
+// and 13-14 of every register, skipping overrun
+// bit 12. RCSR bit 2 is writable too (rcsr_mask).
 //
-// Запрос прерывания однократный: он встаёт, когда готовность появляется при
-// разрешённом прерывании (или прерывание разрешают при готовности), и
-// снимается, когда процессор его взял (~iako) или условие пропало. Иначе
-// свободный передатчик предлагал бы прерывание бесконечно.
+// Request once when ready rises with interrupts enabled
+// or interrupts become enabled while ready. Clear on CPU
+// acknowledgement (~iako) or loss of the condition.
+// Otherwise an idle transmitter would interrupt indefinitely.
 class DL11: public AddressableDevice, public ByteTap
 {
 private:
@@ -47,46 +47,46 @@ private:
     Interface i_vector_in;
     VirqLine m_irq;
     Interface i_iako;
-    Interface i_init;                   // INIT магистрали (команда RESET)
-    // Линия к устройству эмулятора на другом конце (терминал КСМ): байт
-    // целиком, как у i8251, в конце его времени символа. Приёмник берёт его
-    // сразу, при занятом - переполнение
+    Interface i_init;                   // Bus INIT (RESET instruction)
+    // Link to another emulated device (КСМ terminal). As with
+    // i8251 a complete byte arrives at the end of its character
+    // time. Accept immediately or signal overrun if busy.
     Interface i_txd;
     Interface i_rxd;
-    // Квитирование ВП1-065, когда два канала связаны на одной плате (КЦГД:
-    // D9 и D10, выводы 29 и 31 накрест): готовность приёмника одного -
-    // разрешение передачи другого. Передатчик не начинает символ, пока
-    // приёмник на том конце не забрал прошлый, и байты не теряются, как бы
-    // долго программа там ни была занята
+    // ВП1-065 handshake between channels on one board
+    // (КЦГД D9/D10 with pins 29 and 31 crossed). Each
+    // receiver enables the opposite transmitter. The next
+    // character waits until software consumes the previous
+    // one, preventing loss even if software remains busy.
     Interface i_rx_free;
     Interface i_cts;
 
     unsigned int m_rcsr = 0;
     unsigned int m_rbuf = 0;
-    unsigned int m_xcsr = 0200;         // передатчик свободен и до первого сброса
+    unsigned int m_xcsr = 0200;         // transmitter ready even before first reset
     unsigned int m_xbuf = 0;
 
-    unsigned int m_rcsr_mask = 0100;    // разряды RCSR, которые пишет программа
-    unsigned int m_xbuf_read = 0;       // что читается из XBUF
-    bool m_plug = false;                // заглушка на разъёме: выход замкнут на вход
-    int m_station = -1;                 // номер станции СА, -1 - его нет
-    unsigned int m_station_bits = 0;    // он же в разрядах регистров
+    unsigned int m_rcsr_mask = 0100;    // writable RCSR bits
+    unsigned int m_xbuf_read = 0;       // XBUF readback
+    bool m_plug = false;                // loopback plug connects output to input
+    int m_station = -1;                 // СА station number, -1 if absent
+    unsigned int m_station_bits = 0;    // station in register bit positions
 
     unsigned int m_rx_vector = 060;
     unsigned int m_tx_vector = 064;
     bool m_rx_pending = false;
     bool m_tx_pending = false;
 
-    // Время символа в тактах домена и отсчёты до конца передачи и до
-    // следующей попытки приёма
+    // Character duration in domain clocks and countdowns
+    // to transmission completion and the next receive poll
     unsigned int m_baud = 9600;
     uint64_t m_char_ticks = 0;
     bool m_tx_busy = false;
-    bool m_tx_hold = false;             // символ ждёт разрешения на ~cts
+    bool m_tx_hold = false;             // character waiting for ~cts
     int64_t m_tx_left = 0;
     int64_t m_rx_left = 0;
 
-    SerialLine m_line;                  // порт хоста и поданное сценарием
+    SerialLine m_line;                  // host port and script input
 
     unsigned int m_sent = 0;
     unsigned int m_received = 0;

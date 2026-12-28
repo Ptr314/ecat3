@@ -9,27 +9,27 @@
 
 class DVKKGD;
 
-// Изображение контроллера символьного монитора ДВК. Сам КСМ - отдельная
-// машина на КР580ВМ80А со своим ПЗУ, она живёт в конфигурации; здесь только
-// развёртка его видеопамяти (16 КБ, C000-FFFF его процессора).
+// ДВК character terminal display. The configuration models КСМ as
+// a separate КР580ВМ80А computer with its own ROM. Scan its passive
+// 16 KiB video RAM (C000-FFFF) directly to avoid per-cell bus dispatch.
 //
-// Растр 800 x 275: 25 строк по 11 линий, знакоместо 10 x 11, знак 7 x 8 из
-// знакогенератора (ksm_03). Верхняя строка - служебная, её 80 знаков лежат
-// с F8B0. Остальные 24 - кольцо из 48 строк по 128 байт с E030, первую из
-// них выбирает порт A ВВ55 (~line). Три нижние линии знакоместа берут знак
-// из той же позиции на 8 КБ ниже - там курсор, он мигает; управляющие коды
-// (меньше 040) показываются мигающими. Так это разобрано в MAME (dvk_ksm.cpp).
+// The 800 x 275 raster has 25 rows of 11 lines, 10 x 11 cells
+// and 7 x 8 glyphs (ksm_03). The top status row holds 80 characters
+// at F8B0. Port A of ВВ55 (~line) selects the first of 24 rows
+// in a 48-row ring at E030 with 128 bytes per row. The bottom
+// three lines of each cell use the blinking cursor plane 8 KiB
+// below. Control codes below 040 blink too (MAME dvk_ksm.cpp).
 //
-// Кадр рисуется целиком потоком отрисовки, 50 раз в секунду времени машины.
+// The render thread draws whole frames at 50 Hz of machine time.
 //
-// К тому же монитору подключается графический контроллер КГД (параметр kgd):
-// его картинка 400 x 286 с удвоенными точками ложится поверх текста. Своей
-// развёртки у КГД нет (схема ПБА4.135.998, XP2): кадр и строки он берёт от
-// КСМ и по кадровому синхроимпульсу начинает видеопамять с нуля. Кадр КСМ -
-// 28 строк знаков (строки 4-31 его ПЗУ D16): две на гашение и кадровый
-// импульс, строка из F830 (пробелы), служебная и 24 строки текста. Видимые 26
-// строк - это и есть 286 линий КГД, поэтому текст стоит на 11 линий ниже края
-// картинки, а над служебной строкой рисуется строка из F830.
+// An optional КГД (kgd) overlays 400 x 286 graphics with
+// doubled pixels. It takes frame and line sync from КСМ
+// (schematic ПБА4.135.998, XP2) and restarts video fetch
+// at zero on frame sync. КСМ has 28 character rows per
+// frame (D16 ROM rows 4-31). Two provide blanking and
+// frame sync, then F830 spaces, status and 24 text rows.
+// The 26 visible rows span 286 КГД lines. Text therefore
+// starts 11 lines down with F830 above the status row.
 class KSMDisplay: public GenericDisplay
 {
 private:
@@ -38,12 +38,12 @@ private:
     Memory * m_vram = nullptr;
     Memory * m_font_rom = nullptr;
     DVKKGD * m_kgd = nullptr;
-    unsigned int m_text_top = 0;        // первая линия текста в растре
+    unsigned int m_text_top = 0;        // first text scan line
     std::vector<uint8_t> m_font;
     uint32_t m_colors[2] = {0, 0};
     uint8_t m_palette[2][3] = {{0, 0, 0}, {0, 255, 0}};
 
-    unsigned int m_frame_ticks = 0;     // тактов на кадр
+    unsigned int m_frame_ticks = 0;     // clocks per frame
     unsigned int m_ticks = 0;
     unsigned int m_frame = 0;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Контроллер НГМД Электроники МС 0585: обвязка 8751 «Кочан» и КР1818ВГ93
+// Description: Электроника МС 0585 floppy interface for 8751 «Кочан» and КР1818ВГ93
 
 #pragma once
 
@@ -9,45 +9,45 @@
 
 class WD1793;
 
-// Всё, что делает контроллер, делает прошивка на i8051; устройство - то, чем она
-// связана с машиной (разбор Alex_K, КОЧАН_ОЗУ_ПОРТЫ.TXT, и ТО4). Плата держит
-// регистры обмена, буфер сектора 512 байт со счётчиком и триггер магистрали.
+// i8051 firmware operates the controller. Model its host
+// interface, transfer registers, 512-byte sector buffer with
+// counter and bus latch (Alex_K, КОЧАН_ОЗУ_ПОРТЫ.TXT and ТО4).
 //
-// Со стороны ЦП (диапазон без базы): X00-X16 - регистры, по записи и по чтению
-// разные (восемь и восемь), X20 РЗЧ - буфер, X22 РНА - сброс адреса буфера,
-// X24 РСТ - запуск: отдаёт магистраль контроллеру, X26 РЗ - запись в буфер.
+// CPU side, no base offset. X00-X16 select eight read and eight
+// write registers. X20 РЗЧ accesses the buffer, X22 РНА resets its
+// pointer, X24 РСТ starts by granting the bus, X26 РЗ writes data.
 //
-// Со стороны 8051 (порты mapper'а платы, база 1000, младший байт адреса, старшие
-// разряды MOVX на плате никуда не идут): 00-0E - те же регистры, P1.3 выбирает набор,
-// 10 - буфер, 12 - сброс адреса, 14 - вернуть магистраль ЦП, 16 - запись в буфер,
-// 18-1E - регистры ВГ93.
+// 8051 mapper ports at base 1000 decode only the low MOVX
+// byte. Ports 00-0E access the same registers with bank
+// selected by P1.3, 10 buffer, 12 pointer reset, 14 return
+// bus to CPU, 16 buffer write, 18-1E ВГ93 registers.
 //
-// Выводы 8051: P1.0 - сторона (1 - низ), P1.1-2 - накопитель (инверсно), P1.3 -
-// набор регистров, P1.4 - INTB, P1.5 - INTA (0 - запрос); P2.0 - мотор, P2.1 - запрет
-// выбора, P2.4 - INTRQ, P2.5 - DRQ, P2.6 - магистраль у контроллера, P2.7 - готовность.
+// 8051 pins P1.0 side (1 lower), P1.1-2 inverted drive, P1.3 register
+// bank, P1.4 INTB and P1.5 INTA (active low). P2.0 motor, P2.1 inhibit
+// select, P2.4 INTRQ, P2.5 DRQ, P2.6 controller owns bus, P2.7 ready.
 class E85Kngmd: public AddressableDevice
 {
 private:
     Interface i_p1;
     Interface i_p2;
-    Interface i_pins;           // ко входу P2 процессора
+    Interface i_pins;           // to processor P2 input
     Interface i_drq;
     Interface i_intrq;
     Interface i_init;
-    Interface i_reset;          // начальная установка: RST процессора и MR ВГ93
+    Interface i_reset;          // initialize via CPU RST and ВГ93 MR
     Interface i_select;
     Interface i_side;
     Interface i_motor;
-    Interface i_irqa;           // операция завершена
-    Interface i_irqb;           // сменилось состояние накопителей
+    Interface i_irqa;           // operation complete
+    Interface i_irqb;           // drive status changed
 
     WD1793 * m_fdc = nullptr;
 
-    uint8_t m_write[8] = {};    // регистры записи ЦП
-    uint8_t m_read[8] = {};     // регистры чтения ЦП
+    uint8_t m_write[8] = {};    // CPU write registers
+    uint8_t m_read[8] = {};     // CPU read registers
     uint8_t m_buffer[512];
     unsigned int m_pointer = 0;
-    bool m_busy = false;        // магистраль у контроллера
+    bool m_busy = false;        // controller owns bus
     unsigned int m_ready_wait = 0;
 
     unsigned int m_commands = 0;

@@ -128,7 +128,7 @@ emulator::Result i8080::load_config(SystemData *sd)
 {
     emulator::Result res = CPU::load_config(sd);
     if (!res) return res;
-    //CALL без адреса ушёл бы на FFFF молча
+    //CALL without an address would silently branch to FFFF.
     if (m_int_opcode == 0xCD && i_int_address.linked == 0)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{CPU|" + std::string(QT_TRANSLATE_NOOP("CPU", "int_opcode = $CD needs ~int_address")) + "} " + name);

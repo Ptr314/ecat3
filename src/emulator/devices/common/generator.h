@@ -12,14 +12,14 @@ class Generator:public ComputerDevice
 private:
     Interface i_out;
     Interface i_enable;
-    //Вход запуска. Без него генератор свободно бежит по своей частоте, с ним
-    //превращается в одновибратор: импульс выдаётся на фронте этого входа.
-    //Так собирают кадровое прерывание - импульс должен приходить вместе с
-    //кадром, а не когда попало, иначе он попадает в вычитку строки экрана,
-    //процессор в этот момент снят с шины и прерывание теряется
+    //With no trigger input the generator runs at its own frequency.
+    //Connecting the input makes it a one-shot fired on each rising
+    //edge. This synchronizes the frame interrupt to the raster.
+    //An independent pulse could fall during a display line fetch
+    //while the CPU is off the bus and miss the interrupt entirely.
     Interface i_trigger;
     bool triggered;
-    uint64_t m_pulses;      // Сколько импульсов выдано с пуска
+    uint64_t m_pulses;      // Pulses emitted since startup
 
     bool positive;
     unsigned int total_counts;

@@ -44,20 +44,20 @@ unsigned int I8257::dma_next(unsigned int channel)
     unsigned int next_addr = (addr + 1) & 0xFFFF;
     unsigned int next_cnt  = (cnt & 0xC000) | ((cnt - 1) & 0x3FFF);
 
-    //Флаг обновления (разряд 4 регистра состояния) ВТ57 ставит, перезагружая
-    //канал 2 из канала 3, и снимает на первой же пересылке нового кадра. Чтение
-    //состояния его не сбрасывает - в отличие от признаков конечного счета.
-    //Монитор Арго ловит им начало кадра: ждет сначала нуля, потом единицы
-    //($FA71), а поскольку конечный счет глушит запросы экрана до конца кадра,
-    //единица стоит ровно на обратном ходу луча
+    //ВТ57 sets the update flag (status bit 4) on reloading channel
+    //2 from channel 3. The first transfer of the next frame clears
+    //it. Reading status clears only the terminal count flags.
+    //The Арго monitor waits for zero then one at $FA71 to detect
+    //a frame boundary. Terminal count inhibits display requests
+    //until the next frame, so the flag stays high throughout retrace.
     if (n == 2 && (cnt & 0x3FFF) != 0) RgState &= ~0x10u;
 
     if ((cnt & 0x3FFF) == 0)
     {
         //Terminal count
         RgState |= (1u << n);
-        //Импульс на выходе TC: у Юниора он останавливает запросы контроллера
-        //экрана до конца кадра
+        //Pulse TC. On Юниор this inhibits display
+        //requests for the rest of the frame.
         i_tc.change(1);
         i_tc.change(0);
         if (n == 2 && (RgMode & 0x80) != 0)

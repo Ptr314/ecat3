@@ -176,8 +176,8 @@ emulator::Result ScanKeyboard::parse_key_table(const std::vector<std::string> &b
         for (unsigned int scan = 0; scan < parts.size(); scan++)
         {
             if (parts[scan] == "__") continue;
-            //Две клавиши могут сидеть на одном контакте: у Юниора обе НР
-            //соединены на плате параллельно, и на рисунке нажимается любая
+            //Two keys can share a contact. Both НР keys on Юниор are
+            //wired in parallel and either can be pressed on the drawing.
             const std::vector<std::string> ids = split_string(parts[scan], '|', true);
             for (size_t k = 0; k < ids.size(); k++)
             {

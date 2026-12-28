@@ -8,21 +8,21 @@
 #include "dw_controller.h"
 #include "emulator/utils.h"
 
-// Накопитель 5 МБ: столько цилиндров DW.SYS ждёт при поднятом разряде 400 регистра
-// состояния, а без него - вдвое больше
+// With status bit 400 set DW.SYS expects this
+// many cylinders (5 MB), otherwise twice as many.
 #define SMALL_CYLINDERS 153
 
-// Ошибки РОШПК, ТО5 табл. 3 (её страница 13 - в скане docs-external/E85/Discs/new):
-//   400    нет маркера данных за найденным идентификатором (чтение)
-//   1000   дорожка 0 не найдена за 1100 шагов
-//   2000   неисправность: автотест, несуществующая команда, команда при неисправном
-//          накопителе
-//   10000  сектор не найден за два оборота
-//   20000  КЦК идентификатора, 40000 КЦК данных
-// Образ не портится и головки дорожку 0 находят, поэтому бывают только 2000 и 10000
-#define ERR_FAULT       0002000     // неисправность
-#define ERR_ID          0010000     // нет адреса
-#define ERR_PRECOMP     0000040     // предкомпенсация со 128 цилиндра
+// РОШПК errors per ТО5 table 3, p. 13 (scan in docs-external/E85/Discs/new)
+//   400    No data mark after a matching ID on read
+//   1000   Track zero missing after 1100 steps
+//   2000   Fault during self-test, unknown command or command
+//          addressed to a faulty drive
+//   10000  Sector missing after two revolutions
+//   20000  ID CRC error, 40000 data CRC error
+// The image stays intact and homing succeeds, leaving only 2000 and 10000.
+#define ERR_FAULT       0002000     // fault
+#define ERR_ID          0010000     // address missing
+#define ERR_PRECOMP     0000040     // write precompensation from cylinder 128
 #define ERR_RD          0177400
 #define ERR_WR          0000377
 
@@ -30,10 +30,10 @@
 #define CYL_RDWR        0001777
 #define HEAD_RDWR       0000007
 
-// Команду прошивка различает по разрядам 6-4, остальные - что угодно (Alex_K): 6 и 5 -
-// операция, 4 - направление. Запись (1): буфер, если он нужен, заполняется до диска, в
-// конце сразу ЗОА. Чтение (0): в конце ЗОБ и буфер, ЗОА - когда его прочтут. Обычные
-// коды - 020, 040, 060 и 120, но 000 - тоже возврат, а 100 - тоже разметка
+// Firmware decodes only bits 6-5 (operation) and 4 (direction), per
+// Alex_K. Writes (1) fill any buffer first and end with ЗОА. Reads
+// (0) offer ЗОБ and the buffer, then ЗОА once drained. Usual codes
+// are 020, 040, 060 and 120. 000 also homes and 100 also formats.
 #define CMD_DIR         0020
 #define CMD_OP          0140
 #define CMD_OP_RESTORE  0000
@@ -49,12 +49,12 @@
 
 #define CALLBACK_INIT   100
 
-// Сброс - автотест прошивки и возврат на дорожку 0. Время не известно; ограничено
-// сверху проверкой регистров TESTDW ДВК, которая ждёт снятия «Занят» с ограничением
-// (400 мс ещё проходят). Снизу ограничения нет: проверка прерываний TESTDW (сброс,
-// пауза, разрешение) получает прерывание и после конца сброса - запрос там уровнем
+// Reset runs firmware self-test and homes the heads. Duration unknown.
+// ДВК TESTDW bounds it by waiting for busy to clear (400 ms still passes).
+// Its interrupt test imposes no lower bound. Reset, delay and enable still
+// deliver an interrupt after reset because the request is level-sensitive.
 #define INIT_US         200000
-// Сектор, которого нет, ищется два оборота (ТО5, п. 4.5.2)
+// Search for a missing sector for two revolutions (ТО5 §4.5.2).
 #define MISS_REVS       2
 
 DWController::DWController(InterfaceManager *im, EmulatorConfigDevice *cd, unsigned int window):
@@ -74,7 +74,7 @@ void DWController::reset_ids()
     for (unsigned int i = 0; i < ID_TRACKS; i++) m_id_head[i] = (uint8_t)(i & 7);
 }
 
-// Образ, без начальной установки: из снимка регистры и линии приходят сами
+// Attach without initialization. The snapshot restores registers and lines.
 emulator::Result DWController::open_image(const std::string &file_name)
 {
     std::string error;
@@ -82,9 +82,9 @@ emulator::Result DWController::open_image(const std::string &file_name)
     if (!m_image.open(file_name, error))
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{DVKDW|" + std::string(QT_TRANSLATE_NOOP("DVKDW", "Hard disk image file not found")) + "} " + file_name);
-    // Образ известного накопителя - его геометрия. Иначе цилиндры из конфигурации или
-    // по размеру файла. Образ больше заданной геометрии допустим, хвост не используется;
-    // меньше - только там, где он растёт
+    // Use known geometry for recognized images. Otherwise use
+    // configured cylinders or infer from file size. Ignore an
+    // oversized tail. Accept short images only where they can grow.
     unsigned int cylinders = m_cfg_cylinders;
     m_heads = m_cfg_heads;
     m_sectors = m_cfg_sectors;
@@ -103,7 +103,7 @@ emulator::Result DWController::open_image(const std::string &file_name)
     return emulator::Result::ok();
 }
 
-// И при неудаче: гнездо могло опустеть
+// Even on failure the slot may have become empty.
 emulator::Result DWController::attach(const std::string &file_name)
 {
     const emulator::Result res = open_image(file_name);
@@ -129,11 +129,11 @@ emulator::Result DWController::load_config(SystemData *sd)
     const std::string small_jumper = cd->get_parameter("small", false).value;
     m_small = small_jumper.empty() ? -1 : (parse_numeric_value(small_jumper) != 0 ? 1 : 0);
 
-    // Времена в микросекундах: поиск и поворот до сектора, переход головок на
-    // цилиндр, передача слова буфера, начальная установка, оборот диска. Кроме
-    // поиска сектора, которого нет, ТО5 времён не даёт: seek_time, step_time и word_time
-    // подобраны под ДВК, init_time ограничен тестом ДВК сверху, а диск не вращается, и
-    // найденный сектор приходит сразу за поиском дорожки
+    // Times in microseconds cover sector seek including rotation, cylinder step,
+    // buffer word transfer, initialization and one revolution. ТО5 specifies
+    // only missing-sector search. ДВК behaviour informed seek_time, step_time
+    // and word_time. Its test bounds init_time above. Rotation is not simulated
+    // continuously, so a matching sector arrives immediately after track seek.
     m_mapper = dynamic_cast<MemoryMapper*>(im->dm->get_device_by_name("mapper", false));
 
     m_seek_us = read_confg_value(cd, "seek_time", false, (unsigned int)2000);
@@ -144,13 +144,13 @@ emulator::Result DWController::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Образ на мегабайты возят отдельно от машины: его отсутствие не ошибка, гнездо
-// пустое, образ вставляют командой load или из меню
+// Multi-megabyte images ship separately. If absent
+// leave the slot empty for load or menu insertion.
 emulator::Result DWController::load_image()
 {
-    // Как написано: read_confg_value() приводит строку к нижнему регистру, и
-    // образ с заглавными буквами в имени не находился там, где регистр
-    // в именах файлов важен (Linux, веб-версия)
+    // Preserve case. read_confg_value() lowercased
+    // names and broke mixed-case paths on
+    // case-sensitive filesystems (Linux and web).
     const std::string image = str_trim(cd->get_parameter("image", false).value);
     if (!image.empty()) {
         const std::string file = find_file_location(sd, image);
@@ -173,9 +173,9 @@ void DWController::interface_callback(unsigned int callback_id, unsigned int new
     if (callback_id == CALLBACK_INIT && (new_value & 1)) init_controller();
 }
 
-//--------------------------- Запросы обмена --------------------------------//
+//--------------------------- Transfer requests -----------------------------//
 
-// РСНУ целиком; о каждом поднявшемся или упавшем запросе узнаёт шина
+// Complete РСНУ. Notify the bus on both edges of each request.
 void DWController::set_status(unsigned int status)
 {
     const unsigned int changed = m_status ^ status;
@@ -204,7 +204,7 @@ void DWController::clear_data()
     set_status(m_status & ~ST_DRQ1);
 }
 
-//--------------------------- Ход операции ----------------------------------//
+//--------------------------- Operation sequence ----------------------------//
 
 void DWController::schedule(unsigned int event, unsigned int us)
 {
@@ -239,10 +239,10 @@ bool DWController::small_drive() const
     return m_small > 0 || (m_small < 0 && m_cylinders != 0 && m_cylinders <= SMALL_CYLINDERS);
 }
 
-// Начальная установка - операция: «Занят», очистка регистров, автотест и переход на
-// нулевую дорожку, а в конце ЗОА и «Операция завершена» (п. 4.5.5). Прошивка ждёт от
-// накопителя готовности и «Установка завершена» в бесконечном цикле: без накопителя
-// (образа) «Занят» не снимается, и отвечает только РСНУ (Alex_K)
+// Initialization asserts busy, clears registers, runs self-test and
+// homes the heads, then signals ЗОА and operation complete (§4.5.5).
+// Firmware loops until the drive reports ready and seek complete.
+// With no image busy stays set and only РСНУ responds (Alex_K).
 void DWController::init_controller()
 {
     m_err = ERR_PRECOMP;
@@ -316,9 +316,9 @@ void DWController::event_done(unsigned int event)
     }
 }
 
-// Накопитель видит столько разрядов РАП, сколько нужно на его головки: у накопителя на
-// 4 головки поверхности 4-7 совпадают с 0-3, а у RD32 на 6 головок поверхностей 6 и 7
-// нет вовсе, и обращение к ним кончается, как за последним цилиндром
+// The drive sees only enough РАП bits to select its heads.
+// Heads 4-7 alias 0-3 on a four-head drive. RD32 has six
+// heads, so heads 6 and 7 fail like a cylinder beyond the end.
 unsigned int DWController::physical_head() const
 {
     unsigned int mask = 0;
@@ -326,8 +326,8 @@ unsigned int DWController::physical_head() const
     return m_head & mask;
 }
 
-// Начало дорожки в образе. Дальше последнего цилиндра и последней поверхности накопитель
-// не идёт
+// Track start in the image. Limit
+// motion to the last cylinder and head.
 bool DWController::track_offset(uint64_t &offset) const
 {
     if (!m_image.attached() || m_cyl >= m_cylinders || physical_head() >= m_heads)
@@ -336,8 +336,8 @@ bool DWController::track_offset(uint64_t &offset) const
     return true;
 }
 
-// Найдётся ли сектор из регистров: дорожка есть, номер на ней есть, и её
-// идентификаторы совпадают с регистрами целиком
+// Require a valid track and sector number
+// and a full ID match against the registers.
 bool DWController::sector_found(uint64_t &offset) const
 {
     unsigned int index = 0;
@@ -347,8 +347,8 @@ bool DWController::sector_found(uint64_t &offset) const
     return m_id_head[m_cyl * 8 + physical_head()] == m_head;
 }
 
-// Конец операции: снят «Занят», ЗОА и «Операция завершена». m_op остаётся: что сделает
-// следующий проход буфера
+// Clear busy and signal ЗОА and operation complete.
+// Retain m_op to handle the next buffer wrap.
 void DWController::finish()
 {
     m_word_pending = false;
@@ -364,7 +364,7 @@ void DWController::fail(unsigned int err)
     finish();
 }
 
-// Буфер готов к выдаче программе
+// Buffer ready for software to read.
 void DWController::give_buffer()
 {
     m_pointer = 0;
@@ -374,8 +374,8 @@ void DWController::give_buffer()
     raise_data();
 }
 
-// Конец дисковой части команды, с ошибкой или без: у записи (разряд 4) сразу ЗОА, у
-// чтения - ЗОБ и буфер, ЗОА - когда его прочтут
+// Disk phase complete, success or failure. Writes (bit 4 set) signal ЗОА
+// immediately. Reads signal ЗОБ and offer data, then ЗОА when drained.
 void DWController::complete(unsigned int err)
 {
     if (err != 0) {
@@ -388,11 +388,11 @@ void DWController::complete(unsigned int err)
         give_buffer();
 }
 
-// Адрес буфера вернулся к началу: прошивка делает то, что велит последняя команда
-// (Alex_K: счётчик один на чтение и запись, и по концу буфера «может выполняться
-// последняя операция с диском» - прочитанный после записи буфер записывается снова).
-// После сброса и возврата 020 буфер просто идёт по кругу (тест буфера TESTDW пишет и
-// читает 256 слов без команды)
+// On buffer wrap repeat the last command's final action.
+// Alex_K reports one counter for both directions, so
+// reading the buffer after a write can write the sector
+// again. After reset or restore 020 just wrap. TESTDW
+// writes and reads 256 words without issuing a command.
 void DWController::buffer_end()
 {
     switch (m_op) {
@@ -401,7 +401,7 @@ void DWController::buffer_end()
         break;
     case OP_WRITE:
     case OP_FORMAT:
-        // Контроллер уходит на диск; разметка ждёт индекса и идёт оборот
+        // Start disk access. Format waits for index and takes one revolution.
         m_word_pending = false;
         m_status |= ST_BUSY;
         if (m_op == OP_FORMAT)
@@ -415,11 +415,11 @@ void DWController::buffer_end()
     }
 }
 
-// Найден сектор или нет, чтение кончается одинаково: ЗОБ и «Запрос данных», буфер
-// отдаётся программе, а ЗОА приходит, когда его прочтут. Сектор не нашёлся за два оборота
-// (EV_READ_MISS) - в буфере остаётся прежнее, и стоят разряды ошибки. Обработчик DW из
-// RT-11 Э-85 на чтение разрешает только ЗОБ и при ошибке опустошает буфер сам (DUMP), а
-// DW с V5.4A, определяя размер, ждёт «Запрос данных» опросом: ЗОА без ЗОБ повесили бы обоих
+// Always end a read with ЗОБ and data request, followed by ЗОА once
+// drained. A miss after two revolutions (EV_READ_MISS) leaves old
+// buffer data and sets error bits. The Э-85 RT-11 DW driver enables only
+// ЗОБ on reads and drains the buffer itself on error (DUMP). V5.4A DW
+// polls data request to size the disk. Both would hang on ЗОА alone.
 void DWController::read_done()
 {
     uint64_t offset;
@@ -456,9 +456,9 @@ void DWController::write_done()
     complete(0);
 }
 
-// Первые 16 слов буфера - порядок секторов на дорожке, физического порядка в образе нет.
-// Размечаются 16 секторов, поля данных и 16 байт служебной зоны - нулями (Alex_K;
-// служебная зона не хранится)
+// The first 16 words specify sector order, which the image
+// omits. Format 16 sectors with zeroed data and 16 zero
+// service bytes (Alex_K). Service bytes are discarded.
 void DWController::format_done()
 {
     uint64_t offset;
@@ -488,15 +488,15 @@ void DWController::command(unsigned int cmd)
     m_op = OP_NONE;
     m_word_pending = false;
     m_pointer = 0;
-    // Команда занимает контроллер целиком: незаконченная операция больше не кончится.
-    // Пока он занят, команду не записать (отказ шины), так что это обмен буфером
+    // A new command supersedes any unfinished buffer transfer. While busy the bus
+    // rejects command writes, so a disk operation cannot be interrupted this way.
     m_event = EV_NONE;
     clear_done();
     clear_data();
 
-    // Команда выполняется, только когда накопитель готов и установка завершена (п. 4.5.1),
-    // а без накопителя прошивка не выходит из сброса. Остаётся снимок, где образа уже нет:
-    // «неисправность» (табл. 3)
+    // A command requires ready and seek complete (§4.5.1).
+    // Without a drive firmware stays in reset. A snapshot
+    // may have lost its image, so signal fault (table 3).
     if (!m_image.attached()) {
         m_csr &= ~(CSR_READY | CSR_SEEK_DONE);
         fail(ERR_FAULT);
@@ -512,12 +512,12 @@ void DWController::command(unsigned int cmd)
     case CMD_OP_SECTOR:
     case CMD_OP_FORMAT:
         if (write) {
-            // Сначала буфер: сектор или порядок секторов дорожки
+            // Fill the buffer first with sector data or track sector order.
             m_op = ((cmd & CMD_OP) == CMD_OP_FORMAT) ? OP_FORMAT : OP_WRITE;
             m_csr |= CSR_DRQ2;
             raise_data();
         } else if ((cmd & CMD_OP) == CMD_OP_FORMAT) {
-            // Разметка «чтением» (100) - тем, что уже лежит в буфере
+            // Read-direction format (100) uses existing buffer contents.
             m_status |= ST_BUSY;
             schedule(EV_FORMAT, seek_us(m_cyl) + m_rev_us);
         } else {
@@ -526,16 +526,16 @@ void DWController::command(unsigned int cmd)
         }
         break;
     default:
-        // Разряды 6 и 5 оба - несуществующая команда (табл. 3)
+        // Both bits 6 and 5 set indicate an invalid command (table 3).
         fail(ERR_FAULT);
         break;
     }
 }
 
-//--------------------------- Регистры --------------------------------------//
+//--------------------------- Registers -------------------------------------//
 
-// Обращение к РД: ЗОБ снят, адрес буфера - дальше; следующее слово готово через
-// word_time, а пройденный до конца буфер - событие прошивки
+// Access to РД clears ЗОБ and advances the pointer. The next word
+// takes word_time. Wrapping the buffer triggers a firmware action.
 void DWController::next_word()
 {
     m_pointer = (m_pointer + 1) & 255;
@@ -546,8 +546,8 @@ void DWController::next_word()
         schedule_word();
 }
 
-// Любое обращение к РКС2 снимает ЗОА и ставит адрес буфера в начало: прошивка, разбирая
-// регистр, берёт ОЗУ служебной зоны и потом возвращает адрес к началу данных (Alex_K)
+// Any РКС2 access clears ЗОА and rewinds the buffer. Firmware uses service
+// area RAM to decode the register, then returns to the start of data (Alex_K).
 void DWController::csr_touched()
 {
     m_pointer = 0;
@@ -629,9 +629,9 @@ void DWController::write_reg(unsigned int reg, unsigned int value)
 
 void DWController::trace(unsigned int kind, unsigned int reg, unsigned int value)
 {
-    // Слова данных вытеснили бы из журнала всё остальное за два сектора
+    // Two sectors of data words would evict the rest of the trace.
     if (reg == DW_DATA) return;
-    // Подряд одинаковые чтения (опрос готовности) - одной записью
+    // Coalesce repeated identical reads during ready polling.
     if (kind == 0 && m_trace_next > 0) {
         const TraceEntry &prev = m_trace[(m_trace_next - 1) & 1023];
         if (prev.kind == 0 && prev.reg == reg && prev.value == (value & 0xFFFF)) return;
@@ -643,9 +643,9 @@ void DWController::trace(unsigned int kind, unsigned int reg, unsigned int value
     m_trace_next++;
 }
 
-// Пока контроллер занят, ответить на шине может только РСНУ: обращение к остальным - без
-// ответа, тайм-аут. Устройство ставит MemoryMapper::no_device само: диспетчер снимает
-// флаг перед вызовом
+// While busy only РСНУ responds. Other accesses
+// time out. Set MemoryMapper::no_device here
+// since the mapper clears it before dispatch.
 bool DWController::refused(unsigned int address)
 {
     if (!busy() || reg_of(address) == DW_STATUS) return false;
@@ -677,10 +677,10 @@ unsigned int DWController::get_value(unsigned int address)
     return (address & 1) ? ((w >> 8) & 0xFF) : (w & 0xFF);
 }
 
-// Байт пишется в свою половину регистра. Старшие байты РКС2, РОШПК и РСНУ только
-// читаются, но обращение к РКС2 есть обращение: оно снимает ЗОА и адрес буфера. В РСНУ
-// записываемые разряды (сброс, у ДВК и разрешение) - в младшем байте, а разрешение не
-// читается: слово из прочитанного младшего байта его бы сняло
+// Write only the addressed byte. The upper bytes of РКС2, РОШПК and РСНУ
+// are read-only, but touching РКС2 still clears ЗОА and rewinds the pointer.
+// РСНУ reset and ДВК interrupt enable occupy the low byte. Enable is
+// write-only, so merging a high byte with low-byte readback would clear it.
 void DWController::set_value(unsigned int address, unsigned int value, MAYBE_UNUSED bool force)
 {
     if (refused(address)) return;
@@ -702,7 +702,7 @@ unsigned DWController::get_direct(unsigned address)
     return (address & 1) ? ((w >> 8) & 0xFF) : (w & 0xFF);
 }
 
-//--------------------------- Поля и команды --------------------------------//
+//--------------------------- Fields and commands ---------------------------//
 
 ConfigFields DWController::get_config_fields()
 {
@@ -759,7 +759,7 @@ std::vector<DeviceCommandInfo> DWController::get_device_commands()
 bool DWController::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
     if (field == "file") { out.text = m_image.file_name(); return true; }
-    // Отладка: последние обращения, старые первыми, по три числа на каждое
+    // Trace triples in chronological order, oldest first
     if (field == "trace") {
         if (to >= 1024) to = 1023;
         out.numeric = true;
@@ -831,7 +831,7 @@ emulator::Result DWController::send_command(const std::string &command, const st
     return AddressableDevice::send_command(command, parameters);
 }
 
-//--------------------------- Снимок ----------------------------------------//
+//--------------------------- Snapshot --------------------------------------//
 
 void DWController::save_state(StateWriter &w)
 {
@@ -865,15 +865,15 @@ void DWController::save_state(StateWriter &w)
     }
 }
 
-// Ключи «status», «pointer», «count», «formats», «refused» и «id_head» были только у e85-knmd:
-// снимок dvk-dw прежнего вида их не несёт, и наследник переводит свои
+// Only e85-knmd had status, pointer, count, formats, refused
+// and id_head. The dvk-dw subclass converts its own legacy keys.
 emulator::Result DWController::load_state(const StateReader &r)
 {
     emulator::Result res = AddressableDevice::load_state(r);
     if (!res) return res;
 
-    // Образ - первым: регистры ниже - уже его. Без начальной установки: линии
-    // восстановлены
+    // Restore the image before its registers. Skip
+    // initialization since the lines have already been restored.
     bool attached = false;
     if (r.b("attached", attached) && attached) {
         std::string file;
@@ -901,16 +901,16 @@ emulator::Result DWController::load_state(const StateReader &r)
     r.u("command", m_command);
     r.hex("id_head", m_id_head, sizeof(m_id_head));
     r.array("buf", m_buf, 256);
-    // Счётчик слов («count» прежних снимков) - сам адрес буфера: конец передачи - его
-    // возврат к началу
+    // The pointer doubles as the word counter (count
+    // in old snapshots). Transfer ends on wrap.
     r.u("pointer", m_pointer);
     m_pointer &= 255;
     r.u("op", m_op);
     if (m_op > OP_FORMAT) m_op = OP_NONE;
     r.u("event", m_event);
     if (m_event > EV_INIT) m_event = EV_NONE;
-    // Снимок до разрядов 6-4 (с ключом «count»): сброс шёл тем же событием, что и
-    // возврат, а возврат был только 020 - он кончается так же, как сброс
+    // Before decoding bits 6-4 (snapshots with count), reset shared
+    // the restore event. Only 020 meant restore and completed like reset.
     unsigned int legacy_count = 0;
     if (m_event == EV_RESTORE && r.u("count", legacy_count)) m_event = EV_INIT;
     r.n64("timeout", m_timeout);

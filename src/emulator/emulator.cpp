@@ -2906,8 +2906,8 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("via6522", create_via6522);
     dm->register_device("oric-ula", create_oric_ula);
     dm->register_device("unior-memory", create_unior_memory);
-    //unior-tape - тот же самый магнитофон. Имя типа оставлено навсегда:
-    //снимок состояния несет в себе разрешенную конфигурацию, и в
-    //tests/files/state-unior.ecats.zip записано именно оно
+    //Keep unior-tape as an alias for the same recorder.
+    //Snapshots embed the resolved configuration and
+    //tests/files/state-unior.ecats.zip uses that name.
     dm->register_device("unior-tape", create_tape_recorder);
 }

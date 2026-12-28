@@ -12,7 +12,7 @@
 #include "azbk_display.h"
 #include "emulator/utils.h"
 
-// Регистры, абсолютные адреса
+// Absolute register addresses
 static const unsigned int R_MODE   = 0177230;
 static const unsigned int R_PAGE0  = 0177232;
 static const unsigned int R_PALIDX = 0177234;
@@ -31,10 +31,10 @@ static const unsigned int R_LFSR   = 0177550;
 static const unsigned int R_BKPAL  = 0177662;
 static const unsigned int R_BKSCR  = 0177664;
 
-// Стандартная палитра - таблица PalData стартового ПЗУ MAXIOL (AZLIB02, trap 30
-// «восстановление палитры»): 256 цветов (серые, затем web-safe), 16 палитр
-// по 4 цвета БК11М, 16 цветов, 2 цвета. При включении ее же ставим и сюда:
-// что в ячейках до первого trap 30, не описано
+// Use PalData from MAXIOL boot ROM (AZLIB02, trap 30 restores
+// palette). 256 colours (greys then web-safe), sixteen four-colour
+// БК11М palettes, 16 colours and 2 colours. Use it at power-up
+// too since values before the first trap 30 are undocumented.
 static const uint16_t PAL_DATA[AZBKVga::PALETTE_SIZE] = {
     0000000, 0002041, 0004102, 0006143, 0010204, 0012245, 0014306, 0016347,
     0020410, 0022451, 0024512, 0026553, 0030614, 0032655, 0034716, 0036757,
@@ -120,7 +120,7 @@ emulator::Result AZBKVga::load_config(SystemData *sd)
 void AZBKVga::reset(bool cold)
 {
     AddressableDevice::reset(cold);
-    if (!cold) return;      // видеоконтроллер сброса БК не видит
+    if (!cold) return;      // БК reset does not reach the video controller.
     m_acc = 0;
     m_ticks = 0;
     m_dot = 0;
@@ -128,7 +128,7 @@ void AZBKVga::reset(bool cold)
     m_irq_left = 0;
     m_frames = m_irqs = 0;
     i_irq.change(0);
-    // Как у стартового ПЗУ до настройки: 512x256 ч/б, страница 4
+    // Match boot ROM defaults before setup, 512x256 monochrome on page 4.
     m_mode = 012100;
     for (unsigned int i = 0; i < 3; i++) {
         m_page[i] = 4;
@@ -161,8 +161,8 @@ void AZBKVga::latch_frame()
     m_f_quarter = m_extended;
 }
 
-// Разряд 11 режима: страницы и горизонтальные скроллы меняются только с
-// новым кадром; без него - со следующей строки (MAXIOL, тема 5556)
+// Mode bit 11 defers page and horizontal scroll changes to the next
+// frame. Otherwise apply at the next line (MAXIOL thread 5556).
 void AZBKVga::line_state(AZBKLineState &s) const
 {
     s.mode = m_f_mode;
@@ -176,7 +176,7 @@ void AZBKVga::line_state(AZBKLineState &s) const
     s.quarter = m_f_quarter;
 }
 
-//------------------------------------------------------------- развертка ---
+//----------------------------------------------------------------- Raster ---
 
 void AZBKVga::raise_irq()
 {
@@ -185,7 +185,7 @@ void AZBKVga::raise_irq()
     i_irq.change(1);
 }
 
-// Начало строки 769: кадр показан. Таймер 60 Гц - разряд 3 177346 при разряде
+// Line 769 starts after display. For 60 Hz set 177346 bit 3 with bit
 // 2 = 0
 void AZBKVga::frame_event()
 {
@@ -195,8 +195,8 @@ void AZBKVga::frame_event()
     if ((ctrl & AZBK::CTRL_V100) != 0 && (ctrl & AZBK::CTRL_50HZ) == 0) raise_irq();
 }
 
-// Начало строки: строку 0 кадр защелкивает, видимые строки рисует экран (буфер
-// строки ПЛИС набирает на предыдущей), начало строки 768 - картина готова
+// Latch frame state at line 0 and draw visible lines at line start. The FPGA
+// fills its buffer one line ahead. The image is complete at the start of line 768.
 void AZBKVga::line_event(unsigned int line)
 {
     if (line == 0) latch_frame();
@@ -205,7 +205,7 @@ void AZBKVga::line_event(unsigned int line)
     else if (line == VISIBLE_LINES) m_display->frame_done();
 }
 
-// Точек до ближайшего события: снятия запроса, строки 769 или такта 48.8 Гц
+// Dots to the next event (IRQ release, line 769 or 48.8 Hz tick)
 unsigned int AZBKVga::dots_to_event(bool lines) const
 {
     unsigned int d = UINT_MAX;
@@ -245,14 +245,14 @@ void AZBKVga::advance(unsigned int dots)
 void AZBKVga::clock(unsigned int counter)
 {
     if (m_system_clock == 0) return;
-    // Низкий HALT (команда 037) сбрасывает регистр блиттера
+    // Low HALT (command 037) resets the blitter register.
     if (m_board->halts() != m_halts_seen) {
         m_halts_seen = m_board->halts();
         m_blit.reset();
     }
-    // Пуск записью в 177270 - последний цикл шины этой команды: такты до него
-    // блиттеру не идут (иначе короткий пакет кончался бы раньше, чем
-    // программа MAXIOL успевает увидеть разряд занятости)
+    // A write to 177270 starts the blitter on the instruction's
+    // final bus cycle. Exclude earlier clocks or a short packet
+    // would finish before MAXIOL's program could see busy.
     m_blit_hold = m_blit.busy() && !m_blit_was_busy;
     m_acc += (uint64_t)counter * m_dot_freq;
     const uint64_t dots = m_acc / m_system_clock;
@@ -262,8 +262,8 @@ void AZBKVga::clock(unsigned int counter)
     m_blit_was_busy = m_blit.busy();
 }
 
-// Такты процессора до события, с округлением вверх: прерывание не должно
-// прийти позже, чем на настоящей плате
+// Round up CPU clocks to the event so the
+// interrupt reaches the first eligible clock.
 unsigned int AZBKVga::clocks_to_event() const
 {
     if (m_system_clock == 0) return UINT_MAX;
@@ -275,7 +275,7 @@ unsigned int AZBKVga::clocks_to_event() const
     return (clocks > UINT_MAX) ? UINT_MAX : (unsigned int)clocks;
 }
 
-//------------------------------------------------------------- регистры ---
+//-------------------------------------------------------------- Registers ---
 
 unsigned int AZBKVga::read_register(unsigned int address, bool direct)
 {
@@ -296,7 +296,7 @@ unsigned int AZBKVga::read_register(unsigned int address, bool direct)
     case R_BLTPG:  return m_blit.page();
     case R_LFSR: {
         if (direct) return (m_lfsr[0] ^ (uint32_t)m_ticks) & 0177777;
-        // xorshift128 + время: каждое чтение - новое слово
+        // xorshift128 plus time yields a fresh word on each read.
         uint32_t t = m_lfsr[3];
         const uint32_t s = m_lfsr[0];
         m_lfsr[3] = m_lfsr[2];
@@ -336,16 +336,16 @@ void AZBKVga::write_register(unsigned int address, unsigned int value, bool word
     case R_BLTCTL: m_blit.write_control(value); break;
     case R_BLTPG:  m_blit.write_page(value); break;
     case R_BKPAL:
-        // Старший байт 177662 БК: палитра и экранная страница. Младший байт
-        // (запись байта в 177662) их не трогает
+        // Only the high byte of БК register 177662 selects palette
+        // and screen page. A byte write at 177662 leaves them intact.
         if (!word && (address & 1) == 0) break;
         if (!word) value <<= 8;
         m_legacy_pal = (value >> 8) & 017;
         m_page[0] = (value & 0100000) ? 034 : 4;
         break;
     case R_BKSCR:
-        // 177664: скролл в младшем байте (0330 - без сдвига), бит 9 -
-        // полный экран; запись байта меняет только свою половину
+        // 177664 low byte sets scroll (0330 for none), bit 9
+        // selects full screen. Byte writes affect only their half.
         if (word || (address & 1) == 0) m_vscroll[0] = ((value & 0377) - 0330) & 03777;
         if (word || (address & 1) != 0) m_extended = ((word ? value : value << 8) & 01000) == 0;
         break;
@@ -393,7 +393,7 @@ void AZBKVga::set_value_word(unsigned int address, unsigned int value, bool forc
     write_register(address, value, true);
 }
 
-//---------------------------------------------------------------- снимок ---
+//--------------------------------------------------------------- Snapshot ---
 
 void AZBKVga::save_state(StateWriter &w)
 {
@@ -456,7 +456,7 @@ emulator::Result AZBKVga::load_state(const StateReader &r)
     return emulator::Result::ok();
 }
 
-//----------------------------------------------------------------- поля ---
+//----------------------------------------------------------------- Fields ---
 
 std::vector<DeviceFieldInfo> AZBKVga::get_device_fields()
 {

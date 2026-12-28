@@ -7,7 +7,7 @@
 #include "azbk.h"
 #include "emulator/state.h"
 
-static const uint32_t ADDRESS_MASK = 0xFFFFFF;     // 24 разряда адреса слова
+static const uint32_t ADDRESS_MASK = 0xFFFFFF;     // 24-bit word address
 
 void AZBKBlitter::reset()
 {
@@ -32,12 +32,12 @@ unsigned int AZBKBlitter::read_control() const
     return (m_busy ? 0100000u : 0u) | (m_manual ? 040000u : 0u) | (m_reading ? 01000u : 0u) | m_count;
 }
 
-// Запись 177270. Ноль команд - асинхронная остановка. Пока блиттер занят,
-// меняется только число команд (для следующего пуска; пока читается пакет -
-// и оно нет), а смена режима и пуск не принимаются. Ручной пуск - разряд 12
-// при уже стоящем разряде 14 (MAXIOL: «устанавливаем бит 14; следующей
-// командой бит 12 и количество команд») или вместе с ним в одной записи
-// (плата, AZHWT 2026-11-17: 050001 после 0 пускает)
+// Writing zero commands to 177270 stops asynchronously.
+// While busy accept only a new count for the next run,
+// and ignore even that during packet fetch. Ignore mode
+// changes and starts. MAXIOL sets bit 14 then writes bit 12
+// and the count for manual start. Setting both together also
+// works (AZHWT on hardware, 2026-11-17, 050001 after 0).
 void AZBKBlitter::write_control(unsigned int value)
 {
     const unsigned int count = value & 0777;
@@ -81,7 +81,7 @@ uint16_t AZBKBlitter::read_word(uint32_t address) const
     return (uint16_t)(mem[b] | (mem[b + 1] << 8));
 }
 
-// keep: разряд 0 - младший байт не пишется, 1 - старший
+// keep bit 0 protects the low byte, bit 1 the high byte.
 void AZBKBlitter::write_word(uint32_t address, uint16_t value, unsigned int keep)
 {
     uint8_t * mem = m_board->memory();
@@ -102,9 +102,9 @@ bool AZBKBlitter::load_command()
     m_src &= ADDRESS_MASK;
     m_dst &= ADDRESS_MASK;
     m_width = (p[4] & 0377) + 1;
-    // 0 строк - одно слово (плата, AZHWT 2026-11-17, вопрос Б.8): конец
-    // команды проверяется после каждого слова. У MAXIOL «максимальное
-    // количество строк - 256», у gid 0 - одна строка
+    // Zero rows process one word because completion is checked
+    // after each word (AZHWT on hardware, 2026-11-17, question Б.8).
+    // MAXIOL lists 256 rows maximum. gid treats zero as one row.
     m_rows = (p[4] >> 8) & 0377;
     m_inc = p[5] & 0377;
     m_const = p[7];
@@ -113,8 +113,8 @@ bool AZBKBlitter::load_command()
     return true;
 }
 
-// Одно слово команды по Verilog MAXIOL (STATE_BLT_DATA_PRC): данные и маска
-// записи, затем адреса
+// One word per MAXIOL Verilog STATE_BLT_DATA_PRC. Compute
+// write data and byte mask before advancing addresses.
 unsigned int AZBKBlitter::step_word()
 {
     unsigned int cost = 0;
@@ -122,37 +122,37 @@ unsigned int AZBKBlitter::step_word()
     if (m_op & 1) { s = read_word(m_src); cost += read_cost; }
     if (m_op & 2) { d = read_word(m_dst); cost += read_cost; }
     const unsigned int c = m_const & 0377, ch = (m_const >> 8) & 0377;
-    // Обмен байтов (для зеркала по X) - у того, что пишется
+    // Swap bytes of the value being written for X mirroring.
     const bool swap = (m_op & 0100) != 0;
     if (swap) s = (uint16_t)((s >> 8) | (s << 8));
     uint16_t data = 0;
     uint32_t target = m_dst;
     unsigned int keep = 0;
     switch ((m_op >> 3) & 7) {
-    case 0:     // заливка константой
+    case 0:     // constant fill
         data = (uint16_t)(c | (c << 8));
         break;
-    case 1:     // копия SRC в DST
+    case 1:     // copy SRC to DST
         data = s;
         break;
-    case 2:     // наложение: байты SRC, не равные прозрачному SRC
+    case 2:     // overlay nontransparent SRC bytes
         data = s;
         keep = (((s >> 8) == c) ? 2u : 0u) | (((s & 0377) == c) ? 1u : 0u);
         break;
-    case 3:     // то же, и только поверх прозрачного DST
+    case 3:     // also require transparent DST
         data = s;
         keep = ((((d >> 8) != ch) || ((s >> 8) == c)) ? 2u : 0u)
              | ((((d & 0377) != ch) || ((s & 0377) == c)) ? 1u : 0u);
         break;
-    case 4:     // DST в линейный SRC (сохранение фона)
+    case 4:     // save background from DST to linear SRC
         data = swap ? (uint16_t)((d >> 8) | (d << 8)) : d;
         target = m_src;
         break;
-    case 5:     // константа по контуру: байты SRC, не равные прозрачному (старший байт)
+    case 5:     // fill contour where SRC differs from transparent key (high byte)
         data = (uint16_t)(c | (c << 8));
         keep = (((s >> 8) == ch) ? 2u : 0u) | (((s & 0377) == ch) ? 1u : 0u);
         break;
-    default:    // неизвестная операция ничего не пишет
+    default:    // unknown operation writes nothing
         keep = 3;
         break;
     }

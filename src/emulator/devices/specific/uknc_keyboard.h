@@ -19,11 +19,11 @@
 // ФИКС) are ordinary keys with scan codes of their own and nothing here has to
 // know about Rus or case.
 //
-//   177700  состояние   разряд 6 - разрешение прерывания (запись),
-//                       разряд 7 - готовность (чтение)
-//   177702  код клавиши разряды 0-6 - номер клавиши при нажатии; при
-//                       отпускании разряд 7 и только разряды 0-3 номера.
-//                       Чтение снимает готовность
+//   177700  Status    Write bit 6 to enable interrupts.
+//                     Read bit 7 for ready.
+//   177702  Key code  A press gives bits 0-6 of the key number.
+//                     A release sets bit 7 and retains only bits 0-3.
+//                     Reading clears ready.
 //
 // Note the polarity: on the БК bit 6 of the status register MASKS the
 // interrupt, here it ENABLES it - the ROM writes `MOV #100,@#177700` with the
@@ -44,40 +44,40 @@
 class UKNCKeyboard: public Keyboard
 {
 private:
-    // Регистр знака. Знак хоста живёт на клавише машины то без НР, то с НР,
-    // и Shift хоста тут не указ: `'` набирается на хосте без Shift, а на
-    // МС7007 это НР и 7; `:` - наоборот. Такой записи клавиатура сама ставит
-    // НР в нужное положение на время нажатия
+    // Host Shift does not determine НР for a symbol.
+    // An apostrophe is unshifted on the host but requires
+    // НР and 7 on МС7007. A colon is the reverse.
+    // Force the annotated НР state while the key is held.
     enum ShiftMode { SHIFT_ANY, SHIFT_ON, SHIFT_OFF };
 
     struct KeyEntry {
-        unsigned int host;      // код клавиши хоста
-        unsigned int scan;      // номер клавиши для машины
-        ShiftMode    shift;     // пометка +shift / -shift в раскладке
+        unsigned int host;      // host key code
+        unsigned int scan;      // machine key number
+        ShiftMode    shift;     // +shift or -shift map annotation
     };
     std::vector<KeyEntry> m_keys;
 
-    // Клавиши самой машины: имя клавиши МС7007 (оно же имя элемента рисунка)
-    // и её номер. Та же таблица, что в m_keys, только слева стоит не клавиша
-    // хоста, а клавиша машины
+    // Map each МС7007 key name (also its drawing
+    // element ID) to its number. Like m_keys but
+    // indexed by machine key instead of host key.
     struct IdEntry {
         std::string  id;
         unsigned int scan;
     };
     std::vector<IdEntry> m_ids;
 
-    AddressableDevice * m_port = nullptr;    // регистр кода, 177702
+    AddressableDevice * m_port = nullptr;    // 177702 code register
 
-    // Готовность - уровень, а не импульс: она стоит, пока программа не
-    // прочитает регистр кода, и показывается разрядом 7 регистра 177700
+    // Ready stays high until software reads
+    // the code. Bit 7 of 177700 reports its level.
     Interface i_ready;
-    Interface i_pressed;        // хоть одна клавиша нажата
-    Interface i_read;           // строб чтения регистра кода снимает готовность
-    Interface i_irq_enable;     // разряд 6 регистра 177700
+    Interface i_pressed;        // at least one key down
+    Interface i_read;           // code read strobe clears ready
+    Interface i_irq_enable;     // bit 6 of 177700
 
-    // Запрос процессору и цепочка приоритетов, как у таймера: свой запрос
-    // вперёд, чужой дальше. Клавиатура стоит к процессору ближе таймера и
-    // каналов - её вектор 300 старше их 304 и 320
+    // As on the timer, local requests precede downstream
+    // ones. The keyboard sits closer to the CPU so
+    // vector 300 outranks timer 304 and channel 320.
     Interface i_virq;
     Interface i_vector;
     Interface i_virq_in;
@@ -88,30 +88,30 @@ private:
     void update_irq();
 
     unsigned int m_vector = 0300;
-    unsigned int m_codes = 0;   // сколько кодов отдано, для сценариев
-    unsigned int m_last = 0;    // последний отданный код
+    unsigned int m_codes = 0;   // delivered codes for scripts
+    unsigned int m_last = 0;    // last code delivered
 
     const KeyEntry * entry_of(unsigned int host) const;
 
-    // НР, каким его держит хост (Shift или клавиша рисунка), и каким его
-    // видит машина. Расходятся, пока нажат знак с пометкой регистра
+    // Host НР state (Shift or on-screen key) and machine
+    // НР state can differ while a marked symbol is held.
     bool m_shift_host = false;
     bool m_shift_machine = false;
-    unsigned int m_forced = 0;          // сколько знаков с пометкой нажато
+    unsigned int m_forced = 0;          // marked symbols held
     void press_key(unsigned int scan, ShiftMode shift, bool press);
     void send(unsigned int code);
 
-    // Коды, ещё не отданные машине. Нажатие окна приходит из потока GUI, а
-    // регистр кода, готовность и линия прерывания ПП живут в потоке эмуляции:
-    // тронь их отсюда - и запрос прерывания теряется, когда ПП в тот же миг
-    // берёт предыдущий или снимает готовность чтением. Поэтому клавиша только
-    // встаёт в очередь, а в регистр её кладёт clock(), и не раньше, чем
-    // прочитан предыдущий код - код отпускания больше не затирает непрочитанное
-    // нажатие. Настоящий МС7007 тоже ждёт машину: у него свой микроконтроллер
+    // Queue undelivered codes. GUI events must leave the code
+    // register, ready flag and ПП interrupt line to the emulation
+    // thread. Updating them directly could lose an interrupt when ПП
+    // simultaneously accepts the previous one or clears ready by reading.
+    // clock() delivers the next code only after that read, preventing
+    // a release from overwriting an unread press. The physical
+    // МС7007 also waits for the machine via its own microcontroller.
     std::deque<unsigned int> m_queue;
     compat_mutex m_queue_mutex;
-    volatile bool m_queued = false;     // быстрая проверка без захвата
-    unsigned int m_dropped = 0;         // не влезло в очередь
+    volatile bool m_queued = false;     // fast check without locking
+    unsigned int m_dropped = 0;         // queue overflow count
     void enqueue(unsigned int scan, bool press);
     void enqueue_locked(unsigned int scan, bool press);     // m_queue_mutex held
 

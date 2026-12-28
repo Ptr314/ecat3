@@ -6,13 +6,13 @@
 #include "smk512.h"
 #include "emulator/utils.h"
 
-// Смещения внутри окна 100000-177777
-static const unsigned int OFF_REG     = 077130;     // 177130, регистр режима и дисковода
+// Offsets in the 100000-177777 window
+static const unsigned int OFF_REG     = 077130;     // 177130, mode and floppy register
 static const unsigned int OFF_FDC_END = 077133;
-static const unsigned int OFF_HDD     = 077740;     // 177740-177757, винчестер платы
+static const unsigned int OFF_HDD     = 077740;     // 177740-177757, onboard hard disk
 static const unsigned int OFF_HDD_END = 077757;
 
-// Номер режима - разряды 4-6 значения, то есть код режима / 020
+// Bits 4-6 select mode, i.e. mode code / 020
 enum {
     M_HLT11 = 0,    // 000
     M_ALL   = 1,    // 020
@@ -24,28 +24,28 @@ enum {
     M_SYS   = 7     // 160
 };
 
-static const int N = BKMemory::NONE;     // сегмент платой не занят
-static const int R = BKMemory::ROM;      // ПЗУ платы
+static const int N = BKMemory::NONE;     // segment unused by board
+static const int R = BKMemory::ROM;      // board ROM
 
-// Что стоит в сегментах 100000..170000 (до 176777) в каждом режиме: номер
-// сегмента текущей страницы, ПЗУ или ничего. Таблица режимов АльтПро (сводка
-// документации, maxiol.com t5563) - и таблицы ожидаемых кодов теста
-// контроллеров gid v4.77F, с которыми она сходится для реплики
+// Mapping by mode for segments starting at 100000..170000 through 176777.
+// Entries name a segment on the current page, ROM or no mapping.
+// The АльтПро table (documentation summary, maxiol.com t5563) agrees
+// with gid v4.77F controller test expectations for the replica.
 static const int SEGMENTS[8][8] = {
     //  100000 110000 120000 130000 140000 150000 160000 170000
     {   N,     N,     N,     N,     4,     5,     6,     7 },    // 000 Hlt11
     {   4,     5,     6,     7,     0,     1,     2,     3 },    // 020 All
     {   N,     N,     N,     N,     4,     5,     6,     7 },    // 040 ОЗУ11
     {   N,     N,     2,     3,     4,     5,     R,     7 },    // 060 Std10
-    {   0,     1,     2,     3,     4,     5,     6,     7 },    // 100 Hlt10, сегмент 0 только на чтение
+    {   0,     1,     2,     3,     4,     5,     6,     7 },    // 100 Hlt10, segment 0 read-only
     {   0,     1,     2,     3,     4,     5,     6,     7 },    // 120 ОЗУ10
     {   N,     N,     N,     N,     N,     N,     R,     7 },    // 140 Std11
     {   N,     N,     6,     7,     0,     1,     R,     R }     // 160 SYS
 };
 
-// Сигналы, которыми плата отключает память самой машины (разъем МПИ):
-// монитор БК0010 (100000-117777), ПЗУ БОС БК0011М (140000-157777; нужна
-// доработка по контакту B6) и верхнее ОЗУ БК0011М (окно 100000-137777)
+// МПИ signals disable the БК0010 monitor (100000-117777),
+// БК0011М БОС ROM (140000-157777, requires pin B6
+// modification) and БК0011М upper RAM (100000-137777).
 static const bool MON10_OFF[8] = { true,  true,  false, false, true,  true,  false, false };
 static const bool MON11_OFF[8] = { true,  true,  true,  true,  false, false, false, false };
 static const bool UP11_OFF[8]  = { false, true,  false, true,  false, true,  false, true  };
@@ -82,7 +82,7 @@ emulator::Result SMK512::load_config(SystemData *sd)
 void SMK512::reset(bool cold)
 {
     AddressableDevice::reset(cold);
-    set_register(0160);     // SYS, страница 0: с него БК и стартует
+    set_register(0160);     // SYS page 0 boots the БК.
     m_strobe = false;
     m_rd_off = false;
 }
@@ -94,8 +94,8 @@ SMK512::Layout SMK512::decode(unsigned int value)
     return {(value >> MODE_SHIFT) & 7, page};
 }
 
-// Новые режим и страница. Ответы route() зависят только от режима, поэтому
-// разобранные диспетчером страницы сбрасываются лишь при его смене
+// Set mode and page. Only mode affects route(),
+// so only a mode change invalidates cached pages.
 void SMK512::set_register(unsigned int value)
 {
     const unsigned int old_mode = m_layout.mode;
@@ -119,7 +119,7 @@ int SMK512::Layout::source(unsigned int offset, unsigned int access) const
     return segment(SEGMENTS[mode][offset / BKMemory::SEGMENT_BYTES]);
 }
 
-// Отключена ли сигналом платы собственная память машины в этом сегменте
+// Does the board disable host memory in this segment?
 bool SMK512::machine_disabled(unsigned int m, unsigned int segment) const
 {
     if (m_bk11) {
@@ -141,21 +141,21 @@ AddressableDevice * SMK512::machine_device(unsigned int mode, unsigned int offse
 
 unsigned int SMK512::route(unsigned int address, unsigned int mode)
 {
-    // Регистры самой платы: дисковод и винчестер отвечают сами, а запись в
-    // 177130 плата еще и защелкивает
+    // The floppy and hard disk handle their registers.
+    // The board also latches writes to 177130.
     if (address >= OFF_REG && address <= OFF_FDC_END) {
         if (mode == MODE_W) return ROUTE_THROUGH;
         if (!m_rd_off) return ROUTE_PASS;
-        // Чтение запрещено разрядом 2: отвечает то, что плата ставит на эти
-        // адреса, а если ничего - никто
+        // Bit 2 inhibits register reads. Only the board mapping
+        // can answer, possibly leaving the bus unanswered.
         return (m_layout.source(address, MODE_R) != N) ? ROUTE_ANSWER : ROUTE_TIMEOUT;
     }
     if (address >= OFF_HDD && address <= OFF_HDD_END) return ROUTE_PASS;
 
-    // Над страницей ввода-вывода плата отвечает вместе с регистрами машины, и
-    // на магистрали их ответы складываются: конфликт читается единицей. Так
-    // тест gid опрашивает клавиатуру (разряд 6 0177716) в режиме All, где
-    // под регистром лежит его синхрокод с нулем в этом разряде
+    // On the I/O page board and host register data
+    // combine by OR. A conflict reads high. In All mode
+    // gid polls keyboard bit 6 of 0177716 with a zero
+    // in that bit of the underlying sync pattern.
     const int src = m_layout.source(address, mode);
     if (address >= OFF_HIGH) {
         if (src == N) return ROUTE_PASS;
@@ -167,7 +167,7 @@ unsigned int SMK512::route(unsigned int address, unsigned int mode)
         return base_disabled(segment) ? ROUTE_TIMEOUT : ROUTE_PASS;
     if (mode != MODE_W) return ROUTE_ANSWER;
     if (src == R) return ROUTE_TIMEOUT;
-    // Запись видят все: ОЗУ машины под платой тоже ее получает
+    // All listeners see writes, including underlying host RAM.
     return (!base_disabled(segment) && m_bk11 && segment < 4) ? ROUTE_THROUGH : ROUTE_ANSWER;
 }
 
@@ -190,9 +190,9 @@ void SMK512::write_byte(unsigned int offset, unsigned int value)
     else m_ram->set_value(a, value);
 }
 
-// Запись в 177130. Реплика защелкивает значение записью, которая идет сразу
-// за стробом - младшей тетрадой ровно 0110 (оригинал смотрел только на разряды
-// 1 и 2). Разряд 2 каждой записи запрещает чтение 177130/177132
+// Latch the first non-strobe write to 177130 after a strobe.
+// The replica requires low nibble 0110 exactly. The original checked
+// only bits 1 and 2. Bit 2 on any write inhibits 177130/177132 reads.
 void SMK512::write_177130(unsigned int value)
 {
     const bool strobe = (value & 017) == 06;
@@ -211,8 +211,8 @@ unsigned int SMK512::get_direct(unsigned int address)
     return read_byte(address, true);
 }
 
-// Слово по четному адресу не пересекает ни сегмент 4 КБ, ни границу 177000:
-// источник у обоих байтов один
+// An aligned word cannot cross a 4 KiB segment
+// or 177000. Both bytes share a source.
 unsigned int SMK512::get_value_word(unsigned int address)
 {
     const int src = m_layout.source(address, MODE_R);
@@ -224,7 +224,7 @@ unsigned int SMK512::get_value_word(unsigned int address)
     return p[0] | (p[1] << 8);
 }
 
-// Память окна, кроме регистров 177130 и 177132: запись туда переключает режим
+// Exclude 177130 and 177132 from editable window memory. Register writes can switch modes.
 bool SMK512::debug_writable(unsigned int address) const
 {
     return (address & ~3u) != OFF_REG;
@@ -233,8 +233,8 @@ bool SMK512::debug_writable(unsigned int address) const
 void SMK512::set_value(unsigned int address, unsigned int value, bool force)
 {
     (void)force;
-    // В режимах Hlt запись в 177000-177777 ложится и в ОЗУ - по той раскладке,
-    // которая стояла до нее
+    // In Hlt modes writes to 177000-177777 also reach
+    // RAM using the mapping in effect before the write.
     write_byte(address, value & 0xFF);
     if (address == OFF_REG) write_177130(value & 0xFF);
 }
@@ -311,9 +311,9 @@ bool SMK512::get_field(const std::string &field, unsigned int from, unsigned int
         return true;
     }
     if (field == "layout") {
-        // Одной строкой на сегмент 4 КБ (и отдельно на 177000-177777): что
-        // там читается - страница и сегмент памяти платы, ее ПЗУ, память
-        // машины или ничего
+        // Report the read source per 4 KiB segment
+        // and separately for 177000-177777 (board
+        // page and segment, ROM, host memory or none).
         out.numeric = false;
         for (unsigned int s = 0; s < 9; s++) {
             const unsigned int offset = (s < 8) ? s * BKMemory::SEGMENT_BYTES : OFF_HIGH;

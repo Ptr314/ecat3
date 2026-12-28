@@ -8,23 +8,23 @@
 #include "emulator/core.h"
 #include "emulator/devices/common/virq_line.h"
 
-// КР1801ВП1-033 в режиме контроллера байтового параллельного интерфейса
-// (BPIC, github.com/1801BM1/k1801, 033/doc/bpic.md), вместе с КР1801ВП1-034,
-// на которой регистр данных. Режим и адреса задают выводы RC2-RC0; здесь
-// только RC = 000 - выход на принтер, как LP11 DEC: 177514/177516, вектор 200.
+// КР1801ВП1-033 byte parallel interface controller (BPIC,
+// github.com/1801BM1/k1801, 033/doc/bpic.md) with the КР1801ВП1-034 data
+// register. RC2-RC0 select mode and addresses. Only RC = 000 is modelled,
+// a DEC LP11-style printer output at 177514/177516 with vector 200.
 //
-//   +0  РСП  разряд 15 ERR (вход ERR), 7 TR - требование передачи,
-//            6 IET - разрешение прерывания (пишется), 5 DONE (вход DONE)
-//   +2  РИ   запись - байт принтеру
+//   +0 РСП holds ERR (input 15), TR (transfer
+//   request 7), IET (writable interrupt enable 6)
+//   and DONE (input 5). +2 РИ writes a printer byte.
 //
-// Запись РИ защёлкивает байт (nOUT в ВП1-034) и выдаёт строб принтеру (nSC-A,
-// здесь ~strobe = 1). Строб снимается, когда принтер снимает свой запрос (nAC-A,
-// здесь ~request = 0) - взял байт. TR - «принтер просит и строба нет»; на
-// МС1201.04 это внешние вентили D18.4, D38 на выводах REQ и TR. Запрос
-// прерывания - TR при IET, однократный, как у DL11.
+// Writing РИ latches the byte (nOUT on ВП1-034) and strobes the printer
+// (nSC-A, ~strobe = 1). Taking the byte drops request (nAC-A, ~request
+// = 0) and releases the strobe. TR requires a request with no strobe,
+// implemented on МС1201.04 by external gates D18.4 and D38 on REQ
+// and TR. With IET set, TR generates a one-shot interrupt as on DL11.
 //
-// Входы ERR и DONE на МС1201.04 к принтеру не идут (ERR на земле), здесь их
-// разряды нулевые. Режимы ввода (RC = 001, 010, 011) не моделируются.
+// МС1201.04 leaves ERR and DONE off the printer cable (ERR grounded).
+// Both read zero. Input modes RC = 001, 010 and 011 are unimplemented.
 class K1801VP1_033: public AddressableDevice
 {
 private:
@@ -35,18 +35,18 @@ private:
     VirqLine m_irq;
     Interface i_iako;
     Interface i_init;
-    // Линия к принтеру
-    Interface i_data;                   // защёлка ВП1-034
-    // nSC-A: 1 - строб. Слушатель у него один - принтер: он снимает запрос
-    // прямо из change(), и строб снимается вложенным change(0), так что
-    // второй слушатель получил бы устаревшую 1
+    // Printer connection
+    Interface i_data;                   // ВП1-034 latch
+    // nSC-A, high for strobe. The printer must be the only
+    // listener. It drops request inside change(), causing a nested
+    // change(0). A second listener would receive a stale high.
     Interface i_strobe;
-    Interface i_request;                // nAC-A: 1 - принтер просит байт
+    Interface i_request;                // nAC-A, high when the printer requests a byte
 
-    unsigned int m_csr = 0;             // здесь только IET
+    unsigned int m_csr = 0;             // only IET here
     unsigned int m_data = 0;
     bool m_strobe = false;
-    bool m_tr = false;                  // последнее значение TR, для фронта
+    bool m_tr = false;                  // previous TR for edge detection
     bool m_pending = false;
     unsigned int m_vector = 0200;
 

@@ -33,10 +33,10 @@
 #define wd1793_PARAM_V          0x04
 #define wd1793_PARAM_a0         0x01
 
-//задержка записи значения в регистр
-//Если 0 - эмулятор не проходит некоторые тесты
-//Если слишком большое - не работают программы
-//Все значения задержек - в тактах контроллера
+//Register write delay in controller
+//clocks, like all delays here.
+//Zero breaks some tests and excessive
+//delays break applications.
 
 #define wd1793_DELAY_REGISTER       10
 

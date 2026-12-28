@@ -11,10 +11,10 @@
 
 #define IE15_FLAG_PORT  020
 
-//--------------------------- Дизассемблер ----------------------------------//
+//--------------------------- Disassembler ----------------------------------//
 
-// Мнемоники таблицы 7 ТО, числа - восьмеричные, как в ТО. Табличный
-// дизассемблер не годится: JMP переходит на адрес плюс 1
+// Use the mnemonics and octal notation of ТО table 7. A table lookup
+// alone cannot decode JMP, which adds one to the encoded address.
 class DisAsmIE15: public DisAsm
 {
 public:
@@ -84,10 +84,10 @@ unsigned int DisAsmIE15::decode(CommandBytes bytes, MAYBE_UNUSED unsigned int PC
     return out->length;
 }
 
-//--------------------------- Процессор -------------------------------------//
+//--------------------------- Processor -------------------------------------//
 
-// LLA (кроме 07), SFC/SFS 0-4, CFL/SFL (кроме 5 - это перенос), OTA (кроме
-// 16 и 17 - страница регистров)
+// LLA except 07, SFC/SFS 0-4, CFL/SFL except 5
+// (carry), OTA except 16 and 17 (register page select).
 bool IE15CPU::port_op(unsigned op)
 {
     switch (op & 0xF0) {
@@ -113,7 +113,7 @@ void IE15CPU::core_reset()
     memset(m_regs, 0, sizeof(m_regs));
 }
 
-// Только включение питания: тёплый сброс ЭВМ до терминала не доходит
+// Power-on only. A warm system reset does not reach the terminal.
 void IE15CPU::reset(bool cold)
 {
     if (cold) CPU::reset(cold);
@@ -126,7 +126,7 @@ uint8_t IE15CPU::fetch()
     return v;
 }
 
-// Пропуск следующей команды: двухбайтовая (JMP, LDC, LCA) пропускается целиком
+// Skip both bytes of JMP, LDC or LCA.
 void IE15CPU::skip()
 {
     const uint8_t op = fetch() & 0xF0;
@@ -142,15 +142,15 @@ void IE15CPU::execute_one(uint8_t op)
             set_a((uint8_t)t);
             m_cf = (t & 0x100) != 0;
             break;
-        case 0x10:      // JMP: страница из кода, адрес плюс 1
+        case 0x10:      // JMP takes the page from the opcode and adds one to the address.
             m_pc = ((((op & 15) << 8) | arg()) + 1) & 0xFFF;
             break;
-        case 0x20:      // LDC: в старшие разряды - страница
+        case 0x20:      // LDC puts the current page in the high bits.
             set_reg(op & 15, arg() | (m_pc & 0xF00));
             m_pc = (m_pc + 1) & 0xFFF;
             break;
         case 0x30:
-            if (op == 0x30) {           // LCA: БАЛУ не трогает
+            if (op == 0x30) {           // LCA leaves БАЛУ unchanged.
                 m_a = arg();
                 m_pc = (m_pc + 1) & 0xFFF;
             } else if (op == 0x33) {    // RAL
@@ -159,7 +159,7 @@ void IE15CPU::execute_one(uint8_t op)
                 set_a((uint8_t)((m_a >> 1) | (m_a << 7)));
             } else note_unsupported("opcode " + oct_str(op, 3));
             break;
-        case 0x40: {    // DSR: регистр и БАЛУ; пропуск, если стало 377
+        case 0x40: {    // DSR updates the register and БАЛУ. Skip on 377.
             const uint8_t v = (uint8_t)(reg_lo(op & 15) - 1);
             set_reg(op & 15, v);
             set_b(v);
@@ -185,13 +185,13 @@ void IE15CPU::execute_one(uint8_t op)
                 default: note_unsupported("opcode " + oct_str(op, 3)); break;
             }
             break;
-        case 0x60:      // LLA: порт 07 не подключён - 377
+        case 0x60:      // LLA reads 377 from unconnected port 07.
             set_a((op == 0x67) ? 0xFF : (uint8_t)mm->read_port(op & 15));
             break;
         case 0x70:      // JMI
             m_pc = reg(op & 15) & 0xFFF;
             break;
-        case 0x80: {    // SFC/SKP: пропуск при сброшенном, SFS/NOP - при установленном
+        case 0x80: {    // SFC/SKP skips on clear, SFS/NOP on set.
             bool f;
             switch (op & 7) {
                 case 5:  f = (m_b & 0x80) != 0; break;
@@ -204,17 +204,17 @@ void IE15CPU::execute_one(uint8_t op)
         }
         case 0x90: set_a(m_a & reg_lo(op & 15)); break;     // AND
         case 0xA0: set_a(m_a ^ reg_lo(op & 15)); break;     // XOR
-        case 0xB0:      // CS: в БАЛУ A - R - 1, при равенстве это 377 - пропуск
+        case 0xB0:      // CS puts A - R - 1 in БАЛУ. Skip on equality (377).
             set_b((uint8_t)(m_a - reg_lo(op & 15) - 1));
             if (m_zf) skip();
             break;
-        case 0xC0:      // CFL/SFL; флаг 5 - это перенос
+        case 0xC0:      // CFL/SFL both clear carry for flag 5.
             if ((op & 7) == 5) m_cf = false;
             else mm->write_port(IE15_FLAG_PORT | (op & 7), (op >> 3) & 1);
             break;
         case 0xD0: set_a(reg_lo(op & 15)); break;           // LDA
-        case 0xE0: set_reg(op & 15, m_b | (m_pc & 0xF00)); break;   // STA - из БАЛУ
-        default:        // OTA - из БАЛУ; 16 и 17 - страница регистров
+        case 0xE0: set_reg(op & 15, m_b | (m_pc & 0xF00)); break;   // STA takes its data from БАЛУ.
+        default:        // OTA outputs БАЛУ. Ports 16 and 17 select the register page.
             if (op == 0xFE) m_rf = true;
             else if (op == 0xFF) m_rf = false;
             else mm->write_port(op & 15, m_b);
@@ -231,9 +231,9 @@ unsigned int IE15CPU::execute()
     if (m_debug == DEBUG_STOPPED) return 0;
 
     if (m_debug == DEBUG_OFF) {
-        // Первая команда пакета может быть портовой: всё до неё уже отсчитано
-        // Код, прочитанный для проверки, и исполняется: чтение через маппер
-        // одно на команду
+        // A port access can start a batch since earlier clocks have been
+        // delivered. Reuse the opcode read for lookahead within the batch.
+        // The first opcode beyond the batch is fetched again on the next call.
         unsigned n = 0;
         uint8_t op = (uint8_t)mm->read(m_pc);
         do {
@@ -256,7 +256,7 @@ unsigned int IE15CPU::read_mem(unsigned int address)
     return mm->read(address);
 }
 
-// Программная память - только ПЗУ, процессор в неё не пишет
+// Program memory is ROM. The processor never writes it.
 void IE15CPU::write_mem(unsigned int address, unsigned int data)
 {
     mm->write(address, data);
@@ -325,7 +325,7 @@ emulator::Result IE15CPU::load_state(const StateReader &r)
     if (!res) return res;
     r.u("PC", m_pc);
     r.u("A", m_a);
-    // В снимке без БАЛУ STA и OTA брали аккумулятор: пусть БАЛУ равен ему
+    // Older snapshots used A for STA and OTA. Seed the missing БАЛУ from A.
     m_b = m_a;
     r.u("B", m_b);
     r.b("C", m_cf);

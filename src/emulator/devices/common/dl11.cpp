@@ -11,18 +11,18 @@
 #define REG_XCSR        2
 #define REG_XBUF        3
 
-#define CSR_DONE        0000200     // разряд 7 - готовность
-#define CSR_IE          0000100     // разряд 6 - разрешение прерывания
-#define XCSR_MAINT      0000004     // разряд 2 - петля
-#define XCSR_BREAK      0000001     // разряд 0 - обрыв
-#define RCSR_OVERRUN    0010000     // разряд 12 - переполнение
+#define CSR_DONE        0000200     // bit 7, ready
+#define CSR_IE          0000100     // bit 6, interrupt enable
+#define XCSR_MAINT      0000004     // bit 2, loopback
+#define XCSR_BREAK      0000001     // bit 0, break
+#define RCSR_OVERRUN    0010000     // bit 12, overrun
 
 #define CALLBACK_CHAIN  1
 #define CALLBACK_IAKO   2
 #define CALLBACK_INIT   3
 #define CALLBACK_RXD    4
 
-// Посылок на символ: старт, восемь данных и стоп
+// Bit periods per character (one start, eight data, one stop)
 #define BITS_PER_CHAR   10
 
 DL11::DL11(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -39,7 +39,7 @@ DL11::DL11(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_rx_free(this, im, 1, "rx_free", MODE_W)
     , i_cts(this, im, 1, "cts", MODE_R)
 {
-    m_clocked = true;   // clock() переопределён
+    m_clocked = true;   // clock() is overridden
     can_read = true;
     can_write = true;
     addresable_size = 8;
@@ -62,16 +62,16 @@ emulator::Result DL11::load_config(SystemData *sd)
             "{DL11|" + std::string(QT_TRANSLATE_NOOP("DL11", "Incorrect baud rate")) + "} " + name);
     m_char_ticks = (uint64_t)m_system_clock * BITS_PER_CHAR / m_baud;
 
-    // Порт хоста, заданный конфигурацией. Если его нет или он занят, это не
-    // мешает машине: линия просто никуда не выходит, поле connected - 0
+    // A missing or busy host port leaves the configured line
+    // disconnected (connected = 0). The machine can still run.
     m_line.open_configured(read_confg_value(cd, "port", false, std::string("")), m_baud);
 
     return emulator::Result::ok();
 }
 
-// Сброс регистров - и при включении, и по INIT магистрали: приёмник пуст,
-// передатчик свободен, прерывания, петля и обрыв сняты. Заводской тест СА
-// проверяет это сразу после команды RESET
+// Power-up and bus INIT empty the receiver, free the
+// transmitter and clear interrupts, loopback and break.
+// The СА factory test checks this immediately after RESET.
 void DL11::init_registers()
 {
     m_rcsr = 0;
@@ -88,7 +88,7 @@ void DL11::init_registers()
     update_rx_free();
 }
 
-// Готовность приёмника наружу: 1, пока в нём нет непрочитанного байта
+// Signal receive capacity externally while no unread byte is pending.
 void DL11::update_rx_free()
 {
     if (i_rx_free.linked == 0) return;
@@ -96,8 +96,8 @@ void DL11::update_rx_free()
     if ((i_rx_free.value & 1) != v) i_rx_free.change(v);
 }
 
-// Передатчик начинает символ, только когда на ~cts разрешение (если линия
-// подключена)
+// If connected, ~cts must grant
+// permission before a character starts.
 bool DL11::tx_blocked()
 {
     return i_cts.linked > 0 && (i_cts.value & 1) == 0;
@@ -109,14 +109,14 @@ void DL11::reset(MAYBE_UNUSED bool cold)
     init_registers();
 }
 
-//--------------------------- Линия -----------------------------------------//
+//--------------------------- Line ------------------------------------------//
 
 void DL11::receive(uint8_t value)
 {
-    // Байт, пришедший в занятый приёмник, пропадает, а в RCSR встаёт
-    // переполнение. Из порта хоста и из сценария так не бывает - оттуда байт
-    // берётся, только когда приёмник свободен; переполниться могут петля и
-    // линия к другому устройству (~rxd)
+    // A busy receiver loses the incoming byte and
+    // sets overrun in RCSR. Host and script bytes
+    // wait for room. Only loopback and another
+    // device on ~rxd can overrun this receiver.
     if (m_rcsr & CSR_DONE) {
         m_rcsr |= RCSR_OVERRUN;
         m_overruns++;
@@ -137,7 +137,7 @@ void DL11::transmit_done()
     m_sent++;
     put(b);
 
-    // Петля (разряд 2) и заглушка на разъёме возвращают байт в свой приёмник
+    // Both internal loopback (bit 2) and a loopback plug return the transmitted byte to this receiver.
     if ((m_xcsr & XCSR_MAINT) || m_plug)
         receive(b);
     else {
@@ -161,8 +161,8 @@ void DL11::clock(unsigned int counter)
         }
     }
 
-    // Приёмник смотрит на линию раз в время символа: так байты идут с
-    // настоящей скоростью, а порт хоста не опрашивается на каждой команде
+    // Poll once per character time to keep line speed
+    // without polling the host on every instruction.
     if (m_rx_left > 0) {
         m_rx_left -= counter;
         return;
@@ -170,14 +170,14 @@ void DL11::clock(unsigned int counter)
     if (m_rcsr & CSR_DONE) return;
 
     m_rx_left = (int64_t)m_char_ticks;
-    // В петле и с заглушкой линия хоста отключена, чужое сюда не приходит
+    // Internal and plug loopback both disconnect external host input.
     uint8_t b;
     if (m_line.next(b, !((m_xcsr & XCSR_MAINT) || m_plug))) receive(b);
 }
 
-// Номер станции СА: разряды 0-3 номера ложатся в разряды 8-11 регистров,
-// разряды 4-5 - в 13-14, мимо разряда 12 (переполнения). Так же его кладёт
-// UKNCBTL и так же собирает обратно ПЗУ (165304)
+// Map СА station bits 0-3 to register bits 8-11 and bits
+// 4-5 to 13-14, skipping overrun bit 12. UKNCBTL does
+// the same and ROM code at 165304 reverses the mapping.
 void DL11::set_station(int station)
 {
     if (station < 0) { m_station = -1; m_station_bits = 0; return; }
@@ -186,45 +186,45 @@ void DL11::set_station(int station)
     m_station_bits = ((n & 017) | ((n & 060) << 1)) << 8;
 }
 
-//--------------------------- Прерывания ------------------------------------//
+//--------------------------- Interrupts ------------------------------------//
 
 void DL11::interface_callback(unsigned int callback_id, unsigned int new_value, MAYBE_UNUSED unsigned int old_value)
 {
     if (callback_id == CALLBACK_RXD) {
-        // Байт с другого конца линии. Устройство там выставляет его, когда
-        // последняя посылка уже прошла (так делают и dl11, и i8251), и
-        // приёмник берёт его сразу: не успела программа забрать прошлый -
-        // переполнение, как на настоящей линии. Очередь - только для
-        // сценария и порта хоста, которые ждут готовности приёмника
+        // The remote device (dl11 or i8251) presents the
+        // complete byte after the last bit period. Accept
+        // it immediately, signalling overrun if software has
+        // yet to read the previous byte. Only script and host
+        // input queue bytes until the receiver is ready.
         receive((uint8_t)(new_value & 0xFF));
         return;
     }
     if (callback_id == CALLBACK_INIT) {
-        // Импульс RESET - это change(1) и change(0), и сброс делает первая
-        // половина. Прежнее значение не проверяется: до первого RESET линия
-        // хранит _FFFF, и по нему первый импульс был бы пропущен
+        // Reset on change(1) of the RESET pulse, followed
+        // by change(0). Testing the old level would miss
+        // the first pulse since the initial value is _FFFF.
         if (new_value & 1) init_registers();
         return;
     }
     if (callback_id == CALLBACK_IAKO) {
-        // Процессор взял прерывание с этим вектором - снять его запрос
+        // CPU acknowledged this vector. Clear its request.
         const unsigned int vector = new_value & 0xFFFF;
         if (vector == 0) return;
         if (vector == m_rx_vector) m_rx_pending = false;
         if (vector == m_tx_vector) m_tx_pending = false;
     }
-    // Иначе - чужой запрос по цепочке: пересчитать предложенное процессору
+    // A downstream request changed. Recompute the vector offered to the CPU.
     update_irq();
 }
 
 void DL11::update_irq()
 {
-    // Свой запрос вперёд чужого, приём старше передачи
+    // Local requests precede downstream requests. Receive precedes transmit.
     const unsigned int own = m_rx_pending ? m_rx_vector : (m_tx_pending ? m_tx_vector : 0);
     m_irq.offer(VirqLine::chain(own, i_virq_in, i_vector_in));
 }
 
-//--------------------------- Регистры --------------------------------------//
+//--------------------------- Registers --------------------------------------//
 
 void DL11::set_rcsr(unsigned int value)
 {
@@ -249,7 +249,7 @@ void DL11::set_xcsr(unsigned int value)
 
 unsigned int DL11::get_value_word(unsigned int address)
 {
-    // Номер станции СА виден в старших разрядах любого регистра
+    // All registers expose the СА station number in their upper bits.
     switch ((address >> 1) & 3) {
     case REG_RCSR: return m_rcsr | m_station_bits;
     case REG_RBUF: {
@@ -261,8 +261,8 @@ unsigned int DL11::get_value_word(unsigned int address)
         return v | m_station_bits;
     }
     case REG_XCSR: return m_xcsr | m_station_bits;
-    // XBUF только для записи; чтение даёт постоянный байт, у УК-НЦ - 0360 у СА
-    // и 0370 у С2 (их ждёт заводской тест СА, так же отвечает UKNCBTL)
+    // XBUF is write-only. Reads return a constant, 0360 on УК-НЦ СА and 0370
+    // on С2, as expected by the СА factory test and returned by UKNCBTL.
     default:       return m_xbuf_read | m_station_bits;
     }
 }
@@ -282,11 +282,11 @@ void DL11::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSED
         update_irq();
         break;
     default:
-        break;                      // RBUF не пишется
+        break;                      // RBUF is read-only.
     }
 }
 
-// Отладчик и LOG видят принятый байт, не снимая готовности приёмника
+// Debugger and LOG can inspect the byte without clearing receive ready.
 unsigned DL11::get_direct(unsigned address)
 {
     const unsigned int w = (((address >> 1) & 3) == REG_RBUF)
@@ -303,15 +303,15 @@ unsigned int DL11::get_value(unsigned int address)
 
 void DL11::set_value(unsigned int address, unsigned int value, bool force)
 {
-    // Все разряды, которые пишет программа, - в младшем байте, и передачу
-    // начинает запись младшего байта XBUF. Запись старшего байта ничего не
-    // меняет: раньше она становилась словом с нулевым младшим байтом, и MOVB
-    // в 176577 передавал ноль, а в 176571 снимал разрешение прерывания
+    // All writable bits are in the low byte. Writing XBUF
+    // low starts transmission. Ignore high-byte writes.
+    // Expanding them to words with low byte zero made MOVB
+    // to 176577 send zero and MOVB to 176571 disable interrupts.
     if (address & 1) return;
     set_value_word(address, value & 0xFF, force);
 }
 
-//--------------------------- Сценарии --------------------------------------//
+//--------------------------- Scripts ----------------------------------------//
 
 ConfigFields DL11::get_config_fields()
 {

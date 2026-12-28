@@ -6,21 +6,21 @@
 #include "uknc_sound.h"
 #include "uknc_timer.h"
 
-#define IN_LINE     0x01        // разряд 7 регистра
-#define IN_GRID     0x3E        // разряды 8-12
+#define IN_LINE     0x01        // register bit 7
+#define IN_GRID     0x3E        // bits 8-12
 
-// Отводы счётчика таймера для разрядов 8-12. При полном двенадцатиразрядном
-// счёте с шагом 16 мкс это и есть сетка 61 Гц, 244 Гц, 488 Гц, 977 Гц, 7.8 кГц
-// из описания; с другой уставкой в 177712 сетка вся целиком уезжает за ней.
-// В описании это разряды 3, 6, 7, 8, 10 - счёт там с единицы
+// Timer taps for bits 8-12. A full 12-bit count at 16 us
+// per step gives 61, 244, 488, 977 Hz and 7.8 kHz.
+// Reloading 177712 shifts the whole grid. The manual
+// numbers the taps 3, 6, 7, 8 and 10 counting from one.
 static const unsigned int GRID_TAPS[5] = {9, 7, 6, 5, 2};
 
-// Срез фильтра, стоящего на шагах счётчика. Выше слышимой части обертонов,
-// чтобы не глушить их (при 10 кГц звук выходил глухим: пятая гармоника ноты в
-// 2 кГц теряла 8 дБ), и достаточно низко, чтобы меандр паузы (55 кГц) не
-// завернулся в слышимое: второй порядок даёт там -22 дБ, остальное добирает
-// усреднение по отрезку. Тембр задаёт фильтр на выходе устройства (параметр
-// lpf), этот - про то, чего живой динамик не воспроизводит вовсе
+// Counter-step filter cutoff. Preserve audible harmonics (a
+// 10 kHz cutoff dulled the fifth harmonic of a 2 kHz note
+// by 8 dB) while suppressing aliases from the 55 kHz square
+// wave used for rests. The second-order response gives
+// about -22 dB there, with additional interval averaging.
+// The output lpf parameter controls timbre separately.
 #define GRID_CUTOFF 15000
 
 UKNCSound::UKNCSound(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -40,9 +40,9 @@ emulator::Result UKNCSound::load_config(SystemData *sd)
     emulator::Result res = GenericSound::load_config(sd);
     if (!res) return res;
 
-    //Какому таймеру принадлежит счётчик. Без параметра берётся единственный
-    //таймер машины - так открывается состояние, записанное до того, как сетку
-    //стало откуда брать: конфигурация внутри снимка своя и переписать её нельзя
+    //Select the timer driving the counter. Older
+    //snapshots embed configurations predating this
+    //parameter, so fall back to the machine's timer.
     const std::string timer_name = cd->get_parameter("timer", false).value;
     if (!timer_name.empty())
         m_timer = dynamic_cast<UKNCTimer*>(im->dm->get_device_by_name(timer_name, false));
@@ -100,15 +100,15 @@ bool UKNCSound::level_at(unsigned int counter) const
 {
     const unsigned int in = i_input.value;
 
-    // Разряд 7 в нуле глушит всё
+    // Bit 7 clear mutes everything.
     if ((in & IN_LINE) == 0) return false;
 
     const unsigned int grid = (in & IN_GRID) >> 1;
     if (grid == 0) return true;
 
-    // Включённые частоты собираются «по И»: звучит, пока ни одна из них не
-    // подняла свой уровень. Это NOR, а не AND, но перевёрнутая волна звучит
-    // так же, и UKNCBTL собирает именно так
+    // Sound only while all selected taps are low. This implements
+    // the described conjunction with active-low inputs (NOR as
+    // in UKNCBTL). Inverting the output preserves the sound.
     for (unsigned int i = 0; i < 5; i++)
         if ((grid & (1u << i)) && ((counter >> GRID_TAPS[i]) & 1))
             return false;
@@ -123,8 +123,8 @@ bool UKNCSound::level() const
 void UKNCSound::clock(unsigned int counter)
 {
     GenericSound::clock(counter);
-    // Где счётчик стоял, когда уровень считали в последний раз: calc_sound_value()
-    // зовётся из GenericSound::clock() выше, поэтому отметка ставится после него
+    // Remember the counter position after
+    // GenericSound::clock() calls calc_sound_value() above.
     if (m_timer != nullptr)
     {
         m_seen_steps = m_timer->steps();
@@ -134,35 +134,35 @@ void UKNCSound::clock(unsigned int counter)
 
 int16_t UKNCSound::calc_sound_value()
 {
-    // Уровень за прошедший отрезок, а не в его конце. Устройство тактуется раз
-    // в команду периферийного процессора - десяток-другой тактов, - а счётчик,
-    // с которого снимается сетка, шагает каждые 12 тактов. Взять его значение
-    // на границе команды значит растянуть один шаг на всю команду, а соседние
-    // выбросить: пауза мелодии («уставка 8» - меандр 55 кГц, которого на живой
-    // машине не слышно вовсе) превращалась в широкополосную грязь посреди
-    // слышимого диапазона, и та же грязь лежала под каждой нотой.
+    // Average the elapsed interval. A peripheral instruction
+    // spans roughly ten to twenty clocks, while the counter
+    // can step every 12 clocks. Sampling only at instruction
+    // boundaries would stretch one step over the entire instruction
+    // and discard adjacent ones. A rest (reload 8, an inaudible
+    // 55 kHz square wave on hardware) then produced broadband
+    // audible noise under every note and during silence.
     //
-    // Поэтому отрезок собирается по времени: кусок от его начала до первого
-    // шага, целые шаги между ними и кусок от последнего шага до конца. Фазу
-    // даёт сам таймер, так что делить такты пополам не приходится.
+    // Weight the initial partial step, complete steps
+    // and final partial step by duration. Use the timer's
+    // actual phase instead of splitting clocks evenly.
     //
-    // И по дороге уровень проходит через фильтр нижних частот, поставленный на
-    // шаги счётчика. Это единственное место во всём тракте, где отсчёты идут
-    // равномерно: шаг - ровно 12 тактов, тогда как отрезки приходят длиной в
-    // команду, а отсчёты звуковой карты берутся ещё в двадцать раз реже.
-    // Поэтому здесь фильтр и работает - до всякого прореживания. Меандр паузы
-    // (55 кГц) он давит на тридцать децибел, и то, что раньше сворачивалось
-    // внутрь слышимого диапазона грязью, до прореживания просто не доживает;
-    // на самих нотах (сотни герц) он не сказывается никак.
+    // Low-pass filter at counter steps before decimation.
+    // These are the only uniformly spaced samples here
+    // (12 clocks at the fastest setting). Instruction intervals
+    // vary and the sound device samples about twenty times
+    // less often. Filtering with interval averaging gives
+    // roughly 30 dB suppression of the 55 kHz rest signal
+    // before it can alias into the audible band. Fundamentals
+    // at hundreds of hertz are essentially unaffected.
     //
-    // Всё это - только пока сетка звучит сама. Без неё уровень меняет одна
-    // запись в регистр, и GenericSound спрашивает его лишь после записи
-    // (m_self_volatile): прогнанный через фильтр, он запоминался бы на взлёте,
-    // посреди переходного процесса, и держался бы так до следующей записи. Так
-    // и выходило у DESCENT, который играет разрядом 7 из прерываний таймера:
-    // вместо меандра - лестница из случайных уровней. Поэтому здесь отдаётся
-    // сам уровень, а фильтр ставится на него, чтобы сетка, включившись,
-    // начала с места, а не со старого состояния
+    // Only filter a running grid. With the grid off the level
+    // changes on register writes alone and GenericSound samples
+    // only after a change (m_self_volatile). Filtering that
+    // single value would freeze a transient until the next
+    // write. DESCENT toggles bit 7 in timer interrupts
+    // and produced irregular steps instead of a square wave.
+    // Return the raw level and prime the filter with it
+    // so re-enabling the grid starts at the current level.
     if (!m_self_volatile)
     {
         const bool on = level();
@@ -176,8 +176,8 @@ int16_t UKNCSound::calc_sound_value()
         const double step = m_timer->counter_step_cycles();
         if (d > 0 && d < UKNC_TIMER_STEP_LOG && step > 0.0)
         {
-            //Период счёта программа меняет разрядами 1-2 регистра 177710, и
-            //вместе с ним меняется частота, на которой стоит фильтр
+            //Bits 1-2 of 177710 change the counting period
+            //and therefore the filter's sample rate.
             const double rate = (double)m_system_clock / step;
             if (rate != m_grid_rate)
             {
@@ -185,7 +185,7 @@ int16_t UKNCSound::calc_sound_value()
                 m_grid_filter.setup((float)rate, (float)GRID_CUTOFF);
             }
 
-            //До первого шага держался уровень, на котором кончился прошлый отрезок
+            //Hold the previous interval's final level until the first step.
             double w = step - m_prev_phase;
             if (w < 0.0) w = 0.0;
             double sum = m_grid_last * w;
@@ -196,7 +196,7 @@ int16_t UKNCSound::calc_sound_value()
             {
                 const unsigned int v = m_timer->step_value((unsigned int)d - i);
                 m_grid_last = m_grid_filter.process(level_at(v) ? 1.0f : -1.0f);
-                //Последний шаг длится до конца отрезка, а не целый период
+                //Count only the portion of the last step within the interval.
                 const double dur = (i < (unsigned int)d) ? step : tail;
                 sum += m_grid_last * dur;
                 total += dur;
@@ -204,8 +204,8 @@ int16_t UKNCSound::calc_sound_value()
 
             if (total > 0.0)
             {
-                //Фильтр Баттерворта звенит, и на фронте ноты выброс выходит за
-                //единицу: без ограничения он завернулся бы в int16 щелчком
+                //Clamp Butterworth ringing above unity at note
+                //onset to avoid int16 wraparound clicks.
                 double v = sum / total;
                 if (v > 1.0) v = 1.0;
                 else if (v < -1.0) v = -1.0;
@@ -213,7 +213,7 @@ int16_t UKNCSound::calc_sound_value()
             }
         }
     }
-    //Счётчик с прошлого раза не двинулся - уровень такой, какой есть
+    //No counter advance since last call. Keep the current level.
     return (int16_t)(level() ? m_amplitude : -m_amplitude);
 }
 

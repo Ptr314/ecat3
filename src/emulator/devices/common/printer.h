@@ -8,22 +8,22 @@
 #include "connector.h"
 #include "byte_tap.h"
 
-// Принтер на линиях параллельного порта: байт на ~data, строб на ~strobe,
-// ответ - ~busy, ~ready, ~online. Сам он ничего не печатает: принятые байты
-// идут в поля output/text и в окно «Порты ввода-вывода», откуда их можно
-// записать в файл.
+// Parallel printer with ~data and ~strobe inputs
+// and ~busy, ~ready and ~online outputs. Accepted bytes
+// appear in output/text and in the I/O Ports window
+// for saving to a file. No physical printing takes place.
 //
-// Байт берётся по подъёму ~strobe (строб с активным нулём подаётся через !).
-// С этого момента принтер занят (busy = 1, ready = 0) на время char_time, потом
-// снова готов. Так с ним работают все три порта машин:
-//   - ДВК-4, КР1801ВП1-033: строб снимается, когда принтер снимает готовность
-//     (запрос nAC-A), а готовность вернувшаяся - это прерывание;
-//   - БК, порт 177714 (БОС): ждёт готовности в разряде 14 входа, поднимает
-//     разряд 14 выхода и ждёт, пока готовность пропадёт;
-//   - УК-НЦ, ВВ55: подтверждение (PB7) - занятость принтера.
+// Latch a byte on rising ~strobe (invert active-low wiring
+// with !). Set busy = 1 and ready = 0 for char_time,
+// then return to ready. On ДВК-4 the КР1801ВП1-033
+// drops strobe when ready (request nAC-A) falls and
+// interrupts when ready returns. The БК БОС routine
+// at port 177714 waits for input bit 14, raises
+// output bit 14 and waits for ready to drop. On УК-НЦ
+// the ВВ55 reads busy as the acknowledgement on PB7.
 //
-// Отключённый принтер (команда plug, параметр plugged или разъём, на котором
-// он стоит) строб не слушает и на всех выходах держит 0.
+// A printer disconnected via plug, plugged or its
+// socket ignores strobes and drives all outputs low.
 class Printer : public PluggableDevice, public ByteTap
 {
 private:
@@ -37,9 +37,9 @@ private:
     bool m_ack = false;
     void cancel();
 
-    uint64_t m_char_ticks = 0;          // время байта в тактах домена
+    uint64_t m_char_ticks = 0;          // byte time in domain clocks
     bool m_busy = false;
-    int64_t m_left = 0;                 // сколько ещё занят
+    int64_t m_left = 0;                 // remaining busy time
     unsigned int m_printed = 0;
 
     void update_lines(bool all = false);

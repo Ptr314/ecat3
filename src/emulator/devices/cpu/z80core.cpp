@@ -858,10 +858,10 @@ inline void z80core::do_outi_outd(int16_t hlinc)
 {
     PartsRecLE T;
     T.b.L = read_mem(REG_HL);
-    //B уменьшается ДО обращения к порту: у OUTI на A8-A15 уходит уже новое
-    //значение, в отличие от INI, где порядок обратный. Видно это только
-    //устройству, читающему полный адрес порта, - у нас такие есть на Арго,
-    //и оба по чтению, так что поведение машин не меняется
+    //OUTI decrements B before the port access, so A8-A15 carry
+    //the new value. INI does the reverse. Only devices decoding
+    //the full port address can tell. Both such devices on Арго use it
+    //on reads, so this ordering change for writes has no effect there.
     REG_B--;
     write_port(REG_BC, T.b.L);
     MEMPTR = REG_BC + hlinc;

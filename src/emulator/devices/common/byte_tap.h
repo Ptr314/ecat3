@@ -11,40 +11,40 @@
 
 #include "emulator/core.h"
 
-// Что программа вывела в порт: последовательная линия (DL11) или принтер.
-// Примесь, не устройство: устройство отдаёт сюда каждый байт, ушедший наружу
-// (put), а отсюда его берут двое.
+// Mixin for observing bytes sent to a serial
+// line (DL11) or printer. The device calls put
+// for each outgoing byte. Two consumers see it.
 //
-//   - Поля output и text сценариев и MCP: последние OUTPUT_SIZE байтов в
-//     кольце. Его пишет и читает поток эмуляции.
-//   - Окно «Порты ввода-вывода»: отвод (set_tap/take_tap) включает окно, и
-//     пока он включён, байты копятся в буфере под мьютексом; окно забирает их
-//     из потока GUI по таймеру - ни обратного вызова на байт, ни invoke().
-//     Предел - на случай, если окно не забирает.
+//   Scripts and MCP read output and text from a ring holding
+//   the last OUTPUT_SIZE bytes, accessed on the emulation
+//   thread. The I/O Ports window enables a separate tap
+//   (set_tap/take_tap). A GUI timer drains its mutex-protected
+//   buffer without per-byte callbacks or invoke().
+//   Bound the buffer in case the window stops draining it.
 //
-// Ни то, ни другое не состояние машины: снимок их не сохраняет.
+// Neither history belongs in a machine snapshot.
 class ByteTap
 {
 public:
     virtual ~ByteTap() = default;
 
-    // Для окна портов, из потока GUI: включить отвод и забрать накопленное
+    // GUI thread operations to enable the port tap and drain pending bytes
     void set_tap(bool on);
     void take_tap(std::vector<uint8_t> &out);
 
 protected:
-    // Байт ушёл наружу
+    // Byte sent by the device
     void put(uint8_t b);
 
-    // Поля output и text: true, если field - одно из них
+    // Return true for the output and text fields.
     bool get_output_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out) const;
-    // Их описания, для get_device_fields()
+    // Field descriptions for get_device_fields()
     static void add_output_fields(std::vector<DeviceFieldInfo> &r);
 
 private:
     static const unsigned int OUTPUT_SIZE = 1024;
     uint8_t m_output[OUTPUT_SIZE] = {};
-    unsigned int m_put = 0;             // сколько байтов прошло через кольцо
+    unsigned int m_put = 0;             // total bytes through the ring
 
     static const size_t TAP_LIMIT = 1 << 20;
     std::atomic<bool> m_tap_on{false};

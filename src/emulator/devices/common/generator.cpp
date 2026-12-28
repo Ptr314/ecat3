@@ -68,7 +68,7 @@ void Generator::interface_callback(unsigned int callback_id, unsigned int new_va
         return;
     }
 
-    //Фронт входа запуска: выдать импульс, если разрешено
+    //On a trigger edge emit a pulse if enabled.
     if (((new_value & 1) != 0) && ((old_value & 1) == 0) && enabled)
     {
         in_pulse = true;

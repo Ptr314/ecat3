@@ -21,11 +21,11 @@
 #define MX_GO       0040000
 #define MX_TR       0100000
 
-// Разряды, которые программа пишет и потом читает обратно
+// Bits software can write and read back
 #define MX_STORED   (MX_WRITE | MX_TOPHEAD | MX_MON | MX_DIR | MX_DRIVE | MX_DRVSE_L)
 
 #define MX_SYNC         0000363
-#define MX_MAX_TRACK    84          // дальше головка не идёт
+#define MX_MAX_TRACK    84          // head travel limit
 
 DVKMX::DVKMX(InterfaceManager *im, EmulatorConfigDevice *cd):
       FDC(im, cd)
@@ -46,7 +46,7 @@ emulator::Result DVKMX::load_config(SystemData *sd)
     if (!res) return res;
     m_drives_count = list.size();
 
-    // Линия стороны общая для всех приводов, как на кабеле
+    // All drives share the side line as on the cable.
     LinkData ld;
     ld.s.i = &i_side;
     ld.s.shift = 0;
@@ -63,12 +63,12 @@ emulator::Result DVKMX::load_config(SystemData *sd)
         ld.s.i->connect(ld.s, ld.d, false);
     }
 
-    // 300 об/мин, ячейка FM 4 мкс - слово из 16 разрядов идёт 128 мкс
+    // At 300 rpm with 4 us FM cells a 16-bit word takes 128 us.
     const uint64_t clock = (m_system_clock != 0) ? m_system_clock : 8000000;
     m_rev_ticks = clock / 5;
     m_word_ticks = clock * 128 / 1000000;
     if (m_word_ticks == 0) m_word_ticks = 1;
-    m_index_ticks = clock / 250;        // индексный импульс 4 мс
+    m_index_ticks = clock / 250;        // 4 ms index pulse
     m_timer_ticks = clock / 2000;
 
     update_drive_lines();
@@ -103,7 +103,7 @@ bool DVKMX::selected_loaded()
 void DVKMX::update_drive_lines()
 {
     i_select.change((m_csr & MX_DRIVE) >> 2);
-    // Привод берёт сторону как ~side, по выводу SIDE кабеля
+    // Drive ~side follows the cable SIDE pin.
     i_side.change((m_csr & MX_TOPHEAD) ? 0 : 1);
     i_motor_on.change(((m_csr & MX_MON) && current() != nullptr) ? 0 : 1);
 }
@@ -118,9 +118,9 @@ unsigned int DVKMX::get_selected_drive()
     return (m_csr & MX_DRIVE) >> 2;
 }
 
-// Привод работает дорожками целиком (режим fm_dvk_mx). Если он оказался в
-// режиме секторов - конфигурация без этого режима или снимок, сделанный до
-// него, - плоский образ перестраивается в дорожки при первом обращении
+// The drive uses whole tracks (fm_dvk_mx).
+// On first access convert flat sectors from older
+// snapshots or configurations still in sector mode.
 FDD * DVKMX::track_drive(Drive * d)
 {
     if (d == nullptr || d->fdd == nullptr || d->fdd->get_loaded() == 0) return nullptr;
@@ -128,15 +128,15 @@ FDD * DVKMX::track_drive(Drive * d)
     return d->fdd->whole_track() ? d->fdd : nullptr;
 }
 
-// Сторона под головкой: у одностороннего привода головка одна, и линию
-// выбора стороны он не слушает (как и FDD)
+// A single-sided drive ignores side select
+// since it has only one head, as in FDD.
 int DVKMX::head_side(FDD * f)
 {
     return (f->get_sides() > 1 && (m_csr & MX_TOPHEAD)) ? 1 : 0;
 }
 
-// Дорожка под головкой выбранного привода, словами - как она лежит на диске:
-// и записанная программой, и собранная из плоского образа по образцу RT-11
+// Read the selected track as recorded words, whether written
+// by software or built from a flat image using RT-11 layout.
 void DVKMX::build_track()
 {
     const unsigned int words = (unsigned int)(m_rev_ticks / m_word_ticks);
@@ -152,10 +152,10 @@ void DVKMX::build_track()
         m_track[i] = (uint16_t)(bytes[i * 2] | (bytes[i * 2 + 1] << 8));
 }
 
-// Записанные слова - на дорожку с индекса, как их положила головка; дальше
-// дорожка остаётся, какой была. Формат дорожки - программы: TESTMX кончает
-// её одним словом дорожка * 2 + сторона, RT-11 - тремя словами 0101400 + то
-// же, тест разметки может оставить её без синхрослова
+// Write from index in head order and preserve the untouched
+// tail. Software chooses the format. TESTMX ends with one
+// word (track * 2 + side), RT-11 with three words containing
+// 0101400 plus that value. Format tests can omit sync entirely.
 void DVKMX::store_track()
 {
     m_writes++;
@@ -172,7 +172,7 @@ void DVKMX::store_track()
     f->write_track(d->track, head_side(f), bytes);
 }
 
-// Слово записи на дорожку: после индекса - поверх её начала
+// After index wrap subsequent writes onto the track start.
 void DVKMX::put_word(uint16_t w)
 {
     if (!m_wrapped) {
@@ -183,11 +183,11 @@ void DVKMX::put_word(uint16_t w)
     m_wrap++;
 }
 
-// Индекс: пуск, ждавший его, начинается, чтение кончается. Запись индекс
-// не останавливает (так и в MAME): она идёт, пока программа подаёт слова
-// или не снимет разряд записи. TSTMX пишет заполнитель 177777, пока не
-// увидит индекс, и только потом бросает - остановленная на индексе запись
-// не давала ему готовности, и тест висел
+// Index releases a pending start and ends a read.
+// As in MAME, writes continue across index while
+// words arrive and write remains enabled. TSTMX feeds
+// 177777 until it sees index, then stops. Ending
+// writes at index withheld ready and hung the test.
 void DVKMX::start_word()
 {
     switch (m_op) {
@@ -195,7 +195,7 @@ void DVKMX::start_word()
         build_track();
         m_reads++;
         m_op = OP_READ;
-        // Контроллер молчит до синхрослова, и оно же - первое отданное слово
+        // Suppress output until sync, then return the sync word itself first.
         m_pos = 0;
         while (m_pos < m_track.size() && m_track[m_pos] != MX_SYNC) m_pos++;
         m_word_left = m_word_ticks * (m_pos + 1);
@@ -250,7 +250,7 @@ void DVKMX::clock(unsigned int counter)
 
     uint64_t left = counter;
     while (left > 0) {
-        // Шаг до ближайшего события: индекса или конца слова
+        // Advance to the next index or word boundary.
         uint64_t step = m_rev_ticks - m_angle;
         const bool word_running = (m_op == OP_READ || m_op == OP_WRITE);
         if (word_running && m_word_left < step) step = m_word_left;
@@ -270,7 +270,7 @@ void DVKMX::clock(unsigned int counter)
             } else {
                 put_word((uint16_t)m_shift);
                 if (m_tr) {
-                    // Программа не поспела со следующим словом
+                    // Software missed the next word deadline.
                     m_err = true;
                     m_underruns++;
                     store_track();
@@ -338,9 +338,9 @@ void DVKMX::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSE
 
     m_trace[m_trace_count++ % TRACE_SIZE] = value & 0xFFFF;
 
-    // Снятый разряд записи кончает запись: драйвер так и делает после
-    // последнего слова (BIC #60241), не дожидаясь индекса, и тут же пускает
-    // контрольное чтение. Слово, которое ещё уходило, остаётся на дорожке
+    // Clearing write ends recording but retains the word in flight.
+    // The driver uses BIC #60241 after the last word and
+    // immediately starts verification without waiting for index.
     if (m_op == OP_WRITE && (value & MX_WRITE) == 0) {
         put_word((uint16_t)m_shift);
         store_track();
@@ -351,7 +351,7 @@ void DVKMX::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSE
     m_csr = value & (MX_STORED | (m_csr & MX_STEP));
     update_drive_lines();
 
-    // Таймер 2 кГц: разряд 7 его включает, и тот же разряд виден взведённым
+    // Bit 7 enables the 2 kHz timer and also reports its tick.
     m_timer_tick = (value & MX_TIMER) != 0;
     m_timer_left = (value & MX_TIMER) ? m_timer_ticks : 0;
 
@@ -359,8 +359,8 @@ void DVKMX::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSE
     if (d == nullptr) return;
 
     if (value & MX_STEP) {
-        // Импульс шага 2 мс, всё это время разряд виден взведённым; головка
-        // сдвигается в его конце
+        // Keep step set for the 2 ms pulse.
+        // Move the head at its end.
         m_step_dir = (value & MX_DIR) != 0;
         m_csr |= MX_STEP;
         m_step_left = (m_system_clock != 0 ? m_system_clock : 8000000) / 500;
@@ -375,7 +375,7 @@ void DVKMX::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUSE
 
 void DVKMX::set_value(unsigned int address, unsigned int value, bool force)
 {
-    // Байтовая запись меняет свою половину регистра: остальное - как было
+    // Change only the addressed register byte.
     const unsigned int base = address & ~1u;
     unsigned int old = ((base & 2) != 0) ? m_wbuf : (m_csr & MX_STORED);
     const unsigned int w = (address & 1) ? ((old & 0x00FF) | ((value & 0xFF) << 8))
@@ -411,7 +411,7 @@ bool DVKMX::get_field(const std::string &field, unsigned int from, unsigned int 
     if (field == "steps")     { out.values.push_back(m_steps);     return true; }
     if (field == "written")   { out.values.push_back(m_written);   return true; }
     if (field == "disk") {
-        // Привод - по номеру в MXCS, даже когда выбор снят
+        // Use the drive number in MXCS even when deselected.
         const unsigned int n = (m_csr & MX_DRIVE) >> 2;
         Drive * d = (n < m_drives_count) ? &m_drives[n] : nullptr;
         std::vector<uint8_t> bytes;
@@ -462,7 +462,7 @@ void DVKMX::save_state(StateWriter &w)
     w.b("step_dir", m_step_dir);
     for (unsigned int i = 0; i < m_drives_count; i++)
         w.n_at("track", i, (unsigned int)m_drives[i].track);
-    // Дорожка, которая читается или пишется: записанной ещё нет в образе
+    // Track in progress. Pending writes have not reached the image yet.
     if (m_op == OP_WRITE || m_op == OP_READ) {
         w.n("track_words", (unsigned int)m_track.size());
         if (!m_track.empty()) w.array("track_data", m_track.data(), m_track.size());
@@ -492,8 +492,8 @@ emulator::Result DVKMX::load_state(const StateReader &r)
     for (unsigned int i = 0; i < m_drives_count; i++) {
         uint32_t t = 0;
         if (r.u_at("track", i, t)) m_drives[i].track = (int)t;
-        // Снимок, сделанный до режима дорожек: записанные программой дорожки
-        // хранил контроллер. Их кладут на диск, когда восстановлен и привод
+        // Snapshots predating track mode stored guest-written tracks
+        // in the controller. Apply them once the drive is restored too.
         m_legacy[i].clear();
         const StateReader sub = r.sub(("written" + std::to_string(i)).c_str());
         uint32_t count = 0;

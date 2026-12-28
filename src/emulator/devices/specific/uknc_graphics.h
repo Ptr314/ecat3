@@ -12,11 +12,11 @@
 // planes 1 and 2 - are indirect-memory (pp-indirect), and its address output
 // is where the octets go (~address = pp-indirect.address).
 //
-//   177016  код цвета точки     три разряда, по одному на план
-//   177020  цвет фона, точки 1-4
-//   177022  цвет фона, точки 5-8
-//   177024  октет точки         чтение загружает фон из памяти, запись рисует
-//   177026  маска               разряд запрещает запись в свой план
+//   177016  Pixel colour, one bit per plane (three bits)
+//   177020  Background colour for pixels 1-4
+//   177022  Background colour for pixels 5-8
+//   177024  Pixel octet. Read loads background from RAM, write draws.
+//   177026  Mask, each set bit inhibits writes to its plane
 //
 // The ROM draws everything through this: it puts the foreground colour in
 // 177016, the background of eight dots in 177020/177022, and writes a slice of

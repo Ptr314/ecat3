@@ -8,51 +8,51 @@
 #include "emulator/core.h"
 #include "bk_memory.h"
 
-// Память дискового контроллера А16М (АльтПро): 16 КБ ОЗУ четырьмя сегментами
-// по 4 КБ и ПЗУ драйвера 4 КБ в окне 100000-177777 БК0010-01 и БК0011М. Сам
-// контроллер дисковода - отдельное устройство bk-fdc на тех же 177130-177133.
+// А16М (АльтПро) disk controller memory. Four 4 KiB segments of RAM (16 KiB
+// total) and a 4 KiB driver ROM share the 100000-177777 window on БК0010-01
+// and БК0011М. A separate bk-fdc handles the floppy registers at 177130-177133.
 //
-// Режим задает запись в 177130, как у СМК: MOV #6, затем MOV код режима, затем
-// MOV #0. Строб у оригинала - разряды 1 и 2 (тест gid проверяет это записью
-// #7); режим - разряды 4-6, восемь режимов (таблица в .cpp). Разряд 2 любой
-// записи в 177130 запрещает чтение 177130 и 177132, разряд 3 на БК0010-01
-// подключает ПЗУ БЕЙСИКа (линии BAS1/BAS2), пока следующая запись его не
-// сбросит. БЕЙСИК выбирает диспетчер по выходу basic: в конфигурации он
-// заведен на разряд его ~config.
+// As on СМК, write MOV #6, MOV mode and MOV #0 to 177130.
+// The original detects bits 1 and 2 as the strobe (gid
+// tests with #7). Bits 4-6 select one of eight modes (table
+// in .cpp). On every write bit 2 inhibits reads of 177130
+// and 177132. Bit 3 enables БК0010-01 BASIC ROM (BAS1/BAS2)
+// until cleared by another write. The configuration
+// connects basic to a mapper ~config bit to select BASIC.
 //
-// Устройство стоит в диспетчере одним диапазоном 100000-177777 с routed = 1 и
-// по каждому адресу само решает (route()), отвечает ли плата, остается ли
-// адрес за памятью БК или никто не отвечает: плата не только перекрывает
-// память машины, но и отключает ее - монитор БК0010, ПЗУ БОС и верхнее ОЗУ
-// БК0011М. На чтение память платы перебивает ОЗУ БК0011М, а с ПЗУ БОС
-// складывается по ИЛИ; запись в ОЗУ платы получает и ОЗУ машины под ней.
+// A single routed = 1 range covers 100000-177777. For each
+// address route() chooses board, host memory or no response.
+// Besides overlaying host memory the board can disable the
+// БК0010 monitor, БК0011М БОС ROM and upper RAM. Board reads
+// override БК0011М RAM and combine with БОС ROM by OR. Writes
+// to board RAM also reach underlying host RAM when enabled.
 //
-// Параметры:
-//   ram     - устройство ram на 16 КБ, память платы
-//   rom     - устройство rom на 4 КБ, ПЗУ драйвера
-//   machine - bk10 или bk11: какую память машины отключают сигналы платы
+// Parameters
+// ram      16 KiB board RAM
+// rom      4 KiB driver ROM
+// machine  bk10 or bk11 selects which host memories can be disabled
 class A16M: public AddressableDevice
 {
 private:
-    Interface i_basic;              // 1 - ПЗУ БЕЙСИКа БК0010-01 подключено (разряд 3)
+    Interface i_basic;              // high enables БК0010-01 BASIC ROM (bit 3)
 
     Memory * m_ram = nullptr;
     Memory * m_rom = nullptr;
     bool m_bk11 = false;
 
-    // Память платы читается и пишется прямо в буферах: у ram и rom нет
-    // обработчиков обращений, а плата сама следит за границами
+    // Avoid per-byte dispatch for bounded board accesses. ROM reads are
+    // passive. Only plain RAM bypasses handlers, with device calls otherwise.
     uint8_t * m_ram_buf = nullptr;
     const uint8_t * m_rom_buf = nullptr;
 
-    // Смена режима меняет ответы route(), и диспетчер забывает разобранные
-    // страницы (routing_changed())
+    // Mode changes affect route(). Notify the mapper
+    // via routing_changed() to discard decoded pages.
     MemoryMapper * m_mapper = nullptr;
 
-    unsigned int m_value = 0160;    // защелкнутый код режима
-    bool m_strobe = false;          // предыдущая запись в 177130 была стробом
-    bool m_rd_off = false;          // чтение 177130/177132 запрещено разрядом 2
-    bool m_basic = false;           // разряд 3 последней записи: БЕЙСИК БК0010-01
+    unsigned int m_value = 0160;    // latched mode code
+    bool m_strobe = false;          // previous 177130 write was a strobe
+    bool m_rd_off = false;          // bit 2 inhibits reads at 177130/177132
+    bool m_basic = false;           // last bit 3, БК0010-01 BASIC
 
     unsigned int mode_index() const { return (m_value >> 4) & 7; }
     void set_register(unsigned int value);

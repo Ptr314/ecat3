@@ -15,14 +15,14 @@ class UKNCTimer;
 // processor, and it is more than one bit. The technical description (table 32)
 // gives:
 //
-//   разряд 7     линия звукового сигнала. Ноль - звук выключен, что бы ни
-//                стояло в разрядах 8-12. При нулях в 8-12 звук - это сама
-//                смена уровня разряда программой
-//   разряды 8-12 пропускают сетку частот: 8 - 60 Гц, 9 - 250 Гц, 10 - 500 Гц,
-//                11 - 1 кГц, 12 - 8 кГц. Несколько включённых частот
-//                собираются «по И», и разряд 7 может эту сборку модулировать
+//   bit 7      Speaker line. Low mutes all taps regardless of bits 8-12.
+//              With bits 8-12 clear, software drives the waveform
+//              directly by toggling bit 7.
+//   bits 8-12  Bit 8 selects 60 Hz, 9 selects 250 Hz, 10 selects 500 Hz,
+//              11 selects 1 kHz and 12 selects 8 kHz. Use active-low AND
+//              and modulate the result with bit 7.
 //
-// The grid is not a divider of its own: the five taps are разряды 9, 7, 6, 5
+// The grid shares the timer divider. Its five taps are bits 9, 7, 6, 5
 // and 2 of the counter of the programmable timer (177710-177714), and the
 // device therefore has to be told which timer it listens to ("timer" in the
 // configuration). The description names them 10, 8, 7, 6 and 3 - counting
@@ -33,16 +33,16 @@ class UKNCTimer;
 // the buffer register 177712 with something else moves the whole grid with it
 // - which is how the machine plays music. «Замок гоблинов» keeps all five
 // bits of the grid on all the time and writes the pitch of the note into
-// 177712; a rest is an уставка of 8, a tone far above hearing. Take the grid
-// from a divider of its own instead, and the same game turns into a 60 Гц
+// 177712. A rest uses a reload value of 8, far above hearing. Take the grid
+// from a divider of its own instead, and the same game turns into a 60 Hz
 // rattle that never stops.
 //
 // The ROM itself uses the register both ways. A key press is a pulse on bit 7
 // alone (`BIS #200,@#177716`, cleared 40 ms later by `BIC #17600`), and Ctrl-G
 // sets bits 7 and 8 for 0.32 s - the slowest tap, at whatever the timer happens
 // to be counting. The ROM leaves it running through all twelve bits with the
-// 2 us step, so the bell comes out three steps of the grid above the 60 Гц of
-// table 32: 500 кГц / 2^10, 488 Гц.
+// 2 us step, so the bell comes out three steps of the grid above the 60 Hz of
+// table 32: 500 kHz / 2^10, 488 Hz.
 class UKNCSound: public GenericSound
 {
 private:
@@ -54,18 +54,18 @@ private:
     UKNCTimer * m_timer;
     unsigned int grid() const;
 
-    // Сколько шагов счётчика таймер насчитал к тому моменту, когда уровень
-    // считали в прошлый раз: отрезок между этим и текущим значением и есть то,
-    // по чему усредняется уровень
+    // Timer step count at the previous sound
+    // calculation. Average the interval
+    // from that count to the current one.
     uint64_t m_seen_steps;
-    // Фаза счётчика на конце прошлого отрезка: сколько тактов он к тому
-    // моменту уже отстоял в текущем своём шаге
+    // Counter phase at the previous interval end
+    // in clocks elapsed within the current step
     double m_prev_phase;
 
-    // Фильтр на шагах счётчика - единственное равномерное место в тракте, см.
-    // calc_sound_value(). Частота, на которую он настроен, следует за периодом
-    // счёта, а m_grid_last - последнее его значение: им заполняется кусок
-    // отрезка до первого шага
+    // Filter at uniform counter steps (see calc_sound_value()).
+    // The sample rate follows the timer period.
+    // Hold the last filtered value m_grid_last
+    // from interval start until the first step.
     ButterworthLowPassFilter m_grid_filter;
     double m_grid_rate;
     double m_grid_last;

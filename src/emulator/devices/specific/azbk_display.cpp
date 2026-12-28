@@ -10,7 +10,7 @@
 #include "azbk.h"
 #include "emulator/utils.h"
 
-// Раз в столько кадров рисуется все, без сверки строк
+// Redraw all lines this often in frames, skipping comparisons.
 static const unsigned int FULL_EVERY = 64;
 
 AZBKDisplay::AZBKDisplay(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -50,8 +50,8 @@ void AZBKDisplay::state_restored()
     for (LineKey &k : m_keys) k.valid = false;
 }
 
-// R5G5B5 в точку поверхности: пять разрядов расширяются до восьми повтором
-// старших
+// Convert R5G5B5 to a surface pixel by replicating
+// high bits to expand five bits to eight.
 void AZBKDisplay::set_renderer(VideoRenderer &vr)
 {
     GenericDisplay::set_renderer(vr);
@@ -76,9 +76,9 @@ void AZBKDisplay::get_screen_constraints(unsigned int * sx, unsigned int * sy)
     *sy = this->sy;
 }
 
-//-------------------------------------------------------------- строка ---
+//------------------------------------------------------------------- Line ---
 
-// Слово рулона, с которого начинается строка слоя
+// First word of this layer's line in the scroll buffer
 static unsigned int row_word(const AZBKLineState &s, unsigned int layer, unsigned int row)
 {
     const unsigned int line_words = 32u << ((s.mode >> 3) & 3);
@@ -106,7 +106,7 @@ void AZBKDisplay::make_key(unsigned int line, LineKey &key) const
     const unsigned int layers = (s.mode & 4) ? 3 : 1;
     const unsigned int row = line / (((s.mode >> 9) & 3) + 1);
     for (unsigned int l = 0; l < layers; l++) {
-        // Строка - до 256 слов, не больше двух страниц
+        // At most 256 words spanning at most two pages
         const unsigned int first = row_word(s, l, row) * 2 / AZBK::PAGE_BYTES;
         for (unsigned int p = first; p <= first + 1 && key.count < 6; p++) {
             key.pages[key.count] = p;
@@ -130,7 +130,7 @@ void AZBKDisplay::render_line15(unsigned int line, uint16_t * out) const
     const unsigned int row = line / yrep;
     const uint16_t * pal = m_video->palette();
 
-    // Бит 9 177664 = 0 у БК: видна только верхняя четверть экрана
+    // БК register 177664 bit 9 clear shows only the top quarter.
     if (s.quarter && row >= 64) {
         for (unsigned int x = 0; x < WIDTH; x++) out[x] = 0;
         return;
@@ -148,9 +148,9 @@ void AZBKDisplay::render_line15(unsigned int line, uint16_t * out) const
     const uint8_t * mem = board->memory();
     const unsigned int size = board->memory_size();
 
-    // Строка рулона - 32, 64, 128 или 256 слов (разряды 4-3). Скролл за ее
-    // длину заворачивает внутри самой строки (плата, AZPIC 2026-11-17, вопрос
-    // Б.10: полосы идут сплошь), а не берет слова следующей
+    // Bits 4-3 select 32, 64, 128 or 256 words per line. Horizontal
+    // scroll wraps within that line, preserving continuous
+    // stripes (AZPIC on hardware, 2026-11-17, question Б.10).
     const unsigned int line_words = 32u << ((s.mode >> 3) & 3);
     const unsigned int wrap = line_words - 1;
     uint16_t buf[3][256];
@@ -180,8 +180,8 @@ void AZBKDisplay::render_line15(unsigned int line, uint16_t * out) const
             unsigned int v[3];
             for (unsigned int l = 0; l < 3; l++) v[l] = (buf[l][(s.hscroll[l] + k) & wrap] >> shift) & mask;
             if (bpp_code == 0) {
-                // Плановый режим: три бита из трех слоев, верхний - старший;
-                // верхняя половина 16-цветной палитры
+                // Planar mode takes one bit from each layer, top layer most
+                // significant, in the upper half of the 16-colour palette.
                 cell = 328 + ((v[0] << 2) | (v[1] << 1) | v[2]);
             } else {
                 unsigned int l = 0;
@@ -233,7 +233,7 @@ void AZBKDisplay::frame_done()
     frame_complete();
 }
 
-// Поток отрисовки: поверхность заново из кадра, память AZ не нужна
+// Render thread rebuilds the surface from the frame without accessing AZ memory.
 void AZBKDisplay::render_all(MAYBE_UNUSED bool force_render)
 {
     if (!screen_valid)
@@ -242,7 +242,7 @@ void AZBKDisplay::render_all(MAYBE_UNUSED bool force_render)
     was_updated = true;
 }
 
-//----------------------------------------------------------------- поля ---
+//----------------------------------------------------------------- Fields ---
 
 std::vector<DeviceFieldInfo> AZBKDisplay::get_device_fields()
 {

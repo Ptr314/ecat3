@@ -183,9 +183,9 @@ unsigned int SCN2661::read_status() const
 void SCN2661::write_command(unsigned int value)
 {
     const bool rx_off = (value & CMD_RXEN) == 0;
-    // Обмен считается только асинхронным, на своих делителях, с тактом в 16 раз выше
-    // скорости. Разряд 5 режима 2 - такт передатчика, разряд 4 - приёмника: в короткой
-    // петле приёмнику свой не нужен, и самотест ПЗУ идёт с внешним (режим 057)
+    // Model asynchronous mode with internal dividers at 16x baud.
+    // Mode 2 bits 5 and 4 select Tx and Rx clocks. Local loopback needs
+    // no Rx clock, so ROM self-test runs with external Rx selected (057).
     if ((value & (CMD_TXEN | CMD_RXEN)) != 0 && (m_mode[0] & 3) != 2)
         note_unsupported("scn2661: synchronous mode or a clock not 16 times the rate");
     const bool short_loop = (value & (CMD_LOCAL | CMD_ECHO)) == CMD_LOCAL;

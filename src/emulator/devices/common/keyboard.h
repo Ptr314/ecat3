@@ -137,7 +137,7 @@ static const KeyDescription KEYS[] ={
     {EmuKey::AsciiCircum, "^"},
     {EmuKey::AsciiCircum, "circum"},
     {EmuKey::Bar, "bar"},
-    {EmuKey::AsciiTilde, "tilde"},  // "~" - клавиша `, без Shift (QuoteLeft)
+    {EmuKey::AsciiTilde, "tilde"},  // "~" denotes unshifted backtick (QuoteLeft)
     {EmuKey::Key_0 | EmuKey::Keypad, "kp0"},
     {EmuKey::Key_1 | EmuKey::Keypad, "kp1"},
     {EmuKey::Key_2 | EmuKey::Keypad, "kp2"},
@@ -190,8 +190,8 @@ static const unsigned int RUS_REMAP[][2] = {
     {EmuKey::Key_M, EmuKey::Key_X},                     // Ь
     {EmuKey::Comma, EmuKey::Key_B},                     // Б
     {EmuKey::Period, EmuKey::At},                        // Ю
-    {EmuKey::Slash, EmuKey::Period},                     // Точка
-    {EmuKey::Question, EmuKey::Comma},                   // Запятая
+    {EmuKey::Slash, EmuKey::Period},                     // Period
+    {EmuKey::Question, EmuKey::Comma},                   // Comma
 };
 
 #define RUS_REMAP_SIZE (sizeof(RUS_REMAP) / sizeof(unsigned int) / 2)

@@ -7,13 +7,13 @@
 #include "emulator/utils.h"
 #include "dsk_tools/core.h"
 
-#define KEY_RELEASED    0200        // разряд 7 кода означает отпускание
-#define SCAN_SHIFT      0105        // НР, обе клавиши
+#define KEY_RELEASED    0200        // bit 7 marks release
+#define SCAN_SHIFT      0105        // both НР keys
 
-#define QUEUE_LIMIT     16          // столько кодов ждут машину, дальше не берём
+#define QUEUE_LIMIT     16          // pending code limit, discard further input
 
-#define CALLBACK_READ   1           // чтение регистра кода
-#define CALLBACK_ENABLE 2           // разряд разрешения прерывания
+#define CALLBACK_READ   1           // code register read
+#define CALLBACK_ENABLE 2           // interrupt enable bit
 
 UKNCKeyboard::UKNCKeyboard(InterfaceManager *im, EmulatorConfigDevice *cd):
       Keyboard(im, cd)
@@ -27,7 +27,7 @@ UKNCKeyboard::UKNCKeyboard(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_vector_in(this, im, 16, "vector_in", MODE_R)
     , m_irq(i_virq, i_vector)
 {
-    m_clocked = true;   // clock() отдаёт машине коды из очереди
+    m_clocked = true;   // clock() delivers queued codes
 }
 
 emulator::Result UKNCKeyboard::load_config(SystemData *sd)
@@ -37,7 +37,7 @@ emulator::Result UKNCKeyboard::load_config(SystemData *sd)
 
     m_vector = read_confg_value(cd, "vector", false, (unsigned int)0300);
 
-    // Регистр, в который кладётся код клавиши - на машине это 177702
+    // Key code destination register, 177702 on hardware
     const std::string port_name = read_confg_value(cd, "port-value", false, std::string(""));
     if (!port_name.empty())
         m_port = dynamic_cast<AddressableDevice*>(im->dm->get_device_by_name(port_name, false));
@@ -45,9 +45,9 @@ emulator::Result UKNCKeyboard::load_config(SystemData *sd)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{UKNCKeyboard|" + std::string(QT_TRANSLATE_NOOP("UKNCKeyboard", "A port to put the key code into is expected")) + "} " + name);
 
-    // Раскладка: имя клавиши хоста -> номер клавиши машины. Модификаторов
-    // вида /S здесь нет - регистровые клавиши имеют свои номера, а
-    // перекодировкой занимается ПЗУ машины. Есть только пометка регистра знака
+    // Map host key names to machine key numbers. Modifiers have
+    // their own numbers and ROM translates them, so there are
+    // no /S modifiers. Symbols can carry a shift annotation.
     const std::string map_file = find_file_location(sd, cd->get_parameter("map", false).value);
     if (map_file.empty())
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
@@ -74,8 +74,8 @@ emulator::Result UKNCKeyboard::load_config(SystemData *sd)
         const std::string key_name = str_trim(line.substr(0, colon));
         std::string value = str_trim(line.substr(colon + 1));
 
-        // Пометка регистра за номером: +shift - знак набирается с НР,
-        // -shift - без него
+        // After a key number, +shift requires
+        // НР and -shift suppresses it.
         ShiftMode shift = SHIFT_ANY;
         const size_t space = value.find_first_of(" \t");
         if (space != std::string::npos) {
@@ -120,7 +120,7 @@ void UKNCKeyboard::reset(const bool cold)
 {
     Keyboard::reset(cold);
     {
-        // Регистр НР ведёт и press_key() из потока окна - под тем же замком
+        // GUI press_key() updates НР under the same lock.
         compat_lock_guard lock(m_queue_mutex);
         m_queue.clear();
         m_queued = false;
@@ -143,19 +143,19 @@ const UKNCKeyboard::KeyEntry * UKNCKeyboard::entry_of(unsigned int host) const
     return nullptr;
 }
 
-// Нажатие или отпускание клавиши машины с учётом НР. Сам НР только
-// запоминается и уходит машине. Знак с пометкой регистра окружается НР
-// нужного положения, а когда отпущен последний такой знак, НР возвращается
-// туда, где его держит хост
+// Handle a machine press or release with НР.
+// Remember and forward НР itself. For a marked symbol
+// force the required НР state, restoring the host
+// level when the last marked symbol is released.
 void UKNCKeyboard::press_key(unsigned int scan, ShiftMode shift, bool press)
 {
-    // Клавиши приходят из потока окна, а сброс машины обнуляет эти поля в
-    // потоке эмуляции: без замка НР мог залипнуть до следующего нажатия
+    // The GUI delivers keys while the emulation thread clears these fields
+    // on reset. Without locking, НР could stick until the next press.
     compat_lock_guard lock(m_queue_mutex);
 
     if (scan == SCAN_SHIFT) {
         m_shift_host = press;
-        // Пока нажат знак с пометкой, машина держит его НР; хостовый дождётся
+        // While a marked symbol is down its НР state takes precedence over host Shift.
         if (m_forced == 0 && m_shift_machine != press) {
             m_shift_machine = press;
             enqueue_locked(scan, press);
@@ -186,7 +186,7 @@ void UKNCKeyboard::press_key(unsigned int scan, ShiftMode shift, bool press)
     }
 }
 
-// Любой поток: клавиша только встаёт в очередь
+// Any thread may enqueue a key here.
 void UKNCKeyboard::enqueue(unsigned int scan, bool press)
 {
     compat_lock_guard lock(m_queue_mutex);
@@ -195,11 +195,11 @@ void UKNCKeyboard::enqueue(unsigned int scan, bool press)
 
 void UKNCKeyboard::enqueue_locked(unsigned int scan, bool press)
 {
-    // Код отпускания - не номер клавиши с разрядом 7, а разряд 7 и ЧЕТЫРЕ
-    // младших разряда номера. ПЗУ так его и разбирает: обычную клавишу ищет в
-    // буфере автоповтора по `BIC #177760` (104614), а регистровую сравнивает с
-    // ожидаемым кодом - 205 для НР (105), 206 для УПР и ГРАФ (46, 66), 207 для
-    // ФИКС (107). С полным номером буквы отпускались, а НР залипал навсегда
+    // Release sets bit 7 and retains only the low four bits
+    // of the number. ROM uses BIC #177760 at 104614 to search
+    // the repeat buffer for ordinary keys. It expects 205 for НР
+    // (105), 206 for УПР and ГРАФ (46, 66) and 207 for ФИКС
+    // (107). Full numbers released letters but left НР stuck.
     const unsigned int code = press? (scan & 0177) : (KEY_RELEASED | (scan & 017));
 
     if (m_queue.size() >= QUEUE_LIMIT) {
@@ -210,10 +210,10 @@ void UKNCKeyboard::enqueue_locked(unsigned int scan, bool press)
     m_queued = true;
 }
 
-// Поток эмуляции. Следующий код кладётся только после того, как прочитан
-// предыдущий, и не в самом чтении: строб порта приходит раньше, чем регистр
-// отдаёт значение, и код, положенный в обработчике строба, прочитался бы
-// вместо текущего
+// On the emulation thread deliver only after the previous
+// code has been read. A port strobe can precede register
+// data delivery, so replacing the code in the strobe
+// handler could return the next code too early.
 void UKNCKeyboard::clock(MAYBE_UNUSED unsigned int counter)
 {
     if (!m_queued || m_ready) return;
@@ -238,21 +238,21 @@ void UKNCKeyboard::send(unsigned int code)
     m_last = code;
     m_codes++;
 
-    // Код кладётся в регистр принудительно: это выход контроллера, а не то,
-    // что записала программа
+    // Force the code into the register as controller
+    // output, bypassing software write handling.
     m_port->set_value_word(0, code, true);
 
-    // Готовность стоит, пока программа не прочитает регистр кода
+    // Hold ready until software reads the code register.
     m_ready = true;
     i_ready.change(1);
     i_pressed.change(press? 1 : 0);
     update_irq();
 }
 
-// Раскладка самой машины: слева имя клавиши МС7007, справа её номер. Никаких
-// пометок регистра тут нет и быть не может - регистровые клавиши у этой
-// машины имеют собственные номера, а в символы всё переводит её ПЗУ. Пустые
-// строки и комментарии базовый класс уже убрал.
+// Machine map entries pair an МС7007 key name with its number.
+// No shift annotations apply here. Modifier keys have their
+// own codes and ROM translates all keys into characters.
+// The base class has stripped comments and empty lines.
 emulator::Result UKNCKeyboard::parse_key_table(const std::vector<std::string> &body, const std::string &file)
 {
     for (size_t i = 0; i < body.size(); i++)
@@ -271,18 +271,18 @@ emulator::Result UKNCKeyboard::parse_key_table(const std::vector<std::string> &b
                 "{UKNCKeyboard|" + std::string(QT_TRANSLATE_NOOP("UKNCKeyboard", "Invalid value in the key table")) + "} " + body[i] + " (" + file + ")");
         }
 
-        // Обе клавиши НР дают один номер, поэтому имя, объявленное в заголовке
-        // как регистровое, встречается тут ещё раз - за номером. register_key_id()
-        // это переживает: роль уже записана, второй раз имя не добавляется
+        // Both НР keys share a number. A modifier name declared in
+        // the header appears again with its number. register_key_id()
+        // retains the existing role without duplicating the name.
         m_ids.push_back(e);
         register_key_id(e.id);
     }
     return emulator::Result::ok();
 }
 
-// Клавиша нажата на рисунке. Здесь нет ни перекодировки, ни регистра: имя
-// уже принадлежит машине, а номер уходит ей как есть при нажатии, а при
-// отпускании - разряд 7 и младшая тетрада номера
+// An on-screen key already names a machine
+// key. Send its number unchanged on press
+// and bit 7 with its low nibble on release.
 void UKNCKeyboard::send_key_id(const std::string &id, bool press)
 {
     for (size_t i = 0; i < m_ids.size(); i++)
@@ -292,9 +292,9 @@ void UKNCKeyboard::send_key_id(const std::string &id, bool press)
         }
 }
 
-// Клавиша МС7007, на которую ложится клавиша хоста: по номеру, первое имя с
-// ним. Обе НР делят номер 105 и отвечают как key_shift_1. Пометка регистра
-// знака тут не участвует - НР, поставленный на время знака, групп не проверяет
+// Use the first МС7007 name matching the host key number. Both НР
+// keys share 105 and resolve to key_shift_1. Ignore shift annotations
+// here since temporary НР for symbols bypasses group checks.
 std::string UKNCKeyboard::host_key_id(unsigned int code) const
 {
     const KeyEntry * e = entry_of(code);
@@ -306,8 +306,8 @@ std::string UKNCKeyboard::host_key_id(unsigned int code) const
 
 void UKNCKeyboard::update_irq()
 {
-    // Прерывание от клавиатуры разрешено разрядом 6 регистра 177700. У БК
-    // одноимённый разряд, наоборот, запрещает - здесь единица разрешает
+    // Bit 6 of 177700 enables keyboard interrupts when
+    // set. The equivalent БК bit has opposite polarity.
     const bool enabled = (i_irq_enable.value & 1) != 0;
 
     m_irq.offer(VirqLine::chain((m_ready && enabled) ? m_vector : 0, i_virq_in, i_vector_in));
@@ -316,7 +316,7 @@ void UKNCKeyboard::update_irq()
 void UKNCKeyboard::interface_callback(unsigned int callback_id, MAYBE_UNUSED unsigned int new_value, MAYBE_UNUSED unsigned int old_value)
 {
     if (callback_id == CALLBACK_READ) {
-        // Чтение регистра кода снимает готовность
+        // Reading the code clears ready.
         m_ready = false;
         i_ready.change(0);
     }

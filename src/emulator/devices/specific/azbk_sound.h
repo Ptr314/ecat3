@@ -13,43 +13,43 @@
 class AZBK;
 class AY8910;
 
-// Звук AZBK (MAXIOL, тема 5556): Covox 16 бит стерео (177200-177206),
-// управление перехватами 177212 и звуковой DMA (177160-177170: PCM16 моно,
-// IMA ADPCM моно и стерео, 44100 Гц, из памяти AZ).
+// AZBK sound (MAXIOL thread 5556). Stereo 16-bit Covox at 177200-177206,
+// interception control at 177212 and audio DMA at 177160-177170
+// (mono PCM16 or mono/stereo IMA ADPCM from AZ memory at 44100 Hz).
 //
-// Covox и DMA - стереоисточник, его подмешивает динамик БК (mix). Они
-// складываются (общий ли у них ЦАП, MAXIOL не описал). DMA берет отсчеты по
-// эмулируемому времени; прерываний у него нет. Формат IMA - по кодировщику
-// MAXIOL: стандартный IMA ADPCM, состояние с нуля, в моно два отсчета в байте
-// (младший полубайт первый), в стерео кадр в байте (младший полубайт левый).
+// The БК speaker mixes in a stereo sum of Covox and DMA via mix.
+// MAXIOL does not specify whether they share a DAC. DMA follows
+// emulated time and has no interrupts. Follow MAXIOL's encoder with
+// standard IMA ADPCM and zero initial state. Each byte holds two
+// mono samples (low first) or one stereo frame (low nibble left).
 //
-// Пара AY платы (177172-177175) - два устройства ay8910 в карте памяти
-// (BK-0011M-azbk.ext); их тип - разряд 3 177212 (0 - YM2149, 1 - AY-3-8910),
-// он выходит на линию ym (1 - YM2149).
+// BK-0011M-azbk.ext maps two ay8910 devices at
+// 177172-177175. Bit 3 of 177212 selects YM2149 (0)
+// or AY-3-8910 (1). The ym line is high for YM2149.
 //
-// Перехват 177714 (запись идет дальше, в порт БК): при разряде 1 177212 = 0
-// плата разбирает запись как приставка AY или как Covox (MAXIOL: «Legacy AY
-// через 177714, автоопределение - или ковокс или AY»; тесты автора AZPSG17 и
-// SNDTST09). AY - протокол приставок БК в первую AY платы (параметр ay):
-// слово выбирает регистр, байт следом - данные, оба дополнением. Covox -
-// в 177200/177202, как запись в 177206: моно (разряд 0 = 0) - младший байт в
-// оба канала, стерео - младший байт левый, старший правый. Правило выбора
-// MAXIOL не описал; восстановлено так, чтобы обе программы автора звучали:
-// слово - выбор регистра AY, байт - ее данные, а с третьей записи подряд
-// одного вида (слово за словом, байт за байтом) - выборки Covox; слово
-// потока звучит, когда за ним пришло еще слово (за выбором идет байт). Перехват
-// динамика 177716 (разряд 2) не моделируется: динамик БК звучит сам.
+// Writes to 177714 still reach the БК port. When bit 1 of 177212 is
+// clear, MAXIOL describes automatic Legacy AY/Covox detection. The first
+// AY (ay parameter) uses the БК adapter protocol, complemented register
+// word then complemented data byte. Covox targets 177200/177202 as via
+// 177206. In mono (bit 0 clear) feed the low byte to both channels.
+// Stereo writes update left from the low byte and, for words, right
+// from the high byte. The detection rule is undocumented. Infer it from
+// MAXIOL's AZPSG17 and SNDTST09. Words select AY registers and bytes
+// supply data. Starting at the third consecutive write of one width,
+// treat the stream as Covox. Commit a word sample only when another word
+// follows, since a byte would indicate AY data. Speaker interception
+// at 177716 (bit 2) is unimplemented. The БК speaker runs independently.
 //
-// Параметры:
-//   board - устройство azbk
-//   ay    - AY, в которую идет AY через 177714 (необязательный)
-//   rate  - частота отсчетов DMA, Гц (44100)
+// Parameters
+// board   azbk device
+// ay      optional AY receiving writes via 177714
+// rate    DMA sample rate in Hz (44100)
 class AZBKSound: public AddressableDevice, public SoundSource
 {
 private:
     AZBK * m_board = nullptr;
-    AY8910 * m_ay = nullptr;            // AY, которой достается 177714
-    Interface i_ym;                     // 1 - пара AY играет как YM2149
+    AY8910 * m_ay = nullptr;            // AY receiving 177714
+    Interface i_ym;                     // high selects YM2149 for both chips
     unsigned int m_rate = 44100;
 
     // DMA
@@ -58,25 +58,25 @@ private:
     unsigned int m_dma_len_hi = 0;      // 177164
     unsigned int m_dma_len_lo = 0;      // 177166
     bool m_dma_on = false;
-    uint32_t m_dma_pos = 0;             // байт от начала
-    uint32_t m_dma_bytes = 0;           // длина в байтах
-    unsigned int m_nibble = 0;          // IMA моно: второй полубайт байта
-    int32_t m_pred[2]{};                // IMA: отсчет и номер шага по каналам
+    uint32_t m_dma_pos = 0;             // byte offset from start
+    uint32_t m_dma_bytes = 0;           // length in bytes
+    unsigned int m_nibble = 0;          // second nibble of mono IMA byte
+    int32_t m_pred[2]{};                // IMA sample and step index per channel
     int32_t m_index[2]{};
-    uint64_t m_acc = 0;                 // такты * частота отсчетов
+    uint64_t m_acc = 0;                 // clocks times sample rate
     int32_t m_dma_left = 0;
     int32_t m_dma_right = 0;
     uint32_t m_samples = 0;
-    uint32_t m_hash = 2166136261u;      // отсчеты DMA для скриптов
+    uint32_t m_hash = 2166136261u;      // DMA samples for scripts
 
-    // Covox и управление
+    // Covox and control
     int32_t m_left = 0;
     int32_t m_right = 0;
     unsigned int m_control = 0;         // 177212
 
-    // 177714: вид последней записи (0 - не было, 1 - слово, 2 - байт) и
-    // сколько их подряд (до 3); слово потока, которое станет выборкой Covox,
-    // если следом придет не байт
+    // 177714 last write type (0 none, 1 word, 2
+    // byte), consecutive count capped at 3 and
+    // pending Covox word awaiting a following word.
     unsigned int m_legacy_last = 0;
     unsigned int m_legacy_run = 0;
     bool m_legacy_pending = false;

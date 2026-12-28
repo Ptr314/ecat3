@@ -7,19 +7,19 @@
 
 #include "emulator/core.h"
 
-// Программная память - чтения mapper'а по адресу, внешняя память данных (MOVX) -
-// его порты: адрес @Ri - младший байт, старший - защёлка P2, как на выводах.
-// Порты: p0-p3 - выводы (защёлки наружу), p0_in-p3_in - что на них подано снаружи;
-// читается «И» того и другого, как у квазидвунаправленного порта. Неподключённый
-// вход стоит единицей. reset - вывод RST: 1 держит кристалл, спад пускает.
+// The mapper handles code as memory and external data (MOVX) as ports. For @Ri
+// the low address byte comes from Ri and the high byte from the P2 latch, as on the
+// pins. p0-p3 drive the latches outwards and p0_in-p3_in carry external levels.
+// A quasi-bidirectional port reads their AND. An open input reads high. The reset
+// input models RST. High holds the chip in reset and a falling edge starts it.
 //
-// Таймеры: режимы 0-3, счёт тактов и внешних импульсов. Внешний вход здесь
-// не линия, а частота: t0_clock и t1_clock, Гц. Импульсов 250 кГц на линии
-// хватило бы на вызов устройства каждые три команды, а прошивке нужен только
-// их счёт. Вход INT0/INT1 - p3_in, разряды 2 и 3.
+// Timer modes 0-3 count cycles or external pulses. Specify external clocks
+// by frequency (t0_clock and t1_clock in Hz). A 250 kHz signal would
+// require a device call every three instructions and the firmware
+// needs only the pulse count. INT0/INT1 use bits 2 and 3 of p3_in.
 //
-// Последовательный порт не моделируется: регистры хранятся, передача считается
-// неподдержанной.
+// Serial port registers retain their values.
+// Transmission counts as unsupported.
 class i8051: public CPU
 {
 private:
@@ -30,19 +30,19 @@ private:
     Interface * m_in[4];
 
     uint8_t m_iram[128];
-    uint8_t m_sfr[128];         // SFR 80-FF: индекс - адрес без старшего разряда
+    uint8_t m_sfr[128];         // SFR 80-FF indexed with the top bit removed
     uint16_t m_pc = 0;
 
-    bool m_in_irq[2] = {};      // обслуживается уровень приоритета 0, 1
+    bool m_in_irq[2] = {};      // priority levels 0 and 1 in service
     bool m_held = false;        // RST
-    bool m_skip_irq = false;    // команда, за которой запрос не берётся (RETI, запись IE, IP)
+    bool m_skip_irq = false;    // defer interrupts after RETI or an IE/IP write
 
     unsigned int m_t0_clock = 0;
     unsigned int m_t1_clock = 0;
     uint64_t m_t0_fraction = 0;
     uint64_t m_t1_fraction = 0;
 
-    unsigned int m_cycles = 0;  // машинных циклов текущей команды
+    unsigned int m_cycles = 0;  // machine cycles in this instruction
 
     uint8_t fetch();
     uint16_t fetch16();

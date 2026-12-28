@@ -178,13 +178,13 @@ public:
     int get_position();
     void set_position(int value);
     int SeekSector(int track, int sector);
-    // Сторона, выбранная последним SeekSector() (0 у односторонних)
+    // Side selected by the last SeekSector() (0 for single-sided drives)
     int get_side() const { return side; }
     // The data mark ($F8 instead of $FB) of the sector of the last SeekSector()
     bool is_sector_deleted();
     void set_sector_deleted(bool value);
     unsigned int deleted_count() const;
-    // Дорожки целиком (режим дорожек: MX, IBM FM/MFM - контроллеры MX, DX, БК)
+    // Whole tracks in MX or IBM FM/MFM mode (MX, DX and БК controllers)
     bool whole_track() const;
     bool read_track(int track, int side, std::vector<uint8_t> &out, std::vector<uint8_t> *special = nullptr);
     bool write_track(int track, int side, const std::vector<uint8_t> &data);

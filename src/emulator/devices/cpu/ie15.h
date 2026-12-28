@@ -7,42 +7,42 @@
 
 #include "emulator/core.h"
 
-// МПУ терминала 15ИЭ-00-013 - процессор на рассыпной логике (плата
-// ЩЦМ3.662.752): 3,08 МГц, одна команда за такт (ТО 15ИЭ, 5.2), 4 КБ ПЗУ
-// программ, 8-разрядный аккумулятор, 32 регистра по 12 разрядов в двух
-// страницах (старшие 4 разряда - страница адреса возврата), перенос и
-// буфер АЛУ (БАЛУ) с триггером «A=B» (все выходы АЛУ - единицы, то есть
-// результат 377). Система команд - таблица 7 ТО, поведение - по ядру MAME
-// (src/devices/cpu/ie15), кроме БАЛУ.
+// The МПУ of the 15ИЭ-00-013 terminal uses discrete logic (board
+// ЩЦМ3.662.752) at 3.08 MHz, one instruction per clock (15ИЭ ТО §5.2).
+// It has 4 KiB of program ROM, an 8-bit accumulator, 32 registers
+// of 12 bits in two pages (upper four bits hold the return address
+// page), carry and an ALU buffer (БАЛУ) with an A=B latch set when all
+// ALU outputs are high (377 octal). See ТО table 7 for the instruction
+// set. Behaviour follows MAME (src/devices/cpu/ie15) except for БАЛУ.
 //
-// БАЛУ - по таблице команд Alex_K (zx-pk.ru, тема 36791; ТО 6.1.1.2:
-// на канал данных выходит буфер АЛУ, а не аккумулятор). Результат команды
-// АЛУ ложится в БАЛУ и оттуда - в аккумулятор или регистр. В БАЛУ пишут ADD,
-// RAL, RAR, DSR, 05x, LLA, AND, XOR, LDA и CS (A - R - 1); LDC, LCA, переходы,
-// флаги, STA и OTA его не трогают. STA и OTA выводят БАЛУ: после DSR или CS в
-// регистр уйдёт их результат, после LCA - прежний. Прошивка на это
-// рассчитывает: «влево» в служебной строке - DSR R9 (0x544), переход на 0x512 и
-// там STA R5 сохраняет новую позицию маркера (Alex_K). С аккумулятором, как в
-// MAME, туда попадало 26 из LCA, и маркер шёл по одному знаку, вставая между
-// разрядами.
+// БАЛУ follows Alex_K's instruction table (zx-pk.ru, thread 36791).
+// Per ТО §6.1.1.2 the ALU buffer drives the data bus. ALU results pass
+// through it to the accumulator or a register. ADD, RAL, RAR, DSR, 05x,
+// LLA, AND, XOR, LDA and CS (A - R - 1) update it. LDC, LCA, jumps,
+// flag operations, STA and OTA leave it intact. STA and OTA output БАЛУ,
+// so they see the result of DSR or CS even after an intervening LCA.
+// The firmware relies on this for left movement on the status line.
+// After DSR R9 (0x544) the firmware jumps to 0x512 where STA R5 saves
+// the new marker position (Alex_K). Using A as in MAME stored 26 from LCA
+// and moved the marker one character at a time, stopping between digits.
 //
-// Внешний мир виден через маппер: lla n / ota n - порты 00-17, а условия
-// sfc/sfs 0-4 и флаги cfl/sfl 0-7 - порты 20-27 (флаг пишется 0 или 1).
-// Особые случаи у самого процессора: порт 07 читается как 377, ota 16 и 17
-// выбирают страницу регистров, условие 5 - разряд 7 БАЛУ, 6 - перенос, 7 -
-// ложь; cfl/sfl 5 снимают перенос.
+// The mapper handles LLA/OTA on ports 00-17 and SFC/SFS conditions
+// 0-4 and CFL/SFL flags 0-7 on ports 20-27 (write 0 or 1).
+// The CPU handles exceptions internally. Port 07 reads 377,
+// OTA 16/17 select the register page, condition 5 tests bit 7
+// of БАЛУ, 6 tests carry and 7 is false. CFL/SFL 5 clear carry.
 //
-// Терминал - отдельный блок: сброс ЭВМ (тёплый) его не трогает, процессор
-// начинает с нуля только при включении питания.
+// The terminal is independent of the host computer's
+// warm reset. Its CPU starts at zero only on power-up.
 //
-// Команда - такт, 3 миллиона за секунду, и проход цикла эмуляции на каждую
-// стоил бы больше самих команд. Поэтому execute() выполняет пакет: подряд
-// команды, которые к портам не обращаются, до следующей портовой (её - уже в
-// следующем пакете, первой). Устройства терминала меняются только через
-// порты, а такты пакета им отдаются разом, так что портовая команда видит
-// развёртку, линию и клавиатуру ровно такими, как при покомандном счёте.
-// Сдвигается лишь то, когда на этот домен смотрит другой процессор, - не
-// больше чем на пакет. Под отладчиком - по одной команде.
+// At three million single-clock instructions per second the
+// emulator loop would cost more than the instructions. execute()
+// batches instructions up to the next port access, which starts
+// the following batch. Only port accesses affect terminal devices.
+// Delivering all elapsed clocks together lets each access see
+// the same raster, serial line and keyboard state as single
+// stepping. Another processor may observe this domain up to one
+// batch late. The debugger executes one instruction at a time.
 class IE15CPU: public CPU
 {
 private:
@@ -50,12 +50,12 @@ private:
     uint8_t m_a = 0;
     uint8_t m_b = 0;                // БАЛУ
     bool m_cf = false;
-    bool m_zf = false;              // «A=B», пишется вместе с БАЛУ
-    bool m_rf = false;              // страница регистров (D30)
+    bool m_zf = false;              // A=B latch, updated with БАЛУ
+    bool m_rf = false;              // register page (D30)
     uint16_t m_regs[32];
 
-    static const unsigned BATCH = 64;   // команд в пакете, не больше
-    static bool port_op(unsigned op);   // команда обращается к порту маппера
+    static const unsigned BATCH = 64;   // maximum instructions per batch
+    static bool port_op(unsigned op);   // accesses a mapped port
 
     uint8_t fetch();
     uint8_t arg() { return (uint8_t)mm->read(m_pc) & 0xFF; }

@@ -6,15 +6,15 @@
 #include "uknc_ram_timing.h"
 #include "emulator/utils.h"
 
-// Время считается в пикосекундах: такт ЦП 125 нс, ПП 160, сетка 640 - в
-// наносекундах всё целое, но частота процессора в конфигурации может быть
-// любой, а сетка с уходом частоты (drift) - дробной
+// Use picoseconds. Standard ЦП, ПП and grid periods are
+// integral nanoseconds (125, 160 and 640), but configured
+// CPU frequencies and grid drift can require fractions.
 #define PS 1000ull
 
 UKNCRamTiming::UKNCRamTiming(InterfaceManager *im, EmulatorConfigDevice *cd):
     ComputerDevice(im, cd)
 {
-    m_clocked = true;   // clock() переопределён
+    m_clocked = true;   // clock() is overridden
 }
 
 emulator::Result UKNCRamTiming::load_config(SystemData *sd)
@@ -28,8 +28,8 @@ emulator::Result UKNCRamTiming::load_config(SystemData *sd)
     m_reply_write_byte = read_confg_value(cd, "reply_write_byte", false, m_reply_write);
     m_read = read_confg_value(cd, "read", true, (unsigned int)0);
     m_write = read_confg_value(cd, "write", true, (unsigned int)0);
-    // Байт пишется так же, как слово, если не сказано иное; в RMW - как
-    // запись RMW слова, если у байта нет своего времени
+    // Default byte write timing to word timing. For byte
+    // RMW use the word RMW write timing unless overridden.
     const bool byte_given = !cd->get_parameter("write_byte", false).value.empty();
     m_write_byte = read_confg_value(cd, "write_byte", false, m_write);
     m_rmw_write = read_confg_value(cd, "rmw_write", false, m_write);
@@ -61,7 +61,7 @@ emulator::Result UKNCRamTiming::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Точка сетки не позже t (или первая, если t раньше фазы)
+// Last grid point at or before t, or the first if t precedes the phase
 uint64_t UKNCRamTiming::grid_floor(uint64_t t) const
 {
     const uint64_t phase = (uint64_t)m_phase * PS;
@@ -84,25 +84,25 @@ void UKNCRamTiming::clock(unsigned int counter)
     m_pos += counter;
 }
 
-// offset - строб (DIN или DOUT) в тактах процессора от точки, до которой
-// устройство дотактовано; ответ - такты от строба до RPLY. RPLY приходит
-// чуть позже точки сетки, поэтому процессор видит его на следующем своём
-// такте и тогда, когда точка ровно на такте.
+// offset counts CPU clocks from the device's current
+// time to DIN or DOUT. Return clocks from strobe to RPLY.
+// RPLY follows the grid point slightly, so even an exact
+// coincidence with a CPU clock is seen only on the next clock.
 //
-// Вызывается на каждый цикл шины обоих процессоров, поэтому делит в 32
-// разрядах: до первой точки сетки считается от m_last, точки, на которой
-// начался прошлый цикл, а это от силы несколько микросекунд. 64-разрядное
-// деление (в 32-разрядной сборке - вызов __udivdi3) остаётся для долгой
-// паузы без обращений к памяти
+// Both processors call this on every bus cycle. Keep
+// division 32-bit by measuring from m_last, the grid
+// point starting the previous cycle, normally only
+// microseconds away. Reserve 64-bit division (__udivdi3
+// on 32-bit builds) for long gaps between memory accesses.
 unsigned int UKNCRamTiming::answer(unsigned int flags, unsigned int offset)
 {
     if (m_period == 0) return 0;
     const uint64_t pos = (m_time_from != nullptr) ? m_time_from->m_pos : m_pos;
     const uint64_t strobe = (pos + offset) * m_period;
-    // Строб берётся в точке сетки, которая не меньше чем на setup позже него
+    // Sample the strobe at a grid point at least setup after it.
     const uint64_t asked = strobe + (uint64_t)m_setup * PS;
     const uint64_t from = (asked > m_busy) ? asked : m_busy;
-    // первая точка сетки не раньше from; m_last не позже m_busy, а значит и from
+    // First grid point at or after from. m_last <= m_busy <= from.
     uint64_t start;
     const uint64_t delta = from - m_last;
     if (delta < 0x80000000ull) {
@@ -137,7 +137,7 @@ unsigned int UKNCRamTiming::wait_cycle(MAYBE_UNUSED unsigned int address, unsign
     return answer(flags, offset);
 }
 
-//--------------------------- Поля и состояние ------------------------------//
+//--------------------------- Fields and state ------------------------------//
 
 std::vector<DeviceFieldInfo> UKNCRamTiming::get_device_fields()
 {

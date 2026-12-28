@@ -126,7 +126,7 @@ void i8051::interface_callback(unsigned int callback_id, unsigned int new_value,
         return;
     }
     if (callback_id == CALLBACK_P3) {
-        // Спад на INT0/INT1 запоминается и при запрете: разряды IE0, IE1 TCON
+        // Falling INT0/INT1 edges set IE0/IE1 in TCON even with interrupts disabled.
         const unsigned int fall = ~new_value & old_value & m_sfr[SFR_P3 & 0x7F];
         uint8_t &tcon = m_sfr[SFR_TCON & 0x7F];
         if ((fall & 4) && (tcon & TCON_IT0)) tcon |= TCON_IE0;
@@ -157,8 +157,8 @@ uint16_t i8051::fetch16()
     return (uint16_t)((hi << 8) | fetch());
 }
 
-// Обращение в SP выше 7F у кристалла с 128 байтами ОЗУ ни к чему не ведёт: чтение
-// даёт случайное, здесь - зеркало
+// With 128 bytes of RAM an SP above 7F addresses no storage.
+// Hardware reads are unpredictable. Model this as a mirror.
 uint8_t i8051::read_iram(unsigned int address) const { return m_iram[address & 0x7F]; }
 void i8051::write_iram(unsigned int address, uint8_t value) { m_iram[address & 0x7F] = value; }
 
@@ -174,7 +174,7 @@ uint8_t i8051::read_direct(unsigned int address)
     }
 }
 
-// Команды чтение-модификация-запись берут защёлку порта, а не выводы
+// Read-modify-write instructions read the port latch instead of the pins.
 uint8_t i8051::read_direct_latch(unsigned int address)
 {
     return (address < 0x80) ? m_iram[address] : m_sfr[address & 0x7F];
@@ -201,7 +201,7 @@ void i8051::write_direct(unsigned int address, uint8_t value)
     }
 }
 
-// Адрес разряда: до 7F - байты 20-2F, выше - SFR с адресом, кратным 8
+// Bit addresses through 7F select bytes 20-2F. Higher addresses select SFRs at multiples of eight.
 bool i8051::read_bit(unsigned int bit, bool latch)
 {
     const unsigned int address = (bit < 0x80) ? (0x20 + (bit >> 3)) : (bit & 0xF8);
@@ -315,9 +315,9 @@ void i8051::jump_relative(uint8_t offset)
     m_pc = (uint16_t)(m_pc + (int8_t)offset);
 }
 
-// Режимы таймера: 0 - 13 разрядов, 1 - 16, 2 - 8 с перезагрузкой, 3 - у T0 два
-// 8-разрядных счётчика (второй на такте и управлении T1), у T1 - стоп. Пока T0 в
-// режиме 3, TR1 и TF1 заняты: T1 идёт без них, а останавливает его только свой режим 3
+// Timer modes 0, 1 and 2 count 13, 16 and 8 bits respectively, with reload in mode
+// 2. Mode 3 splits T0 into two 8-bit counters or stops T1. While TH0 uses T1
+// clock control and takes TR1 and TF1, T1 runs without them until set to mode 3.
 void i8051::step_timer(unsigned int n, unsigned int machine_cycles)
 {
     uint8_t &tcon = m_sfr[SFR_TCON & 0x7F];
@@ -329,7 +329,7 @@ void i8051::step_timer(unsigned int n, unsigned int machine_cycles)
     uint8_t &tl = m_sfr[(n ? SFR_TL1 : SFR_TL0) & 0x7F];
     uint8_t &th = m_sfr[(n ? SFR_TH1 : SFR_TH0) & 0x7F];
 
-    // T0 в режиме 3 забрал TR1 и TF1 себе: TH0 считает такты
+    // T0 mode 3 assigns TR1 and TF1 to TH0, which counts machine cycles.
     if (free_run && (tcon & TCON_TR1)) {
         const unsigned int v = m_sfr[SFR_TH0 & 0x7F] + machine_cycles;
         m_sfr[SFR_TH0 & 0x7F] = (uint8_t)v;
@@ -339,13 +339,13 @@ void i8051::step_timer(unsigned int n, unsigned int machine_cycles)
 
     if (!free_run) {
         if ((tcon & tr) == 0) return;
-        // GATE: счёт идёт, только пока на INT высокий уровень
+        // With GATE set, count only while INT is high.
         if ((tmod & 8) != 0 && (port_pins(3) & (n ? 8 : 4)) == 0) return;
     }
 
     unsigned int ticks = machine_cycles;
     if (tmod & 4) {
-        // Счётчик внешних импульсов
+        // Count external pulses.
         const unsigned int rate = n ? m_t1_clock : m_t0_clock;
         uint64_t &fraction = n ? m_t1_fraction : m_t0_fraction;
         fraction += (uint64_t)machine_cycles * rate * MACHINE_CLOCKS;
@@ -373,7 +373,7 @@ void i8051::step_timer(unsigned int n, unsigned int machine_cycles)
     case 2: {
         const unsigned int v = tl + ticks;
         if (v > 0xFF) {
-            // При коротком периоде за команду бывает и не одна перезагрузка
+            // A short period may cause multiple reloads per instruction.
             tl = (uint8_t)(th + (v - 0x100) % (0x100u - th));
             tcon |= tf;
         } else
@@ -397,15 +397,15 @@ void i8051::step_timers(unsigned int machine_cycles)
     }
 }
 
-// Опрос после команды: запрос старшего уровня прерывает младший, порядок внутри
-// уровня INT0, T0, INT1, T1, порт
+// Poll after each instruction. High priority preempts low.
+// Within a level poll INT0, T0, INT1, T1, then serial.
 bool i8051::check_interrupts()
 {
     const uint8_t ie = m_sfr[SFR_IE & 0x7F];
     if ((ie & IE_EA) == 0) return false;
 
     uint8_t &tcon = m_sfr[SFR_TCON & 0x7F];
-    // Уровневый вход: запрос, пока на выводе ноль
+    // A level request lasts while the pin is low.
     const uint8_t pins = port_pins(3);
     const bool ie0 = (tcon & TCON_IT0) ? (tcon & TCON_IE0) != 0 : (pins & 4) == 0;
     const bool ie1 = (tcon & TCON_IT1) ? (tcon & TCON_IE1) != 0 : (pins & 8) == 0;
@@ -440,7 +440,7 @@ void i8051::execute_opcode(uint8_t op)
     const unsigned int rn = op & 7;
     const unsigned int low = op & 15;
 
-    // AJMP и ACALL: страница 2 КБ текущего PC
+    // AJMP and ACALL use the 2 KiB page of the current PC.
     if ((op & 0x1F) == 0x01) {
         const unsigned int a = ((op & 0xE0u) << 3) | fetch();
         m_pc = (uint16_t)((m_pc & 0xF800) | a);
@@ -456,8 +456,8 @@ void i8051::execute_opcode(uint8_t op)
         return;
     }
 
-    // Операнд обычных групп: 04 - A или #, 05 - direct, 06-07 - @Ri, 08-0F - Rn,
-    // номер которого - младшие три разряда
+    // Common operand encoding by low nibble. 04 selects A or
+    // immediate, 05 direct, 06-07 @Ri, 08-0F Rn (low three bits).
     const bool ri = low == 6 || low == 7;
 
     switch (op >> 4) {
@@ -572,7 +572,7 @@ void i8051::execute_opcode(uint8_t op)
             if (taken) jump_relative(rel);
             return;
         }
-        if (low == 2 || low == 3) {                                 // direct,A и direct,#
+        if (low == 2 || low == 3) {                                 // direct,A and direct,#
             const unsigned int d = fetch();
             const uint8_t v = (low == 2) ? a : fetch();
             if (low == 3) m_cycles = 2;
@@ -978,8 +978,8 @@ bool i8051::get_sp(unsigned int &sp)
     return true;
 }
 
-// Адрес записи стека во внутреннем ОЗУ: читает его stack_peek(). Стек растёт вверх,
-// поэтому запись i лежит на i байт ниже вершины
+// stack_peek() reads this internal RAM address. The
+// stack grows up, so entry i is i bytes below the top.
 bool i8051::stack_address(int i, unsigned int &address)
 {
     address = (unsigned int)((m_sfr[SFR_SP & 0x7F] - i) & 0x7F);

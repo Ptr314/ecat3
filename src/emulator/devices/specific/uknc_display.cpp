@@ -202,11 +202,11 @@ void UKNCDisplay::reset_walk()
     // The first descriptor of a frame is always a two-word one
     m_tag_four = false;
     m_tag_palette = false;
-    // Курсор включается не значением, а ПЕРЕКЛЮЧЕНИЕМ: разряд 0 слова связи
-    // переворачивает триггер, и строка курсора очерчена двумя такими словами.
-    // Триггер гасится кадровым импульсом, и это не мелочь: убирая курсор, ПЗУ
-    // просто снимает оба разряда, и триггер, переживший кадр во включённом
-    // состоянии, красил бы своим цветом весь столбец до низа экрана
+    // Link word bit 0 toggles the cursor latch. Two such
+    // words delimit the cursor line. The frame pulse
+    // clears the latch. To remove the cursor the ROM simply
+    // clears both bits. A latch left on across frames
+    // would paint the entire column down to the bottom.
     m_cursor_on = false;
     m_entries = 0;
 

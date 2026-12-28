@@ -12,7 +12,7 @@ class I8257;
 
 //The tallest screen the 8275 can be programmed for is 64 character rows
 #define I8275D_MAX_ROWS 64
-//Высота знакоместа у ВГ75 задается четырьмя разрядами, то есть не больше 16
+//ВГ75 cell height occupies four bits and reaches 16 lines.
 #define I8275D_MAX_H    16
 
 class I8275Display: public GenericDisplay, public I8275RowSink
@@ -29,7 +29,7 @@ private:
         uint8_t         data[I8275_MAX_ROW];
         unsigned int    len;
         unsigned int    font_bank;
-        unsigned int    palette_base;       //Старшие разряды адреса палитры
+        unsigned int    palette_base;       //Upper palette address bits
         unsigned int    cursor_col;
         unsigned int    cursor_row;
         unsigned int    cursor_mode;        //RegMode[3] & 0x30
@@ -40,53 +40,53 @@ private:
     };
 
     RAM * Memory;
-    //Знакогенератор - не обязательно ПЗУ: у Арго это ОЗУ, которое машина
-    //подставляет себе в адресное пространство и заполняет сама
+    //The font can live in RAM. Арго maps it into
+    //the CPU address space and fills it in software.
     AddressableDevice * Font;
     I8275 * VG75;
     I8257 * DMA;
     unsigned int Channel;
     Interface i_high;             //Font select
-    //Палитра адресуется не только атрибутом: у Юниора её старшие разряды -
-    //те же линии, что выбирают банк знакогенератора (~high) и страницу
-    //цветов (~palette_page), так что одно и то же сочетание атрибутных бит
-    //даёт в тексте и в графике разные цвета
+    //Attributes alone do not address the palette.
+    //On Юниор the font bank (~high) and colour page
+    //(~palette_page) drive the high bits, so identical
+    //attributes can yield different text and graphics colours.
     Interface i_palette_page;
-    //Режим ZX Spectrum у Арго: разряд 4 регистра конфигурации. Как устроен
-    //режим, разобрано по ZX.COM и по работающему ПЗУ Спектрума, см.
+    //Арго configuration bit 4 selects ZX Spectrum mode.
+    //Reconstructed from ZX.COM and the running Spectrum ROM. See
     //draw_row_zx()
     Interface i_zx;
-    //Цвет бордюра. Рисуется только в режиме ZX (draw_row_zx()); линия видна
-    //и сценарию: во время загрузки
-    //с ленты ПЗУ Спектрума гоняет по бордюру полосы, и это единственный
-    //признак, что лента читается
+    //Border colour for ZX mode (draw_row_zx()).
+    //Scripts can monitor it too. During Spectrum
+    //tape loading the ROM produces border
+    //stripes, the only visible sign of progress.
     Interface i_border;
     unsigned int m_border = 0;
     uint64_t m_border_changes = 0;
-    //Цвет бордюра на каждую растровую строку кадра. Заполняется на потоке
-    //эмуляции по ходу развертки, читается при отрисовке на своем потоке -
-    //без замка, ровно как снимки строк рядом: худшее, что может выйти, это
-    //граница полосы, уехавшая на кадр.
+    //Border colour per scan line. The emulation thread
+    //writes during scanning and the render thread
+    //reads without a lock, as with the row snapshots.
+    //A stripe boundary can appear a frame late.
     //
-    //Шаг постоянный нарочно. Индекс считается на одном потоке, а читается на
-    //другом, и привязывать его к геометрии кадра, которая между ними может
-    //разойтись, незачем
+    //Use a fixed stride because different
+    //threads compute and consume the index.
+    //Their frame geometries can differ.
     uint8_t m_border_line[I8275D_MAX_ROWS * I8275D_MAX_H];
     bool AttrDelay;
     unsigned int RGB[3];
     bool RGBInv;
     //The eight colours in the pixel format of the renderer
     uint32_t rgba_colors[8];
-    //Шестнадцать цветов Спектрума в формате отрисовщика: три разряда цвета
-    //плюс яркость, ровно как RGBI у самого Арго
+    //Sixteen Spectrum colours in renderer format,
+    //three colour bits and intensity as in Арго RGBI
     uint32_t zx_colors[16];
-    unsigned int m_zx_bitmap = 0;   //Где лежит битовая карта экрана Спектрума
-    unsigned int m_zx_attr = 0;     //Где лежат его атрибуты
-    bool m_frame_zx = false;        //Снят вместе с геометрией кадра
+    unsigned int m_zx_bitmap = 0;   //Spectrum bitmap location
+    unsigned int m_zx_attr = 0;     //Spectrum attribute location
+    bool m_frame_zx = false;        //Captured with frame geometry
 
-    //Таблица цветов (ПЗУ палитры). Адрес: точка знакогенератора в разряде 0,
-    //атрибутные биты выше, банк и страница - в двух старших. Ответ - пара
-    //"цвет символа/цвет фона" в соседних ячейках
+    //Palette ROM lookup. Font pixel selects bit 0, attributes
+    //occupy the next bits and bank and page the top two.
+    //Adjacent entries give foreground and background.
     ROM * Palette;
 
     //Field attribute state. It carries from row to row down the screen, so it
@@ -111,34 +111,34 @@ private:
     //on the interface thread, and drawing must stop at the buffer it built
     unsigned int m_surface_sy;
 
-    //Разводка адреса знакогенератора. По умолчанию, как у Радио-86РК и
-    //родни, это банк, код знака и номер строки развёртки подряд:
-    //адрес = банк*1024 + код*8 + строка. Параметр font_address описывает
-    //другую разводку строкой из 11 знаков, от старшего разряда адреса к
-    //младшему: 0-7 - разряд кода знака, a/b/c/d - разряды счётчика строк,
-    //B - линия выбора банка (~high), '-' - постоянный ноль. Разряды
-    //независимы, поэтому адрес складывается из трёх заранее посчитанных
-    //слагаемых, а не собирается по биту на каждую точку
+    //Default font wiring on Радио-86РК and related machines
+    //concatenates bank, character and scan line (bank*1024 +
+    //code*8 + line). For other wiring font_address specifies
+    //11 positions from most to least significant. Digits 0-7
+    //select code bits, a/b/c/d select scan counter bits, B
+    //selects the bank (~high) and '-' ties low. The fields
+    //are independent, so precompute three terms and add
+    //them instead of assembling every bit for every pixel.
     unsigned int m_font_code[256];
     unsigned int m_font_line[16];
     unsigned int m_font_high = 0;
     bool m_font_mapped = false;
-    //Знакогенераторы Радио-86РК и родни хранят точки инвертированными, и
-    //разрядка знака получается из нулей. У Арго знакогенератор лежит в ОЗУ
-    //и пишется прямым - пустая ячейка там означает пустое знакоместо
+    //Радио-86РК and related ROMs store inverted pixels
+    //with zero padding for spacing. Арго writes positive
+    //pixels into RAM, so an empty byte gives a blank cell.
     bool m_font_invert = true;
-    //Начало знакогенератора в устройстве, названном font. У Арго он лежит
-    //не отдельной микросхемой, а страницей 3 второй банки того же ОЗУ
+    //Base within the font device. Арго uses page 3
+    //of the second RAM bank rather than a separate chip.
     unsigned int m_font_base = 0;
-    //В старшем банке знакогенератора (том, что выбирает ~high) точка вдвое
-    //шире: у Юниора это графический режим, где знакоместо в 6 точек показывает
-    //три псевдоточки - отсюда и 240 на строку при 80 знакоместах. Сами точки
-    //лежат в трёх младших разрядах байта, а по высоте ПЗУ уже удвоено: на
-    //знакоместо в четыре растровых строки приходятся две одинаковые пары
+    //Double pixel width in the upper font bank selected
+    //by ~high. Юниор graphics show three pixels from
+    //the low bits in each six-pixel cell, giving 240 pixels
+    //across 80 cells. The ROM already doubles vertically.
+    //Each four-line cell holds two pairs of identical lines.
     bool m_font_high_wide = false;
-    //На сколько знакомест левее показывать курсор, чем говорит команда
-    //загрузки. Нужно машине, чья программа прибавляет к колонке единицу,
-    //которой нечего компенсировать - см. Argo.md
+    //Shift the cursor left this many cells relative to the
+    //load command. This compensates for software adding one
+    //to the column without a hardware offset (see Argo.md).
     unsigned int m_cursor_left = 0;
 
     unsigned int font_address(unsigned int code, unsigned int line, unsigned int bank) const;

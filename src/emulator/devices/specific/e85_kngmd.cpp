@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Контроллер НГМД Электроники МС 0585: обвязка 8751 «Кочан» и КР1818ВГ93
+// Description: Электроника МС 0585 floppy interface for 8751 «Кочан» and КР1818ВГ93
 
 #include <cstring>
 
@@ -14,7 +14,7 @@
 #define CALLBACK_LINES  3
 #define CALLBACK_INIT   4
 
-#define MCU_BASE        01000   // база портов 8051 в карте устройства
+#define MCU_BASE        01000   // 8051 port base in the device map
 
 #define HOST_BUFFER     020
 #define HOST_POINTER    022
@@ -39,7 +39,7 @@
 #define P2_BUSY         0x40
 #define P2_READY        0x80
 
-// Готовность накопителя опрашивается раз во столько тактов: диск вставляют редко
+// Poll drive readiness this often in clocks. Disk insertion is infrequent.
 #define READY_PERIOD    1024
 
 E85Kngmd::E85Kngmd(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -90,8 +90,8 @@ void E85Kngmd::reset(bool cold)
     update_outputs();
 }
 
-// Начальная установка (ТО4, 4.8.4): адрес буфера в ноль, сигнал на БИСК и МП, магистраль
-// у контроллера. ЦП не видит плату, пока прошивка не кончит свой тест и не отдаст её сама
+// Initialization (ТО4 §4.8.4) clears the buffer pointer, signals БИСК and МП and gives the
+// controller the bus. CPU access resumes when firmware finishes self-test and releases it.
 void E85Kngmd::board_init()
 {
     m_pointer = 0;
@@ -164,8 +164,8 @@ void E85Kngmd::start()
 
 unsigned int E85Kngmd::host_read(unsigned int address, bool peek)
 {
-    // Пока магистраль у контроллера, ЦП его ячеек не видит. Загрузчик ПЗУ ждёт
-    // так разряда готовности РСК (155312): иначе он брал буфер, ещё не заполненный
+    // Hide registers from the CPU while the controller owns the bus. The ROM
+    // loader polls РСК ready at 155312 or it would take an incomplete buffer.
     if (m_busy) return 0;
     if (address < HOST_BUFFER) return m_read[(address >> 1) & 7];
     switch (address) {
@@ -286,7 +286,7 @@ unsigned int E85Kngmd::get_value(unsigned int address)
     return (address & 1) ? 0 : get_value_word(address);
 }
 
-// То же без запуска прошивки и сдвига адреса буфера: отладчик, LOG
+// Debugger and LOG reads leave firmware idle and the buffer pointer unchanged.
 unsigned E85Kngmd::get_direct(unsigned address)
 {
     if (address >= MCU_BASE) return mcu_read((address - MCU_BASE) & 0x1F, true);

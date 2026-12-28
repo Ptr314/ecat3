@@ -13,41 +13,41 @@
 
 #define DVK_MX_MAX_DRIVES   4
 
-// Контроллер НГМД «MX» ДВК: до четырёх 5,25" приводов, запись FM. Он не
-// знает секторов: читает и пишет дорожку целиком, словами, а формат дорожки
-// задаёт драйвер. Обязательно только синхрослово 000363 - контроллер ищет его
-// при чтении, и с него же отдаёт первое слово.
+// ДВК MX floppy controller for up to four 5.25-inch FM drives.
+// Transfer entire tracks as words. Software defines sectors
+// and formatting. Only sync word 000363 is required.
+// A read searches for it and delivers it as the first word.
 //
-//   177130  MXCS  разряд 1 - запрет выбора привода (0 - привод выбран
-//                 разрядами 2-3), 4 - шаг, 5 - направление (1 - к центру),
-//                 6 - двигатель, 7 - таймер 2 кГц (запись разрешает, чтение
-//                 показывает тик и снимает его), 8 - ошибка (запись не
-//                 поспела), 9 - индекс, 10 - защита записи, 11 - дорожка 0,
-//                 12 - верхняя сторона, 13 - запись, 14 - пуск (не
-//                 хранится), 15 - готовность слова (TR)
-//   177132        чтение - принятое слово (снимает TR), запись - слово на
-//                 запись (снимает TR)
+//   177130  MXCS  Bit 1 inhibits selection (when clear, bits 2-3 select drive),
+//                 4 step, 5 direction (1 inward), 6 motor,
+//                 7 timer (write enables 2 kHz, read reports and clears tick),
+//                 8 write underrun, 9 index, 10 write protect,
+//                 11 track zero, 12 upper side, 13 write,
+//                 14 start (momentary), 15 word ready (TR).
+//   177132        Read the received word or supply the next word
+//                 to write. Either access clears TR.
+//                 The driver polls TR without interrupts.
 //
-// Пуск ждёт индекса. Чтение отдаёт слова от синхрослова до следующего
-// индекса, по слову за 128 мкс (32 ячейки FM на 250 кГц); не взятое вовремя
-// слово затирается следующим. Запись начинается с индекса и индексом не
-// кончается: слова после него ложатся на начало той же дорожки. На каждом
-// слове контроллер берёт регистр записи и поднимает TR, и если к концу
-// слова программа его не заполнила, ставит ошибку и останавливается; снятый
-// разряд записи тоже кончает её.
-// Прерываний у контроллера нет - драйвер опрашивает TR.
+// Start waits for index. Read from sync until the
+// following index at 128 us per word (32 FM cells
+// at 250 kHz). The next word overwrites unread data.
+// Writing starts at index and continues past
+// the next index onto the start of the same track.
+// Each word consumes the write register and raises
+// TR. Failure to refill by word end sets error
+// and stops recording. Clearing write also stops it.
 //
-// Диск - дорожки целиком, словами (привод в режиме fm_dvk_mx): что
-// записала программа, то и читается, в том числе нестандартная разметка и
-// стёртая дорожка. Плоский образ секторов (как у MAME, dvk_mx_dsk: 11
-// секторов по 256 байт на сторону дорожки, стороны подряд; 80 x 2 = 450560
-// байт) привод при загрузке перестраивает в дорожки формата RT-11, а при
-// сохранении в него разбирает их обратно по синхрослову; .mfm хранит
-// дорожки как есть.
+// The drive stores whole tracks as words (fm_dvk_mx),
+// preserving custom formats and erased tracks.
+// Flat dvk_mx_dsk images as in MAME hold 11 sectors
+// of 256 bytes per track side, sides in sequence
+// (80 x 2 tracks, 450560 bytes). Build RT-11
+// tracks on load and extract sectors by sync
+// word on save. Raw .mfm retains complete tracks.
 //
-// Шаг: запись с разрядом 4 запускает импульс на 2 мс, и головка сдвигается
-// в его конце. Запись шага до конца импульса начинает его заново - драйвер
-// пишет разряд дважды подряд, а головка делает один шаг (так и в MAME).
+// Writing bit 4 starts a 2 ms step pulse. Move the head
+// at pulse end. Retriggering restarts the pulse, so the
+// driver's two consecutive writes yield one step as in MAME.
 class DVKMX: public FDC
 {
 private:
@@ -57,18 +57,18 @@ private:
 
     struct Drive {
         FDD * fdd = nullptr;
-        int track = 0;          // физическая дорожка под головкой
+        int track = 0;          // physical track under head
     };
     FDD * track_drive(Drive * d);
-    // Записанные дорожки из снимка, сделанного до режима дорожек (ключ -
-    // дорожка * 2 + сторона): ложатся на диск в state_restored()
+    // Legacy snapshot tracks keyed by track * 2 +
+    // side. Copy to the drive in state_restored().
     std::map<unsigned int, std::vector<uint16_t>> m_legacy[DVK_MX_MAX_DRIVES];
     Drive m_drives[DVK_MX_MAX_DRIVES];
     unsigned int m_drives_count = 0;
 
     enum Op { OP_IDLE = 0, OP_WAIT_READ, OP_READ, OP_WAIT_WRITE, OP_WRITE };
 
-    unsigned int m_csr = 0;         // хранимые разряды MXCS
+    unsigned int m_csr = 0;         // latched MXCS bits
     unsigned int m_rbuf = 0;
     unsigned int m_wbuf = 0;
     bool m_tr = false;
@@ -76,36 +76,36 @@ private:
     bool m_timer_tick = false;
 
     unsigned int m_op = OP_IDLE;
-    std::vector<uint16_t> m_track;  // дорожка под головкой, словами
-    unsigned int m_pos = 0;         // следующее слово дорожки
-    unsigned int m_shift = 0;       // слово, которое пишется сейчас
-    // Запись прошла индекс: дальше слова ложатся на начало той же дорожки
+    std::vector<uint16_t> m_track;  // track under head in words
+    unsigned int m_pos = 0;         // next track word
+    unsigned int m_shift = 0;       // word being written
+    // After crossing index overwrite the start of the same track.
     bool m_wrapped = false;
     unsigned int m_wrap = 0;
 
-    // Время в тактах домена: оборот, слово, индексный импульс, тик таймера
+    // Domain clocks per revolution, word, index pulse and timer tick
     uint64_t m_rev_ticks = 0;
     uint64_t m_word_ticks = 0;
     uint64_t m_index_ticks = 0;
     uint64_t m_timer_ticks = 0;
-    uint64_t m_angle = 0;           // положение диска от индекса
-    uint64_t m_word_left = 0;       // до конца текущего слова
+    uint64_t m_angle = 0;           // position since index
+    uint64_t m_word_left = 0;       // time to word end
     uint64_t m_timer_left = 0;
-    uint64_t m_step_left = 0;       // шаг ещё не закончен
+    uint64_t m_step_left = 0;       // step still pending
 
-    unsigned int m_reads = 0;       // дорожек прочитано и записано, для сценариев
+    unsigned int m_reads = 0;       // track read/write counts for scripts
     unsigned int m_writes = 0;
     unsigned int m_underruns = 0;
     unsigned int m_steps = 0;
-    unsigned int m_written = 0;     // слов в последней записанной дорожке
+    unsigned int m_written = 0;     // words in last track written
     std::vector<uint16_t> m_last_write;
 
-    // Последние записи в MXCS - что делал драйвер, для поля trace
+    // Recent MXCS writes expose driver activity in trace.
     static const unsigned int TRACE_SIZE = 64;
     unsigned int m_trace[TRACE_SIZE] = {};
     unsigned int m_trace_count = 0;
 
-    bool m_step_dir = false;        // направление шага, ждущего конца импульса
+    bool m_step_dir = false;        // direction of step pending pulse end
 
     Drive * current();
     bool selected_loaded();

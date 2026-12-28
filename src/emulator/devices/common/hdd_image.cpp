@@ -56,8 +56,8 @@ bool HddImage::open(const std::string &file_name, std::string &error, bool read_
     std::fseek(f, 0, SEEK_END);
     const long size = std::ftell(f);
     std::fseek(f, 0, SEEK_SET);
-    // Длина может быть и не кратной сектору: недостающее в последнем
-    // секторе читается как пустой диск
+    // Files can end mid-sector. Read
+    // the missing bytes as blank media.
     if (size <= 0) {
         std::fclose(f);
         error = "size";
@@ -139,7 +139,7 @@ void HddImage::extend(uint64_t size, uint8_t fill)
     if (size > m_size) m_size = size;
 }
 
-// Байты образа, сколько их есть в файле, а дальше - пустой диск
+// Read available file bytes, then return blank media.
 bool HddImage::read_file(uint64_t offset, uint8_t * buffer, size_t length)
 {
     size_t have = 0;
@@ -177,17 +177,17 @@ bool HddImage::write(uint64_t offset, const uint8_t * buffer)
     if (!attached() || m_write_protect || offset + SECTOR_SIZE > m_size) return false;
     m_accesses++;
     if (m_volatile || m_source) {
-        // Файл только на чтение этому не мешает: в него ничего не пишется.
-        // Внешний источник иначе и не пишется
+        // Even read-only files support this path because writes
+        // stay in memory. External sources always use it.
         memcpy(m_overlay[offset].data(), buffer, SECTOR_SIZE);
         return true;
     }
     if (m_read_only || offset > 0x7FFFFFFFull) return false;
     if (offset > m_file_size && m_fill != 0) {
-        // Запись за концом обрезанного образа: промежуток - пустой диск. Он
-        // может быть в сотню мегабайт (каталог в конце тома), и пишется
-        // крупными кусками. Нулями его заполняет сама ОС: запись за концом
-        // файла удлиняет его нулями
+        // A write beyond a trimmed image can leave a gap of hundreds
+        // of megabytes (directory at the end of a volume).
+        // Write blank disk contents in large chunks. For zero
+        // fill the OS already extends the file with zeros.
         const size_t chunk = 64 * 1024;
         const std::vector<uint8_t> blank(chunk, m_fill);
         if (std::fseek(m_file, (long)m_file_size, SEEK_SET) != 0) return false;

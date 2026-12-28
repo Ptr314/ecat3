@@ -20,7 +20,7 @@ HddUnit::HddUnit(InterfaceManager *im, EmulatorConfigDevice *cd):
 
 emulator::Result HddUnit::load_image(const std::string &file_name)
 {
-    // Запись в память: файл открывается только на чтение
+    // For in-memory writes open the file read-only.
     std::string error;
     if (!m_image.open(file_name, error, m_image.is_volatile()))
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
@@ -32,14 +32,14 @@ emulator::Result HddUnit::load_config(SystemData *sd)
 {
     emulator::Result res = ComputerDevice::load_config(sd);
     if (!res) return res;
-    m_files = cd->get_parameter("files", false).value;   // подпись окна выбора, как написана
+    m_files = cd->get_parameter("files", false).value;   // preserve the file picker caption verbatim
     m_image.set_write_protect(read_confg_value(cd, "write_protect", false, false));
     m_volatile_config = read_confg_value(cd, "volatile", false, false);
     m_image.set_volatile(m_volatile_config);
-    // Образа может и не быть: гнездо пустое, образ вставляют командой load
-    // Как написано: read_confg_value() приводит строку к нижнему регистру, и
-    // образ с заглавными буквами в имени не находился там, где регистр
-    // в именах файлов важен (Linux, веб-версия)
+    // An empty slot accepts a later load command.
+    // Preserve the image name exactly. read_confg_value()
+    // would lowercase it and break mixed-case paths
+    // on case-sensitive filesystems (Linux and web).
     const std::string image = str_trim(cd->get_parameter("image", false).value);
     if (!image.empty()) {
         const std::string file = find_file_location(sd, image);
@@ -60,7 +60,7 @@ bool HddUnit::attach_file(const std::string &host_path, bool writable)
 
 namespace {
 
-// Копия файла в памяти как источник образа
+// Use an in-memory file copy as the image source.
 class DataSource : public HddSource
 {
     std::vector<uint8_t> m_data;
@@ -109,8 +109,8 @@ bool HddUnit::write_block(uint64_t block, const uint8_t * buffer)
 
 ConfigFields HddUnit::get_config_fields()
 {
-    // Только ссылка: образ пишется по ходу работы, и распакованная из
-    // конфигурации копия потеряла бы записанное
+    // Store only a reference. Writes go directly to the file and would
+    // be lost in a temporary copy extracted from the configuration.
     ConfigField f;
     f.name = "image";
     f.title = QT_TRANSLATE_NOOP("ConfigFields", "Hard disk image");
@@ -189,8 +189,8 @@ std::vector<DeviceFieldInfo> HddUnit::get_device_fields()
 
 bool HddUnit::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
-    // Как у дисковода: имя - для сценариев, которые не зависят от каталога
-    // (образ из архива распаковывается во временный), путь - отдельно
+    // As for floppies expose the name separately for
+    // directory-independent scripts. Archives extract to temporary paths.
     if (field == "file") {
         out.text = m_image.attached() ? dsk_tools::get_filename(m_image.file_name()) : std::string();
         return true;
@@ -252,7 +252,7 @@ emulator::Result HddUnit::send_command(const std::string &command, const std::st
         if (reopen && !m_image.file_backed())
             return emulator::Result::error(emulator::ErrorCode::CommandFailed, name + ": no backing file");
         m_image.set_volatile(on);
-        // Образ был открыт только на чтение ради записи в память
+        // The file was opened read-only for in-memory writes.
         if (reopen) {
             // open() closes the previous image and clears its file name.
             const std::string path = m_image.file_name();

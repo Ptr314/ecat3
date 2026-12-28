@@ -20,17 +20,17 @@
 class StateWriter;
 class StateReader;
 
-// Образ винчестера - файл, в который машина пишет прямо, как в свой диск.
-// Отдельно от контроллера, потому что у всех контроллеров он один и тот же:
-// открыть на запись (а нет - только на чтение), прочитать и записать сектор
-// по смещению, запретить запись, писать в память вместо файла, отдать образ
-// со всеми записями в снимок состояния и взять его оттуда.
+// Shared hard disk image for controllers that write
+// directly to a file. Open for writing if possible,
+// otherwise read-only. Support sector I/O by offset,
+// write protection, in-memory writes and snapshot
+// save and restore including modified sectors.
 //
-// Меню окна вставляет и вынимает образ из потока GUI, пока машина читает
-// сектор в потоке эмуляции, поэтому каждый обмен берёт замок.
-// Образ, которого нет в файловой системе процесса: в браузере - файл, выбранный
-// посетителем на своём компьютере; он читается по кускам и в память целиком
-// не попадает. Писать в него нельзя, записи остаются в памяти
+// Lock each transfer since the GUI may replace the
+// medium while the emulation thread reads a sector.
+// A browser user can select a local file outside
+// the process filesystem. Read it in chunks without
+// loading the entire file. Keep writes in memory.
 class HddSource
 {
 public:
@@ -42,8 +42,8 @@ public:
 class HddImage
 {
 public:
-    // Источник по имени файла, или пустой, если имя обычное. Ставит фронтенд
-    // (веб-версия); в настольной сборке не задан
+    // Resolve a name to an external source, empty for
+    // ordinary files. Installed by the web frontend only.
     typedef std::unique_ptr<HddSource> (*SourceFactory)(const std::string &file_name);
     static SourceFactory source_factory;
 
@@ -51,51 +51,51 @@ public:
 
     ~HddImage();
 
-    // Открывает файл; при неудаче гнездо остаётся пустым, текст ошибки - в error.
-    // read_only - не пытаться открыть на запись: образу, запись в который идет
-    // в память (set_volatile), файл на запись не нужен, а открытый так файл
-    // поставки другие процессы (параллельный прогон тестов) могут не прочитать
+    // On failure leave the slot empty and set error. With read_only
+    // skip opening for write. Volatile images (set_volatile) need
+    // only read access. Opening a shipped file for writing could
+    // block readers in other processes during parallel tests.
     bool open(const std::string &file_name, std::string &error, bool read_only = false);
-    // Образ из источника, а не из файла (файл карты microSD AZBK, записанный
-    // машиной только в память): читается из него, записи остаются в памяти
+    // Read from a source such as an AZBK microSD file
+    // created in memory by the guest. Keep writes in memory.
     bool open_source(std::unique_ptr<HddSource> source, const std::string &name);
     void close();
 
     bool file_backed() const { return m_file != nullptr; }
     bool attached() const { return m_file != nullptr || m_source; }
     const std::string & file_name() const { return m_file_name; }
-    // Размер, округленный вверх до сектора, или больше - после extend()
+    // Size rounded up to a sector, possibly increased by extend()
     uint64_t size() const { return m_size; }
     // Exact length and mount identity for timed operations on strict images.
     uint64_t file_bytes() const { return m_file_size; }
     unsigned generation() const { return m_generation; }
 
-    // Накопитель больше файла: образ обрезан по последнему занятому сектору.
-    // Сектора за концом файла читаются байтами fill (пустой диск), запись
-    // туда дописывает файл, заполняя промежуток тем же
+    // The drive can exceed a file trimmed to its last used
+    // sector. Return fill bytes beyond EOF. Writing there
+    // extends the file with the same fill in the gap.
     void extend(uint64_t size, uint8_t fill);
     bool is_protected() const { return m_read_only || m_write_protect; }
 
     void set_write_protect(bool on) { m_write_protect = on; }
     bool write_protect() const { return m_write_protect; }
-    // Записи остаются в памяти, файл не меняется; выключение их забывает
+    // Keep writes in memory. Disabling this mode discards them.
     void set_volatile(bool on);
     bool is_volatile() const { return m_volatile; }
 
     bool read(uint64_t offset, uint8_t * buffer);
     bool write(uint64_t offset, const uint8_t * buffer);
 
-    // Лампочка обращения: горит, пока идут чтения и записи, и ещё полсекунды
-    // после последнего. Обмены отмечает поток эмуляции, спрашивает окно или
-    // страница - один опрашивающий поток
+    // Activity lamp stays lit during I/O and for half
+    // a second afterwards. The emulation thread records
+    // accesses and one thread (window or page) polls.
     bool is_led_on();
 
-    // Образ целиком, с записанными секторами
+    // Full image including modified sectors
     bool contents(std::vector<uint8_t> &image);
 
-    // Образ вместе с записанными секторами - в снимок под ключом key. Снимок
-    // кладёт копию файла в свой архив; при восстановлении устройство
-    // открывает эту копию и пишет уже только в память (set_volatile)
+    // Save the image including writes under key in the
+    // snapshot archive. On restore open the archived copy
+    // and direct subsequent writes to memory (set_volatile).
     void save_state(StateWriter &w, const char * key, const std::string &device_name,
                     bool preserve_length = false);
 
@@ -105,7 +105,7 @@ private:
     std::string m_file_name;
     unsigned m_generation = 0;
     uint64_t m_size = 0;
-    uint64_t m_file_size = 0;           // сколько байт на самом деле в файле
+    uint64_t m_file_size = 0;           // actual file byte count
     uint8_t m_fill = 0;
     bool m_read_only = true;
     bool m_write_protect = false;
@@ -122,13 +122,13 @@ private:
     bool read_file(uint64_t offset, uint8_t * buffer, size_t length);
 };
 
-// Контроллер с образом винчестера: через это веб-страница показывает образ
-// и сохраняет его, не зная, какой это контроллер
+// Expose controller images to the web page for display
+// and saving independently of controller type.
 class HddImageOwner
 {
 public:
     virtual ~HddImageOwner() {}
     virtual HddImage & hdd_image() = 0;
-    // Фильтр файлов образа, как в параметре files
+    // Image file filter as in the files parameter
     virtual const std::string & hdd_files() const = 0;
 };

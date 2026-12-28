@@ -25,16 +25,16 @@
 //
 //   offset  ЦП                              offset  ПП
 //   ------  ------------------------------  ------  ---------------------------
-//   000     канал 0, приёмник, состояние    024     канал 0, приёмник, данные
-//   002     канал 0, приёмник, данные       026     канал 1, приёмник, данные
-//   004     канал 0, источник, состояние    030     канал 2, приёмник, данные
-//   006     канал 0, источник, данные       032     приёмники, состояние
-//   010     канал 1, приёмник, состояние    034     канал 0, источник, данные
-//   012     канал 1, приёмник, данные       036     канал 1, источник, данные
-//   014     канал 1, источник, состояние    040     (не используется)
-//   016     канал 1, источник, данные       042     источники, состояние
-//   020     канал 2, источник, состояние
-//   022     канал 2, источник, данные
+//   000     channel 0 receive status        024     channel 0 receive data
+//   002     channel 0 receive data          026     channel 1 receive data
+//   004     channel 0 transmit status       030     channel 2 receive data
+//   006     channel 0 transmit data         032     receiver status
+//   010     channel 1 receive status        034     channel 0 transmit data
+//   012     channel 1 receive data          036     channel 1 transmit data
+//   014     channel 1 transmit status       040     unused
+//   016     channel 1 transmit data         042     transmitter status
+//   020     channel 2 transmit status
+//   022     channel 2 transmit data
 //
 // A status register on the central processor's side carries READY in bit 7 and
 // the interrupt enable in bit 6, one channel per register. The peripheral
@@ -57,17 +57,17 @@ private:
         bool tx_ready;          // the sender may put the next byte in
         bool tx_irq;            // the sender wants an interrupt when it may
 
-        // Запрос прерывания однократный, как в UKNCBTL. Он выставляется на
-        // ПЕРЕХОДЕ - готовность стала единицей при разрешённом прерывании или
-        // разрешение включилось при готовности и взводе - и снимается, когда
-        // процессор его взял (~iako), либо когда байт забран или разрешение
-        // выключено. Взвод возвращается пересылкой байта.
+        // One-shot request as in UKNCBTL. Trigger
+        // when ready rises while enabled, or enable
+        // rises while ready and armed. Clear on CPU
+        // acknowledgement (~iako), byte consumption
+        // or disable. A byte transfer rearms it.
         //
-        // Уровень «готов и разрешено» тут не годится. Передатчик ПП, свободный
-        // и с разрешённым прерыванием, стоит так часами; предложенный заново
-        // после любого чужого прерывания, он запускал обработчик 175540, а тот
-        // в меню ЗАГРУЗКА забирает символ из буфера клавиатуры в никуда. Так
-        // терялся ESC стрелки, и меню не двигалось
+        // An idle ПП transmitter can stay ready and enabled
+        // for hours. Reasserting on that level after unrelated
+        // interrupts invoked handler 175540. In the ЗАГРУЗКА menu
+        // it drained a keyboard byte without using it, losing
+        // the ESC prefix of arrow keys and preventing navigation.
         bool rx_pending, tx_pending;
         bool rx_armed, tx_armed;
     };
@@ -90,7 +90,7 @@ private:
     VirqLine m_cpu_irq;
     VirqLine m_ppu_irq;
 
-    // Подтверждение прерывания от процессоров: взятый вектор
+    // Processor acknowledgements carry the accepted vector.
     Interface i_cpu_iako;
     Interface i_ppu_iako;
     void interface_callback(unsigned int callback_id, unsigned int new_value, unsigned int old_value) override;
@@ -99,8 +99,8 @@ private:
     unsigned int m_sent_c2p = 0;
     unsigned int m_sent_p2c = 0;
 
-    // Последние байты терминального канала 0 от ЦП к ПП - то, что программа
-    // выводит на экран, вместе с управляющими последовательностями
+    // Recent terminal channel 0 bytes from ЦП
+    // to ПП, including display control sequences
     static const unsigned int TRACE_SIZE = 1024;
     uint8_t m_trace[TRACE_SIZE] = {};
     unsigned int m_trace_pos = 0;

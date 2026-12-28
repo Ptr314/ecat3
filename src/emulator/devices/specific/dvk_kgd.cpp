@@ -8,9 +8,9 @@
 
 #define KGD_CR_MASK     0140000
 #define KGD_AR_MASK     0037777
-// Своей развёртки у КГД нет: кадровый и строчный синхроимпульсы (КСИ, ССИ) и
-// тактовые (ГТИ) приходят от терминала (XP2), его кадр - 28 строк знаков по
-// 11 линий, линия - 1000 точек по 15,4 МГц (MAME dvk_ksm; ПЗУ строк КСМ D16)
+// КГД takes vertical and horizontal sync (КСИ, ССИ) and clock (ГТИ)
+// from the terminal via XP2. Each frame has 28 rows of 11 lines
+// of 1000 dots at 15.4 MHz (MAME dvk_ksm and КСМ row ROM D16).
 #define KGD_FRAME_LINES 308
 #define KGD_LINE_DOTS   1000
 #define KGD_DOT_CLOCK   15400000
@@ -19,7 +19,7 @@ DVKKGD::DVKKGD(InterfaceManager *im, EmulatorConfigDevice *cd):
       AddressableDevice(im, cd)
     , m_vram(KGD_VRAM_SIZE, 0)
 {
-    m_clocked = true;   // clock() ведёт счётчик развёртки
+    m_clocked = true;   // clock() advances the raster counter
     can_read = true;
     can_write = true;
     addresable_size = 8;
@@ -29,7 +29,7 @@ emulator::Result DVKKGD::load_config(SystemData *sd)
 {
     emulator::Result res = AddressableDevice::load_config(sd);
     if (!res) return res;
-    // Линия растра терминала, 64,9 мкс
+    // Terminal scan line, 64.9 us
     m_line_ticks = (m_system_clock != 0) ? (unsigned int)((uint64_t)m_system_clock * KGD_LINE_DOTS / KGD_DOT_CLOCK) : 512;
     if (m_line_ticks == 0) m_line_ticks = 1;
     return emulator::Result::ok();
@@ -37,7 +37,7 @@ emulator::Result DVKKGD::load_config(SystemData *sd)
 
 void DVKKGD::reset(MAYBE_UNUSED bool cold)
 {
-    // Сброс гасит графику и включает текст; видеопамять остаётся
+    // Reset blanks graphics and enables text while preserving video RAM.
     m_cr = 0;
     m_ar = 0;
 }
@@ -84,8 +84,8 @@ void DVKKGD::set_value_word(unsigned int address, unsigned int value, MAYBE_UNUS
     }
 }
 
-// Байтовая запись меняет свою половину регистра, как у реплики: старший байт
-// управления, младший байт данных, любая половина адреса
+// As on the replica, byte writes affect only the addressed
+// half (control high, data low, either address byte).
 void DVKKGD::set_value(unsigned int address, unsigned int value, bool force)
 {
     const unsigned int reg = (address >> 1) & 3;

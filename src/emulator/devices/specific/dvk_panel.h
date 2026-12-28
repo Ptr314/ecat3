@@ -7,40 +7,40 @@
 
 #include "emulator/core.h"
 
-// Пульт ДВК: включает блок питания и даёт магистрали разрешение пуска. После
-// включения он ждёт, пока блок питания выйдет на режим (POWER GOOD), через
-// 13 мс снимает АИП (авария источника питания, DCLO), ещё через 10 мс - АСП
-// (авария сетевого напряжения, ACLO). Кнопка «Сброс» опускает АИП. Так
-// устроена реплика пульта на Arduino (проект DVK_Control автора).
+// The ДВК panel powers the supply and enables bus
+// startup. Wait for POWER GOOD, release АИП (supply
+// fault, DCLO) 13 ms later, then АСП (mains fault,
+// ACLO) after another 10 ms. «Сброс» pulls АИП low.
+// Based on the author's Arduino panel replica DVK_Control.
 //
-// Линии - уровни магистрали «нет аварии»: 1 - напряжение в норме, 0 - авария;
-// с входами процессора ~dclo и ~aclo они соединяются напрямую.
+// Bus levels indicate healthy power when high and a fault
+// when low. Connect directly to CPU ~dclo and ~aclo.
 //
-// Два тумблера - переключатели машины на панели инструментов. «Пульт» держит
-// линию ОСТ (активный ноль, на ~halt процессора): процессор уходит в
-// пультовый режим и, пока тумблер включён, из него не выходит. «Прерывания»
-// подают на линию ПРТ меандр 50 Гц, пока машина включена; по ней работает
-// сетевой таймер (вход ~irq2 процессора; у МС1201.04 тоже прямо на ВМ3 -
-// регистра LKS на плате нет, он есть только у FPGA-реплики, dvk-lks).
+// Two toolbar switches model the panel. «Пульт» holds
+// ОСТ low on CPU ~halt, forcing console mode until
+// released. «Прерывания» drives a 50 Hz square wave
+// on ПРТ while powered. This supplies the line clock
+// to CPU ~irq2, directly to ВМ3 even on МС1201.04.
+// Only the FPGA replica has the LKS register (dvk-lks).
 //
-// Пауза до POWER GOOD - это и время, за которое успевает приготовиться
-// терминал: КСМ - отдельный блок, и без неё первое приглашение монитора
-// приходило к нему раньше, чем его прошивка начинала принимать символы.
+// The POWER GOOD delay also lets the separate КСМ
+// terminal initialize. Without it the first monitor
+// prompt arrived before firmware could receive characters.
 class DVKPanel: public ComputerDevice
 {
 private:
     enum Phase { PH_WAIT_PG, PH_WAIT_AIP, PH_WAIT_ASP, PH_ON, PH_RESET };
 
-    Interface i_aip;            // АИП, 1 - нет аварии
-    Interface i_asp;            // АСП, 1 - нет аварии
-    Interface i_ost;            // ОСТ, 0 - тумблер «Пульт» включён
-    Interface i_prt;            // ПРТ, меандр 50 Гц
+    Interface i_aip;            // АИП high for good supply
+    Interface i_asp;            // АСП high for good mains
+    Interface i_ost;            // ОСТ low with «Пульт» on
+    Interface i_prt;            // ПРТ 50 Hz square wave
 
-    bool m_halt = false;        // тумблер «Пульт»
-    bool m_prt = false;         // тумблер «Прерывания»
-    unsigned int m_prt_half = 1;    // полпериода ПРТ в тактах
+    bool m_halt = false;        // «Пульт» switch
+    bool m_prt = false;         // «Прерывания» switch
+    unsigned int m_prt_half = 1;    // ПРТ half period in clocks
     unsigned int m_prt_ticks = 0;
-    // Картинки тумблеров на панели инструментов (файлы машины)
+    // Toolbar switch images from machine files
     std::string m_halt_icon;
     std::string m_prt_icon;
 
@@ -50,7 +50,7 @@ private:
     unsigned int m_reset_ticks = 1;
 
     unsigned int m_phase = PH_ON;
-    unsigned int m_ticks = 0;   // тактов в текущей фазе
+    unsigned int m_ticks = 0;   // clocks in current phase
 
     void set_phase(unsigned int phase);
     void update_prt();

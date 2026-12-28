@@ -13,8 +13,8 @@ static const uint8_t VG75_8Colors[8][3] = { {  0,   0,   0}, {  0,   0, 255}, { 
                                             {255,   0,   0}, {255,   0, 255}, {255, 255,   0}, {255, 255, 255}
                                           };
 
-//Цвета ZX Spectrum: те же RGBI, что и у самого Арго, порядок разрядов в
-//атрибуте - синий, красный, зелёный, яркость восьмым
+//ZX Spectrum and Арго use RGBI. Blue, red and green have weights 1, 2
+//and 4. Attribute bit 6 adds 8 to the palette index. Bit 7 selects flash.
 static const uint8_t ZX_16Colors[16][3] = { {  0,   0,   0}, {  0,   0, 192}, {192,   0,   0}, {192,   0, 192},
                                             {  0, 192,   0}, {  0, 192, 192}, {192, 192,   0}, {192, 192, 192},
                                             {  0,   0,   0}, {  0,   0, 255}, {255,   0,   0}, {255,   0, 255},
@@ -45,17 +45,17 @@ I8275Display::I8275Display(InterfaceManager *im, EmulatorConfigDevice *cd):
     reset_attr();
 }
 
-//Адрес точки в знакогенераторе. Слагаемые не пересекаются по разрядам,
-//поэтому сложение здесь - это сборка адреса, а не арифметика
+//Glyph address. The terms occupy disjoint bits,
+//so addition simply assembles the address.
 unsigned int I8275Display::font_address(unsigned int code, unsigned int line, unsigned int bank) const
 {
     if (!m_font_mapped) return m_font_base + bank + code*8 + line;
     return m_font_base + m_font_code[code & 0xFF] + m_font_line[line & 0x0F] + ((bank != 0)? m_font_high : 0);
 }
 
-//Порядок разрядов в ответе палитры свой у каждой машины: у Юниора 1 - это
-//красный, 2 - зелёный, 4 - синий (сверено с COLOR.ATR), а у рендерера
-//наоборот. Параметр rgb называет позиции R, G и B в байте цвета
+//Palette output bit order varies. On Юниор 1 is red, 2 green
+//and 4 blue (checked against COLOR.ATR). The renderer uses
+//the reverse order. rgb gives the R, G and B bit positions.
 unsigned int I8275Display::map_color(unsigned int v)
 {
     if (RGB[0] > 8) return v & 0x07;
@@ -66,11 +66,11 @@ unsigned int I8275Display::map_color(unsigned int v)
 
 void I8275Display::set_attr(uint8_t v, unsigned int palette_base)
 {
-    //С таблицей цветов атрибутные биты - это адрес, а не набор признаков:
-    //подчеркивание и инверсия здесь такие же разряды цвета, как остальные.
-    //Мигание у Юниора стоит на разряде 1 (COLOR.ATR: $82 - "белый на черном
-    //миг."), а сама палитра его игнорирует - оттого в дампе половина адресов
-    //и повторяется
+    //With a colour table, attribute bits address the palette.
+    //Underline and reverse contribute just like other
+    //bits. Юниор uses bit 1 for blink (COLOR.ATR $82,
+    //blinking white on black). The palette ignores it,
+    //accounting for duplicate entries in half the dump.
     if (Palette != nullptr)
     {
         FAReverse = false;
@@ -111,17 +111,17 @@ void I8275Display::reset_attr()
 void I8275Display::clear_rows()
 {
     for (unsigned int i = 0; i < I8275D_MAX_ROWS; i++) m_rows[i].len = 0;
-    //Остановленный экран не должен держать полосы, оставшиеся от прошлого кадра
+    //A stopped display must clear stripes left by the previous frame.
     memset(m_border_line, 0, sizeof(m_border_line));
 }
 
 //Follows the geometry of the controller. Returns false while the renderer
 //still holds a surface of the previous size - the resize happens on the
 //render thread, one frame later
-//Размер последнего целого кадра, или false, если геометрия ещё не годится.
-//В режиме ZX знакоместо не 6 точек, а 8, и берёт оно из потока два байта:
-//80 знакомест кадра дают 40 видимых по 8 точек - те самые 320 на 256, в
-//которых 256 на 192 занимает экран Спектрума
+//Report the last complete frame size or false for invalid
+//geometry. ZX uses eight pixels per cell instead of six and two
+//stream bytes per cell. The 80 positions yield 40 visible cells
+//in a 320 by 256 frame containing the 256 by 192 Spectrum screen.
 bool I8275Display::frame_size(unsigned int & w, unsigned int & h) const
 {
     const unsigned int cpl = m_frame_cpl;
@@ -137,12 +137,12 @@ bool I8275Display::follow_resolution()
     unsigned int w, h;
     if (!frame_size(w, h)) return false;
 
-    //Размер объявляется до проверки поверхности, а не после: поверхность
-    //меняет размер по этим самым sx/sy (Emulator::render_screen), и машина
-    //шире стартовых 78 знакомест - Юниор с его 80 - иначе не получила бы её
-    //никогда: рисовать нельзя, потому что поверхность мала, а вырасти она не
-    //может, потому что мы не сказали, до чего. Обычно это уже сделал
-    //frame_complete(), здесь - на случай кадра, восстановленного из снимка
+    //Publish dimensions before checking the surface.
+    //Emulator::render_screen uses sx/sy to resize it. Otherwise
+    //a machine wider than the initial 78 cells (Юниор uses
+    //80) could never draw or request a large enough surface.
+    //frame_complete() normally publishes the dimensions.
+    //Repeat here for a frame restored from a snapshot.
     if ((w != sx) || (h != sy))
     {
         sx = w;
@@ -152,7 +152,7 @@ bool I8275Display::follow_resolution()
         return false;
     }
 
-    //Поверхность ещё прежнего размера: кадр рисуется на следующем проходе
+    //Surface still at the old size. Draw on the next pass.
     if (w > (unsigned int)line_bytes / 4) return false;
 
     return true;
@@ -263,9 +263,9 @@ void I8275Display::save_state(StateWriter &w)
     w.n("frame_cpl", m_frame_cpl);
     w.n("frame_lps", m_frame_lps);
     w.n("frame_h", m_frame_h);
-    //Вместе с геометрией: без него кадр режима ZX до первого frame_complete()
-    //рисуется шириной текстового, и поверхность дважды меняет размер - ровно
-    //то, ради чего геометрия кадра и едет в снимок
+    //Save ZX mode with the geometry. Otherwise the first
+    //draw before frame_complete() uses text width and resizes
+    //the surface twice, defeating the saved geometry.
     w.b("frame_zx", m_frame_zx);
     w.b("attr_delay", AttrDelay);
     w.b("fa_reverse", FAReverse);
@@ -274,8 +274,8 @@ void I8275Display::save_state(StateWriter &w)
     w.n("fa_color", FAColor);
     w.n("fa_color_bg", FAColorBg);
     w.u("next_attr", NextAttr, 8);
-    //Бордюр: сам цвет и счетчик смен. Строки кадра в снимок не идут - их
-    //перерисует первая же развертка, а до нее рамка будет ровного цвета
+    //Save border colour and change count only. The first scan
+    //rebuilds per-line colours. Until then the border is uniform.
     w.n("border", m_border);
     w.n64("border_changes", m_border_changes);
 
@@ -366,8 +366,8 @@ void I8275Display::row_complete(unsigned int row, const uint8_t * data, unsigned
     if (r.len > 0) memcpy(r.data, data, r.len);
 
     r.font_bank   = (i_high.linked > 0)?((i_high.value & 1) << 10):0;
-    //Обе модовые линии снимаются здесь же, на потоке эмуляции: страница
-    //палитры - это разряд 7 её адреса, банк знакогенератора - разряд 6
+    //Sample both mode lines on the emulation thread. Palette
+    //address bit 7 selects the page and bit 6 the font bank.
     r.palette_base = ((i_high.linked > 0)?((i_high.value & 1) << 6):0)
                    | ((i_palette_page.linked > 0)?((i_palette_page.value & 1) << 7):0);
     r.cursor_col  = VG75->RegCursor[0];
@@ -409,9 +409,9 @@ void I8275Display::frame_complete()
     GenericDisplay::frame_complete();
 }
 
-//Луч прошел растровую строку - запомнить, какой на ней был бордюр. Цвет
-//берется на конце строки, а не на начале: разница в одну строку растра, и
-//полосы от нее не меняются
+//Record border colour as the beam finishes each line.
+//Sampling at the end instead of the start offsets
+//the pattern by one scan line and preserves the stripes.
 void I8275Display::raster_line(unsigned int row, unsigned int line)
 {
     if (row >= I8275D_MAX_ROWS || line >= I8275D_MAX_H) return;
@@ -440,8 +440,8 @@ void I8275Display::render_all(bool force_render)
     }
 
     reset_attr();
-    //Кадр начинается с "атрибутов нет", а это нулевая ячейка палитры текущей
-    //страницы, а не безусловно белое по черному
+    //A frame starts with no attributes. Use entry zero of the
+    //current palette page, which need not be white on black.
     if (Palette != nullptr) set_attr(0x80, m_rows[0].palette_base);
     for (unsigned int row = 0; row < m_frame_lps; row++)
     {
@@ -449,26 +449,26 @@ void I8275Display::render_all(bool force_render)
     }
 }
 
-// Строка кадра в режиме ZX Spectrum.
+// One row in ZX Spectrum mode.
 //
-// Как это устроено - разобрано по ZX.COM и проверено работающим ПЗУ Спектрума;
-// листа схемы с этим режимом нет.
+// Reconstructed from ZX.COM and checked with a running
+// Spectrum ROM. The schematic sheet for this mode is missing.
 //
-// ZX.COM выкладывает для ВГ75 строку из 82 байт: восемь нулей, атрибут поля,
-// 32 пары, атрибут поля, восемь нулей. Атрибуты поля позиций не занимают
-// (прозрачный режим), так что на строку приходится 80 байт потока. Берутся они
-// по два: получается 40 знакомест по 8 точек - 4 бордюра, 32 столбца Спектрума
-// и снова 4 бордюра, то есть 256 точек в поле шириной 320. Строк 16 по 16
-// растровых - 12 из них рабочие, это 192 строки Спектрума.
+// ZX.COM builds an 82-byte ВГ75 row from eight zeros, a field
+// attribute, 32 pairs, another field attribute and eight zeros.
+// Transparent attributes take no positions. Pairing the 80
+// remaining bytes yields 40 eight-pixel cells, four border cells
+// on each side of 32 Spectrum columns (256 pixels within 320).
+// Of 16 rows of 16 scan lines, 12 carry the 192 Spectrum lines.
 //
-// Пара - это младший и старший байты адреса атрибута Спектрума. Старший это
-// $58, $59 или $5A, то есть треть экрана; младший, точнее его разряды, машина
-// раскладывает тем же проводом, которым адресует знакогенератор в обычном
-// режиме ($60 в разряды 7-6, $1F в разряды 4-0), а свободный разряд 5 берёт
-// себе разряд 3 счётчика растровых строк. Тот же младший байт плюс разряды
-// 0-2 счётчика строк и треть дают адрес байта битовой карты. Отсюда и всё
-// остальное сходится: 4 знакоместа ВГ75 на строку, 32 пары на 32 столбца,
-// 16 растровых строк на два знакоместа Спектрума
+// Each pair gives a Spectrum attribute address, low byte first.
+// The high byte ($58, $59 or $5A) selects a screen third.
+// Normal font address wiring routes low byte mask $60
+// to bits 7-6 and $1F to bits 4-0. Scan line counter bit 3
+// supplies the free bit 5. Combine the same low byte with
+// counter bits 0-2 and the screen third to address bitmap data.
+// This accounts for four border cells per side, 32 pairs for 32
+// columns and 16 scan lines spanning two Spectrum character rows.
 void I8275Display::draw_row_zx(unsigned int Lin)
 {
     const RowSnapshot & r = m_rows[Lin];
@@ -476,7 +476,7 @@ void I8275Display::draw_row_zx(unsigned int Lin)
     const unsigned int H = m_frame_h;
     const unsigned int cells = CPL / 2;
 
-    //Байты потока без атрибутов поля: их в прозрачном режиме на экране нет
+    //Strip field attributes. They take no screen space in transparent mode.
     uint8_t s[I8275_MAX_ROW];
     unsigned int n = 0;
     for (unsigned int p = 0; p < r.len && n < CPL; p++)
@@ -491,7 +491,7 @@ void I8275Display::draw_row_zx(unsigned int Lin)
     {
         const unsigned int A = s[c*2];
         const unsigned int B = s[c*2 + 1];
-        //Бордюр: пара, которая не указывает в область атрибутов
+        //A pair outside the attribute range denotes border.
         const bool border = (B < 0x58) || (B > 0x5A);
         const unsigned int T = border?0:(B - 0x58);
         const unsigned int Ofs = c*32;
@@ -500,10 +500,10 @@ void I8275Display::draw_row_zx(unsigned int Lin)
         {
             const unsigned int low = ((A & 0x60) << 1) | ((i >> 3) << 5) | (A & 0x1F);
             uint8_t V = 0;
-            //Цвет бордюра свой на каждую растровую строку. Раз в кадр брать
-            //его нельзя: ПЗУ Спектрума при загрузке с ленты дергает бордюр
-            //раз тридцать за кадр, и вместо полос вышло бы мигание сплошной
-            //заливкой
+            //Sample the border per scan line. The Spectrum
+            //tape loader changes it about thirty times
+            //per frame. One sample per frame would give
+            //a flashing solid fill instead of stripes.
             const unsigned int bi = (Lin < I8275D_MAX_ROWS && i < I8275D_MAX_H)
                                         ?m_border_line[Lin*I8275D_MAX_H + i]:0;
             const uint32_t bc = zx_colors[bi & 0x07];
@@ -554,11 +554,11 @@ void I8275Display::draw_row(unsigned int Lin)
 
     for (unsigned int Col = 0; Col < CPL; Col++)
     {
-        //Знакоместо, на котором видео погашено: позиция атрибута поля в
-        //непрозрачном режиме, хвост строки после специального кода и всё, что
-        //ПДП не доставил. Рисовать его кодом 0 знакогенератора нельзя: у
-        //Юниора там настоящая буква (русские буквы лежат ниже $20), и она
-        //вылезала на экран в начале строки состояния МОНИТОРа
+        //Blank video at opaque field attributes, after
+        //special end codes and where DMA supplied no data.
+        //Glyph zero is a real letter on Юниор (Cyrillic
+        //below $20). Drawing it in blank cells exposed that
+        //letter at the start of the МОНИТОР status line.
         bool blanked = false;
         if (Blk || (P >= r.len)) {
             sign = 0x80;
@@ -589,8 +589,8 @@ void I8275Display::draw_row(unsigned int Lin)
                     }
                     if (r.transparent)
                     {
-                        //В прозрачном режиме атрибут позиции не занимает:
-                        //место отдаётся следующему символу
+                        //A transparent attribute leaves its
+                        //position for the following character.
                         blanked = (P >= r.len);
                         sign = blanked?0x80:r.data[P++];
                     }
@@ -624,15 +624,15 @@ void I8275Display::draw_row(unsigned int Lin)
                     )
                 )
                 || (FAReverse && !blanked)
-                || (FABlink && r.blink_char && !blanked)                    //Погашенные знакоместа не мигают и не инвертируются
+                || (FABlink && r.blink_char && !blanked)                    //No blink or reverse on blank cells
                 || (FAUnder && (i>7))
             ) V = ~V;
             //Index 0 of the palette is black, which is what a zero bit produced
             //before through MapRGB(0,0,0)
             const uint32_t fg = rgba_colors[FAColor];
             const uint32_t bg = rgba_colors[FAColorBg];
-            //В графическом банке точка вдвое шире: три псевдоточки из младших
-            //разрядов растягиваются на шесть точек знакоместа
+            //Graphics bank doubles pixel width. Stretch
+            //the low three bits to six pixels per cell.
             const unsigned int wide = (m_font_high_wide && (r.font_bank != 0))?1:0;
             for (unsigned int k = 0; k <6; k++)
             {
@@ -687,13 +687,13 @@ bool I8275Display::get_field(const std::string &field, unsigned int from, unsign
     }
     if (field == "border")         { out.numeric = true; out.width = 8;  out.values.push_back(m_border); return true; }
     if (field == "border_changes") { out.numeric = true; out.width = 32; out.values.push_back((unsigned int)m_border_changes); return true; }
-    //Какие цвета встретились в кадре, по разряду на цвет. Полосы иначе не
-    //проверить: снимок их не годится (его берут с поверхности, которую красит
-    //поток отрисовки по настенным часам), а сами строки плавают фазой - момент
-    //съема гуляет на доли миллисекунды, потому что срезы тактования зависят от
-    //часов хоста. А набор цветов от фазы не зависит: при защелке раз в кадр
-    //разряд был бы ровно один, при построчной их столько, сколько цветов
-    //программа успела показать
+    //Record one bit per border colour seen in the frame.
+    //A screenshot depends on the render thread's wall
+    //clock and individual stripe positions can drift
+    //by fractions of a millisecond with host scheduling.
+    //The set of colours is phase independent. Latching once per
+    //frame would give only one bit, while per-line sampling
+    //shows the colours the program actually displayed.
     if (field == "border_seen")
     {
         out.numeric = true; out.width = 16;
@@ -704,7 +704,7 @@ bool I8275Display::get_field(const std::string &field, unsigned int from, unsign
         out.values.push_back(mask);
         return true;
     }
-    //Те же строки поштучно - смотреть глазами, когда что-то не сходится
+    //Individual lines for visual inspection when the colour set differs
     if (field == "border_lines")
     {
         out.numeric = true; out.width = 8;

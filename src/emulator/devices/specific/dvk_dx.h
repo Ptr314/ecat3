@@ -14,28 +14,28 @@
 #define DVK_DX_SECTORS      26
 #define DVK_DX_TRACKS       77
 
-// Контроллер 8" дисковода RX11 (у ДВК - DX, ГМД-7012). Два регистра, буфер
-// на сектор внутри контроллера, обмен с ним - побайтно через RXDB.
+// RX11 eight-inch floppy controller (ДВК DX, ГМД-7012). Two
+// registers and an internal sector buffer accessed bytewise via RXDB.
 //
-//   177170  RXCS  разряд 0 - пуск, 1-3 - функция, 4 - привод, 5 - готово,
-//                 6 - разрешение прерывания, 7 - TR (ждёт байт или отдаёт
-//                 его), 14 - сброс (запись), 15 - ошибка
-//   177172  RXDB  байт буфера, номер сектора и дорожки, после команды -
-//                 регистр состояния RXES (разряд 2 - сброс закончен, 7 -
-//                 привод готов) или код ошибки
+//   177170  RXCS  Bit 0 go, 1-3 function, 4 unit, 5 done,
+//                 6 interrupt enable, 7 TR (byte requested or available),
+//                 14 initialize (write), 15 error.
+//   177172  RXDB  Buffer byte or sector and track numbers. On completion
+//                 returns RXES (bit 2 initialization complete, 7 drive ready)
+//                 or an error code.
 //
-// Функции: 0 - заполнить буфер (128 байт в RXDB по TR), 1 - выдать буфер,
-// 2 - записать сектор, 3 - прочитать сектор (в RXDB по TR номер сектора
-// 1-26, потом дорожки 0-76), 5 - прочитать RXES, 6 - записать с меткой
-// удаления, 7 - прочитать регистр ошибок. Конец функции - «готово» и
-// прерывание по вектору 264. Сброс читает сектор 1 дорожки 1 привода 0.
+// Functions 0/1 fill/empty the buffer (128 bytes via RXDB on TR).
+// Functions 2/3 write/read a sector (supply sector 1-26 then
+// track 0-76 via RXDB on TR). 5 reads RXES, 6 writes deleted
+// data, 7 reads error. Completion sets done and can interrupt
+// through vector 264. Reset reads drive 0 track 1 sector 1.
 //
-// Диск в приводе - дорожки IBM 3740 FM целиком (fdd mode fm_ibm): сектор
-// ищется по заголовку на дорожке, метка удаления F8 пишется функцией 6 и
-// показывается при чтении разрядом DD в RXES. Образ - 77 дорожек по 26
-// секторов по 128 байт подряд, 256256 байт (SIMH): привод при загрузке
-// размечает его в дорожки, при сохранении разбирает обратно (меток удаления
-// в нём нет), .mfm хранит дорожки как есть. Приводы - fdd с sides = _1,
+// The drive keeps full IBM 3740 FM tracks (fdd mode fm_ibm).
+// Locate sectors by header. Function 6 writes F8, reported
+// by RXES DD on read. SIMH images hold 77 tracks of 26
+// contiguous 128-byte sectors (256256 bytes). Build tracks
+// on load and extract sectors on save, losing deleted marks.
+// .mfm preserves raw tracks. Configure fdd with sides = _1,
 // sectors = _26, sector_size = _128.
 class DVKDX: public FDC
 {
@@ -48,7 +48,7 @@ private:
     Interface i_iako;
     Interface i_init;
     Interface i_select;
-    Interface i_motor_on;       // активный ноль, пока идёт обмен с диском
+    Interface i_motor_on;       // active low during disk transfer
 
     FDD * m_drives[DVK_DX_DRIVES] = {};
     unsigned int m_drives_count = 0;
@@ -63,7 +63,7 @@ private:
     bool m_tr = false;
     bool m_err = false;
     bool m_pending = false;
-    unsigned int m_db = 0;          // что читается из RXDB
+    unsigned int m_db = 0;          // RXDB readback
     unsigned int m_rxes = 0;
     unsigned int m_error_code = 0;
     unsigned int m_sector = 1;
@@ -72,7 +72,7 @@ private:
     uint8_t m_buffer[DVK_DX_SECTOR_SIZE] = {};
     unsigned int m_vector = 0264;
 
-    uint64_t m_op_ticks = 1;        // время операции с диском
+    uint64_t m_op_ticks = 1;        // disk operation duration
     uint64_t m_left = 0;
 
     unsigned int m_reads = 0;

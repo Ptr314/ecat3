@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Видеоконтроллер НВ1 и расширитель НВ2 Электроники МС 0585
+// Description: Электроника МС 0585 НВ1 video controller and НВ2 expansion
 
 #include <cstring>
 
@@ -23,8 +23,8 @@
 #define REG_PATTERN 024
 #define REG_BASE    026
 
-#define EXPANSION_REGS  0400    // база регистров НВ2 в карте памяти
-#define MEMORY_START    01000   // выше - окно памяти
+#define EXPANSION_REGS  0400    // НВ2 register base in memory map
+#define MEMORY_START    01000   // memory window above
 
 #define CSR_READY       0100000
 #define CSR_VECTOR_IE   0040000
@@ -40,18 +40,18 @@
 #define RUD_RESOLUTION  0030
 #define RUD2_RESOLUTION 014030
 
-// Что отвечают регистры только для записи, ТО НВ1 не говорит. 0177577 взято из Xhomer:
-// там так отвечают РДВ, РФЯ и РФА с пометкой, что так делает настоящий DEC Pro. На НВ1
-// это не проверено; РУЦ у него 0177777, здесь он в той же группе. ПЗУ их не читает
+// НВ1 ТО omits write-only readback. Xhomer reports 0177577 for РДВ,
+// РФЯ and РФА based on DEC Pro hardware. Unverified on НВ1. Include
+// РУЦ here too despite Xhomer returning 0177777. ROM never reads these.
 #define WRITE_ONLY_READ 0177577
 #define ID_HIGH         0177400
 
 #define WINDOW_BYTES    0100000u
 
-// Время построения, такты ЦП 6,67 МГц. ТО его не даёт, а 800 нс в нём - шаг адреса при
-// развёртке, по 16 точек на слово: это оценка для CLOCKS_PER_WORD. CLOCKS_PER_BIT - оценка
-// без расчёта. Граница одна: тест ПЗУ 140650 ждёт 43690 точек не дольше 5421 прохода
-// цикла опроса, это около 80 мс на F-11 этой модели, или 12 тактов на точку
+// Drawing time in 6.67 MHz CPU clocks is undocumented. Estimate
+// CLOCKS_PER_WORD from the 800 ns scan step per 16 pixels.
+// CLOCKS_PER_BIT is approximate. ROM test 140650 allows 5421 polls
+// for 43690 dots, about 80 ms on this F-11 or 12 clocks per dot.
 #define CLOCKS_PER_BIT  2
 #define CLOCKS_PER_WORD 5
 
@@ -85,7 +85,7 @@ emulator::Result E85Video::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Начальная установка: тест ПЗУ проверяет регистры сразу после команды RESET
+// ROM self-test checks initial register values immediately after RESET.
 void E85Video::clear_registers()
 {
     m_csr = CSR_READY;
@@ -118,8 +118,8 @@ void E85Video::interface_callback(unsigned int callback_id, unsigned int new_val
     if (callback_id == CALLBACK_INIT && (new_value & 1) != 0) clear_registers();
 }
 
-// Уровень: запрос встаёт и при разрешении над уже готовым вектором, на этом
-// стоит тест ПЗУ (140476)
+// Level request. Enabling when the vector is
+// already ready must assert it (ROM test 140476).
 void E85Video::update_irqb()
 {
     const unsigned int line = ((m_csr & CSR_READY) != 0 && (m_csr & CSR_VECTOR_IE) != 0) ? 1 : 0;
@@ -164,8 +164,8 @@ unsigned int E85Video::plane_enables() const
     return v;
 }
 
-// РУД пишут перед каждой операцией с вектором. Картину меняет только разрешение
-// страницы, а ответ окна - только то, разрешена ли хоть одна
+// Software writes РУД before each vector operation. Only page enables affect
+// the picture and only having any page enabled affects window response.
 void E85Video::set_rud(unsigned int &rud, unsigned int value, unsigned int resolution)
 {
     const bool window = plane_enables() != 0;
@@ -175,8 +175,8 @@ void E85Video::set_rud(unsigned int &rud, unsigned int value, unsigned int resol
     if ((changed & resolution) != 0 && m_display != nullptr) m_display->all_changed();
 }
 
-// Окно отвечает, только пока хотя бы одна страница разрешена. Всё остальное -
-// пустота: ПЗУ проверяет это по прерыванию через 4
+// Reply only with at least one page enabled. The ROM
+// checks for a bus timeout through vector 4 elsewhere.
 unsigned int E85Video::route(unsigned int address, MAYBE_UNUSED unsigned int mode)
 {
     if ((address >> 15) == m_base && plane_enables() != 0) return ROUTE_ANSWER;
@@ -267,7 +267,7 @@ void E85Video::write_register(unsigned int offset, unsigned int value)
     }
 }
 
-// Операция над страницей идёт вся разом, готовность встаёт через время построения
+// Apply a page operation immediately and delay ready by its drawing time.
 void E85Video::run_vector(unsigned int count)
 {
     const bool words = (m_csr & 01000) != 0;
@@ -282,7 +282,7 @@ void E85Video::run_vector(unsigned int count)
         else bit_vector(p, ops[p], count);
     }
 
-    // РФЯ - циклический регистр: за вектор он провернулся на число точек
+    // Rotate РФЯ once per dot of the vector.
     if (!words) {
         const unsigned int n = count & 15;
         if (n != 0) m_pattern = ((m_pattern >> n) | (m_pattern << (16 - n))) & 0xFFFF;
@@ -328,8 +328,8 @@ void E85Video::bit_vector(unsigned int plane, unsigned int op, unsigned int coun
     }
 }
 
-// Сдвиг изображения: разряды, ушедшие за край слова, входят в следующее,
-// а в первое - младший разряд РФЯ на все шестнадцать
+// Carry bits shifted out of each word into the next. Fill
+// the first word by replicating the low РФЯ bit sixteen times.
 void E85Video::word_vector(unsigned int plane, unsigned int op, unsigned int count)
 {
     if (op == 0 || op == 4) return;
@@ -513,8 +513,8 @@ void E85Display::state_restored()
     m_redraw = true;
 }
 
-// Палитра - по четыре разряда на цвет: в нормальном режиме страницы дают
-// яркость до 16 градаций каждая, карта цвета уже
+// Four bits per colour component. Each page supplies up
+// to 16 levels in normal mode. The colour map is narrower.
 void E85Display::set_renderer(VideoRenderer &vr)
 {
     GenericDisplay::set_renderer(vr);
@@ -533,8 +533,8 @@ void E85Display::get_screen_constraints(unsigned int * sx, unsigned int * sy)
     *sy = this->sy;
 }
 
-// ТО3, таблица 4: 525 или 625 строк в кадре, в прогрессивной развёртке на одну больше.
-// Картину разряд не меняет: оба полукадра идут по тем же строкам памяти
+// ТО3 table 4 gives 525 or 625 lines per frame, one more for progressive scan.
+// Both fields use the same memory rows, leaving the picture unchanged.
 unsigned int E85Display::frame_lines() const
 {
     const unsigned int lines = m_video->pal() ? FRAME_LINES_625 : FRAME_LINES_525;
@@ -548,7 +548,7 @@ void E85Display::update_timing()
     m_line_clocks = (line != 0) ? line : 1;
 }
 
-// Картина выдаётся за полукадр, а их в кадре два и в прогрессивной развёртке
+// Present once per field. Even progressive frames have two fields here.
 bool E85Display::native_frame_rate(uint64_t &num, uint64_t &den)
 {
     return reduced_rate((uint64_t)m_system_clock * 2, frame_clocks(), num, den);
@@ -558,10 +558,10 @@ void E85Display::line_done()
 {
     if (m_video == nullptr) return;
     const unsigned int visible = m_video->pal() ? VISIBLE_625 : VISIBLE_525;
-    // Полукадры чересстрочной развёртки на строку различаются, прогрессивной - равны
+    // Interlaced fields differ by one line. Progressive fields are equal.
     const unsigned int total = (frame_lines() + (m_video->even() ? 1 : 0)) / 2;
 
-    // Запрос посреди кадра исполняет следующий: строки выше луча уже прошли
+    // Defer a mid-frame request to the next frame since the beam has already passed earlier lines.
     if (m_line == 0) {
         m_full_pass = m_redraw;
         m_redraw = false;
@@ -569,7 +569,7 @@ void E85Display::line_done()
     if (m_line < visible) render_line(m_line);
     m_line++;
     if (m_line == visible) {
-        // Под растром после перехода с 625 на 525 осталась бы прежняя картина
+        // Clear stale pixels below the raster when switching from 625 to 525 lines.
         if (m_full_pass)
             for (unsigned int line = visible; line < E85Video::LINES; line++) render_line(line);
         if (++m_since_full >= FULL_EVERY) {
@@ -615,8 +615,8 @@ void E85Display::render_line(unsigned int line)
     render_line_unlocked(line);
 }
 
-// Уровни страницы вдоль строки: разрешение 1024, 512 или 256 точек даёт 2, 4 или
-// 16 градаций. Младший разряд группы левее (Xhomer пишет так же), 0 - тёмная
+// At 1024, 512 or 256 pixels each page supplies 2, 4 or 16 levels.
+// Low bit leftmost within a group as in Xhomer. Zero is dark.
 static void plane_levels(const uint16_t * words, unsigned int resolution, uint8_t * out)
 {
     if (resolution == 3) {
@@ -650,7 +650,7 @@ void E85Display::render_line_unlocked(unsigned int line)
     const uint16_t * blue = m_video->plane(0) + (physical << 6);
 
     if (!m_video->expansion()) {
-        // Монохромный выход НВ1
+        // НВ1 monochrome output
         uint8_t levels[1024];
         plane_levels(blue, (m_video->rud1() >> 3) & 3, levels);
         for (unsigned int i = 0; i < 1024; i++) *p++ = m_rgba[levels[i] * 0x111];

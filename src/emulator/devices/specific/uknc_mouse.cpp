@@ -6,10 +6,10 @@
 #include "uknc_mouse.h"
 #include "emulator/utils.h"
 
-// Больше стольких шагов в запасе не копится: рывок хоста не должен потом
-// долго дотягиваться
+// Bound pending steps so a sudden
+// host movement cannot linger.
 #define UKNC_MOUSE_MAX_PENDING  256
-// Смещение за одно чтение
+// Displacement per read
 #define UKNC_MOUSE_MAX_DELTA    63
 
 UKNCMouse::UKNCMouse(InterfaceManager *im, EmulatorConfigDevice *cd):
@@ -39,9 +39,9 @@ emulator::Result UKNCMouse::load_config(SystemData *sd)
     return emulator::Result::ok();
 }
 
-// Любой сброс: программа, которая читала мышь, кончилась, и щелчок снова
-// просто щелчок, пока новая её не прочтёт. Шаги, набранные до сброса,
-// относились к ней же: следующая программа начинает с нуля
+// Any reset ends the previous mouse session. Discard
+// its accumulated movement. A click stays an ordinary
+// click until the next program reads the mouse.
 void UKNCMouse::reset(bool cold)
 {
     AddressableDevice::reset(cold);
@@ -68,8 +68,8 @@ static int clamp_delta(int v)
     return v;
 }
 
-// Забирает из запаса не больше, чем помещается в регистр; остаток ждёт
-// следующего чтения
+// Consume only the displacement that fits the
+// register. Retain the remainder for the next read.
 int UKNCMouse::take(std::atomic<int> &axis)
 {
     int current = axis.load();
@@ -80,7 +80,7 @@ int UKNCMouse::take(std::atomic<int> &axis)
     return t;
 }
 
-// dx вправо, dy вниз - как у хоста; в регистре Y растёт вверх
+// Host dx increases right and dy down. Register Y increases up.
 unsigned UKNCMouse::compose(int dx, int dy, unsigned buttons)
 {
     const unsigned x = static_cast<unsigned>(dx) & 0177;
@@ -99,8 +99,8 @@ unsigned UKNCMouse::read_word()
     return m_last;
 }
 
-// Любое чтение - байта или слова - забирает смещение целиком: процессор
-// читает регистр одним циклом шины
+// A byte or word read consumes both axes. The
+// processor reads the register in one bus cycle.
 unsigned UKNCMouse::get_value(unsigned address)
 {
     const unsigned w = read_word();
@@ -113,7 +113,7 @@ unsigned int UKNCMouse::get_value_word(unsigned int address)
     return read_word();
 }
 
-// Отладчику и LOG value - то, что прочиталось бы, без изъятия из запаса
+// Debugger and LOG value preview the next read without consuming movement.
 unsigned UKNCMouse::get_direct(unsigned address)
 {
     const unsigned w = compose(clamp_delta(m_dx.load()), clamp_delta(m_dy.load()), m_buttons.load());
@@ -136,8 +136,8 @@ DeviceOptions UKNCMouse::get_device_options()
     return { mouse_switch_option(0, m_icon, m_on) };
 }
 
-// Поток эмуляции. Выключенная мышь ничего не держит; диспетчер забывает
-// разобранные страницы, раз ответ route() стал другим
+// On the emulation thread release state when disabled and
+// invalidate cached pages since route() now answers differently.
 void UKNCMouse::set_device_option(unsigned option_id, unsigned value_id)
 {
     if (option_id != 0) return;

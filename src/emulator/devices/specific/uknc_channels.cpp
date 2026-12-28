@@ -114,11 +114,11 @@ void UKNCChannels::write_pipe(Pipe &p, unsigned int value)
     p.rx_ready = true;
     p.tx_ready = false;
 
-    // Отправитель занят: его запрос снят, взвод возвращён
+    // Sender busy. Clear its request and rearm it.
     p.tx_pending = false;
     p.tx_armed = true;
 
-    // Приёмник получил байт - запрос, если он его ждёт
+    // Receiver has a byte. Request an interrupt if armed and enabled.
     if (p.rx_irq && !was_ready) {
         p.rx_pending = true;
         p.rx_armed = false;
@@ -135,7 +135,7 @@ unsigned int UKNCChannels::read_pipe(Pipe &p)
     p.rx_pending = false;
     p.rx_armed = true;
 
-    // Отправитель может слать дальше - запрос, если он его ждёт
+    // Sender ready again. Request an interrupt if armed and enabled.
     if (p.tx_irq && !was_ready) {
         p.tx_pending = true;
         p.tx_armed = false;
@@ -143,9 +143,9 @@ unsigned int UKNCChannels::read_pipe(Pipe &p)
     return p.data & 0xFF;
 }
 
-// Запись разрешения прерывания. Выключение снимает невзятый запрос и
-// возвращает взвод; включение при готовности и взводе выставляет запрос сразу.
-// У ЦП канал 0 взводится при выключении всегда - так делает UKNCBTL
+// Disabling with a pending request cancels it and rearms the
+// channel. Enabling while ready and armed requests immediately.
+// CPU channel 0 always rearms on disable, following UKNCBTL.
 void UKNCChannels::set_enable(bool &irq, bool &pending, bool &armed, bool ready,
                               bool value, bool always_rearm)
 {
@@ -165,7 +165,7 @@ void UKNCChannels::interface_callback(unsigned int callback_id, unsigned int new
     const unsigned int vector = new_value & 0xFFFF;
     if (vector == 0) return;
 
-    // Процессор взял прерывание с этим вектором - снять его запрос
+    // Withdraw the request for the vector accepted by the processor.
     if (callback_id == CALLBACK_CPU_IAKO) {
         for (unsigned int i = 0; i < UKNC_CHAN_P2C; i++)
             if (m_vec_cpu_rx[i] == vector) m_p2c[i].rx_pending = false;
@@ -193,7 +193,7 @@ void UKNCChannels::set_cpu_status(Pipe &p, bool receiver, unsigned int value)
 {
     // Only the interrupt enable is writable; READY belongs to the hardware and
     // a program that writes it back must not be able to invent a byte
-    // Канал 0 ЦП взводится при выключении разрешения всегда
+    // Always rearm CPU channel 0 on disable.
     const bool enable = (value & ST_IRQ_ENABLE) != 0;
     const bool chan0 = (&p == &m_p2c[0]) || (&p == &m_c2p[0]);
     if (receiver) set_enable(p.rx_irq, p.rx_pending, p.rx_armed, p.rx_ready, enable, chan0);
@@ -439,7 +439,7 @@ std::vector<DeviceFieldInfo> UKNCChannels::get_device_fields()
 bool UKNCChannels::get_field(const std::string &field, unsigned int from, unsigned int to, DeviceFieldValue &out)
 {
     if (field == "trace") {
-        // Без диапазона - всё кольцо; trace(n) - последние n байтов
+        // Return the whole ring by default or the latest n bytes for trace(n).
         unsigned int n = (from == 0 && to == 0)? TRACE_SIZE : ((from > TRACE_SIZE)? TRACE_SIZE : from);
         if (n > m_trace_pos) n = m_trace_pos;
         out.numeric = true; out.width = 8;

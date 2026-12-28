@@ -14,9 +14,9 @@
 #include "utils.h"
 
 #include "dsk_tools/core.h"
-//Часть помощников dsk_tools объявлена в его внутреннем заголовке, и звать
-//его надо по полному пути: короткий "utils.h" из dsk_tools.h у MSVC попадает
-//в emulator/utils.h - он ищет кавычечный include и по цепочке включающих
+//Include the private dsk_tools helpers by full path. MSVC also
+//searches the chain of including files for quoted includes, so
+//"utils.h" from dsk_tools.h would resolve to emulator/utils.h.
 #include "libs/dsk_tools/src/utils.h"
 #include "libs/zip_writer.h"
 

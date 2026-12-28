@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 // Part of the eCat3 project: https://github.com/Ptr314/ecat3
-// Description: Сопроцессор МС 1702 Электроники МС 0585: плата с К1810ВМ86 в позиции магистрали
+// Description: Электроника МС 0585 slot-mounted МС 1702 coprocessor with К1810ВМ86
 
 #include <cstring>
 
@@ -25,15 +25,15 @@
 #define ST_NO_WRITE     0x40
 #define ST_NO_READ      0x80
 
-// Запись в регистр управления (смещение 4)
+// Control register write at offset 4
 #define CTL_RES         0x08
 #define CTL_INTR        0x10
 
-// Ожидание ДОЗУ по автомату D44 (таблица 1 ТО) и схеме E3. Шаг автомата 133,3 нс:
-// OSC 15 МГц, делённые на 2 в D39.1. MRDC 8288 выдаёт с начала T2, MWTC с начала T3.
-// Запрос ловит D43.1, через 8 шагов RDY1 встаёт, и 8284 снимает ожидание по спаду
-// CLK: цикл чтения 10 тактов CLK, записи 11. Шаги автомата и такты CLK идут как 3:2,
-// фаз две, и при номинальных задержках обе дают одно и то же; запас около 24 нс.
+// ДОЗУ waits follow D44 (ТО table 1) and schematic E3. D39.1 halves the 15 MHz
+// OSC for 133.3 ns steps. The 8288 asserts MRDC at T2 and MWTC at T3. D43.1
+// captures the request. RDY1 rises eight steps later and the 8284 ends the wait
+// on falling CLK. Reads take 10 CLK cycles and writes 11. Steps and CLK have
+// a 3:2 ratio. Both phases give identical nominal results with about 24 ns margin.
 #define DRAM_READ_WAIT  6
 #define DRAM_WRITE_WAIT 7
 
@@ -80,8 +80,8 @@ void E85Mc1702::reset(bool cold)
     init_board();
 }
 
-// МУСТ: RES держит процессор, пока его не отпустит программа; INTR снят, счётчик
-// тестового ПЗУ в начале (ТО, 5.1.2.3)
+// МУСТ holds RES until software releases the CPU, clears
+// INTR and rewinds the test ROM counter (ТО §5.1.2.3).
 void E85Mc1702::init_board()
 {
     m_rom_counter = 0;
@@ -99,7 +99,7 @@ void E85Mc1702::init_board()
 void E85Mc1702::set_res(bool on)
 {
     m_res = on;
-    // Сброс обрывает цикл: незавершённая запись хосту больше не видна
+    // Reset aborts the cycle and hides any unfinished write from the host.
     if (on) {
         m_head = m_count = 0;
         m_reading = m_read_done = false;
@@ -125,7 +125,7 @@ void E85Mc1702::interface_callback(unsigned int callback_id, unsigned int new_va
         if (new_value & 1) init_board();
         break;
     case CALLBACK_INTA:
-        // Вектор процессор берёт сам с ~vector, подтверждение снимает INTR
+        // The CPU samples ~vector directly. Acknowledgement clears INTR.
         if ((new_value & 1) && m_intr) {
             m_intr = false;
             m_ints++;
@@ -137,7 +137,7 @@ void E85Mc1702::interface_callback(unsigned int callback_id, unsigned int new_va
     }
 }
 
-//------------------------- Сторона процессора платы -------------------------//
+//------------------------- Board processor side -----------------------------//
 
 void E85Mc1702::push_write(uint16_t address, uint16_t data, bool word, bool vram)
 {
@@ -159,7 +159,7 @@ void E85Mc1702::push_write(uint16_t address, uint16_t data, bool word, bool vram
     update_lines();
 }
 
-// Следующий цикл очереди - новый фронт ЗОБ: контроллер прерываний ловит фронты
+// Start the next queued cycle with a fresh ЗОБ edge for the edge-sensitive interrupt controller.
 void E85Mc1702::next_write()
 {
     if (m_count == 0) return;
@@ -211,12 +211,12 @@ uint16_t E85Mc1702::gate_in(uint16_t port, bool word)
 void E85Mc1702::gate_out(uint16_t port, uint16_t value, bool word)
 {
     m_writes++;
-    // Байт идёт по своей половине магистрали; вторая половина - тот же байт
+    // Drive the addressed byte lane and duplicate the byte on the other lane.
     const uint16_t data = word ? value : (uint16_t)((value & 0xFF) * 0x0101);
     push_write(port, data, word, false);
 }
 
-// Завершение чтения: хост положил данные на шину процессора
+// Complete read with data supplied by the host on the CPU bus.
 void E85Mc1702::end_read(unsigned int value)
 {
     if (!m_reading) return;
@@ -231,16 +231,16 @@ unsigned int E85Mc1702::wait_states(MAYBE_UNUSED unsigned int address, bool writ
     return write ? DRAM_WRITE_WAIT : DRAM_READ_WAIT;
 }
 
-//--------------------------- Сторона ЦП комплекса ---------------------------//
+//--------------------------- Host CPU side ----------------------------------//
 
 unsigned int E85Mc1702::status() const
 {
     unsigned int v = 0;
-    // ВНЕ активен в нуле: слово и нечётный байт
+    // Active-low ВНЕ selects words and odd bytes.
     if (!(m_word || (m_address & 1))) v |= ST_BHE;
     if (!m_res) v |= ST_NO_RESET;
     if (!(m_count != 0 && m_queue[m_head].vram)) v |= ST_NO_VRAM;
-    // Процессор стоит, пока хост не ответит на цикл
+    // Hold the processor until the host responds.
     if (m_count == 0 && !m_reading) v |= ST_NO_WAIT;
     if (m_intr) v |= ST_INTR;
     if (m_cpu == nullptr || !m_cpu->waiting()) v |= ST_NO_HALT;
@@ -262,8 +262,8 @@ unsigned int E85Mc1702::read_reg(unsigned int reg, bool peek)
     case REG_ADDRESS:
         return m_address;
     default: {
-        // Шина данных между хостом и платой инвертирует: BA1M шлёт #177, а процессор
-        // получает FF80h, команду 0; EMUL.TSK делает COM в обе стороны
+        // The host-board data bus inverts. BA1M sends #177 and the CPU
+        // receives FF80h (command 0). EMUL.TSK applies COM in both directions.
         const unsigned int v = ~m_data & 0xFFFF;
         if (!peek) next_write();
         return v;
@@ -289,7 +289,7 @@ void E85Mc1702::write_reg(unsigned int reg, unsigned int value)
         set_res((value & CTL_RES) != 0);
         m_intr = (value & CTL_INTR) != 0;
         i_vector.change((value >> 8) & 0xFF);
-        // Здесь это начало команды F-11, а на плате её последний цикл: см. intr_delay
+        // Modelled at F-11 instruction start, physically on its last cycle. See intr_delay.
         if (m_intr && !was_intr) m_cpu->hold(m_intr_delay);
         update_lines();
         break;
@@ -372,7 +372,7 @@ unsigned E85Mc1702::get_direct(unsigned address)
     return (address & 1) ? ((w >> 8) & 0xFF) : (w & 0xFF);
 }
 
-//--------------------------------- Поля -------------------------------------//
+//--------------------------------- Fields -----------------------------------//
 
 std::vector<DeviceFieldInfo> E85Mc1702::get_device_fields()
 {
