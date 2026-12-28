@@ -1,0 +1,5 @@
+[display.line_crc] $3550F6D4 $8B3FDCAB $D8C45F4D
+[display.line_crc] $ED5FAF49
+[display.line_crc] $A3B5618C $1C06CBDF
+[display.line_crc] $A93CD685 $B5717165
+[display.unsupported] $00000000

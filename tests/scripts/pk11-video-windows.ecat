@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PK-11/16 TAS origin, window joins and VD=1 frame edge (Appendix V4).
+# @timeout 20
+# @pixels 0
+MACHINE "../tests/files/pk11-start.ext"
+COMMAND cpu.pause()
+LOGDEFS _16,_16
+COMMAND ram.set16($4,$400,0,$800,0)
+# CLUT 0/14 black, 15 green, 16 blue, 30 cyan, 32 yellow, 46 green.
+COMMAND ram.set($100F,$E0,$03)
+COMMAND ram.set($110F,$E0,$07)
+COMMAND ram.set($101E,$E3,0,$FC)
+COMMAND ram.set($111E,$E7,0,$F8)
+COMMAND ram.set($102E,$E0)
+COMMAND ram.set($112E,$E0)
+# VM8 bank 3: CLUT 768 red, 769 white.
+COMMAND ram.set($1600,$1C,$FF)
+COMMAND ram.set($1700,$18,$FF)
+# Unused rows point to $44444 (low 20 bits of $11111111 times four).
+COMMAND ram.fill($2000,$24B7,$11)
+COMMAND ram.set16($44444,$1000,$0100)
+# TAS[0..2]: VM1/VD0 green at x=800..831, then at 32..95, then solid white.
+# TAS[299] is red. A two-entry skip would bring black TAS[301] into view.
+COMMAND ram.set16($2000,$C00,0,$C01,0,$C02,0)
+COMMAND ram.set16($24AC,$C03,0)
+COMMAND ram.set16($3000,$2081,0,$1040,0,$1400,$83D0,$1000,$83D0)
+COMMAND ram.fill($8238,$823B,$FF)
+COMMAND ram.fill($4104,$4107,$FF)
+COMMAND ram.fill($5000,$50CF,1)
+# Row 3: VM1 -> VM8 -> VM1. The middle two samples keep the new bank.
+# x=144..159: 9 blue, 7 red. x=656..671: 9 red, 2 black, 5 blue.
+# Row 4: VM1 -> VM1 -> VM1. Both joins show all three parts (9/2/5).
+COMMAND ram.set16($200C,$C04,0,$C07,0)
+COMMAND ram.set16($3010,$1000,$6E10,$1400,$C3D0,$1000,$0210)
+COMMAND ram.set16($301C,$1000,$6E10,$1000,$4220,$1000,$0210)
+# Rows 5/6: after five stripes, D34 loads H[3:0] before the high VRF write.
+# Identical FF data at $8240 and $48240. H=$4100 gives eight black dots
+# at x=160..167, H=$4101 turns just the first two green. Both green at 168..655.
+COMMAND ram.set16($2014,$C0A,0,$C0D,0)
+COMMAND ram.set16($3028,$1000,$6D00,$2090,$4100,$1000,$0100)
+COMMAND ram.set16($3034,$1000,$6D00,$2090,$4101,$1000,$0100)
+COMMAND ram.fill($8240,$8263,$FF)
+COMMAND ram.fill($48240,$48263,$FF)
+# Keep the CPU in WAIT while the video sequencer scans the tables.
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(001000,000001,000240)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.go()
+WAITFOR display.frame == 1, _100
+COMMAND cpu.pause()
+LOG display.line_crc(0,2)
+LOG display.line_crc(_299,_299)
+LOG display.line_crc(3,4)
+LOG display.line_crc(5,6)
+LOG display.unsupported
+SCREEN "../results/pk11-video-windows.png"
+EXIT
