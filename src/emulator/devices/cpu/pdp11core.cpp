@@ -451,6 +451,24 @@ uint16_t pdp11core::pop()
     return value;
 }
 
+// Normal PSW writes also strobe CPC, using the new priority and mode
+// (cpu11 vm2_wb.v, cpsw_stb and pc_wr). Microcode constants do neither.
+void pdp11core::vm2_copy_registers()
+{
+    if (context.halt_mode && (context.PSW & 0200)) return;
+    context.console_pc = context.R[PDP11::REG_PC];
+    context.console_psw = psw_word();
+}
+
+void pdp11core::vm2_push_frame()
+{
+    // Select USER before the first stack cycle. Keep the copies frozen
+    // through both writes and the vector fetch, even on a nested timeout.
+    load_psw_word(0);
+    push(context.console_psw);
+    push(context.console_pc);
+}
+
 void pdp11core::do_trap(uint16_t vector)
 {
     if (vm3) { vm3_trap(vector); return; }
@@ -474,14 +492,14 @@ void pdp11core::do_trap(uint16_t vector)
         return;
     }
 
-    uint16_t old_psw = psw_word();
-    uint16_t old_pc  = context.R[PDP11::REG_PC];
-
-    note_trap(vector, old_pc);
+    note_trap(vector, context.R[PDP11::REG_PC]);
 
     m_abort = false;
-    push(old_psw);
-    push(old_pc);
+    if (vm2_sel()) vm2_push_frame();
+    else {
+        push(psw_word());
+        push(context.R[PDP11::REG_PC]);
+    }
 
     if (m_abort) {
         if (vm2_sel()) { vm2_bus_error(); return; }
@@ -495,6 +513,7 @@ void pdp11core::do_trap(uint16_t vector)
     if (m_abort && vm2_sel()) { vm2_bus_error(); return; }
     context.R[PDP11::REG_PC] = pc;
     load_psw_word(psw);
+    if (vm2_sel()) vm2_copy_registers();
     context.halted = false;
     m_abort = false;
 }
@@ -529,25 +548,12 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
     }
 
     const bool was = context.halt_mode;
-    const uint16_t old_psw = psw_word();
-    context.halt_mode = true;
     m_step_pending = false;
 
     if (vm2_sel()) {
-        // The ВМ2 saves the interrupted program's PC and PSW in the shadow
-        // registers КРСК and КРСП without pushing a stack frame. The console
-        // monitor reads them with MFPC and MFPS. SEL supplies the console
-        // vector base (0160000 on the УК-НЦ).
-        if (!was || !(context.PSW & 0200)) {
-            context.console_pc = context.R[PDP11::REG_PC];
-            context.console_psw = old_psw;
-        }
-
-        // Signal the mode change before fetching the vector. On boards
-        // that switch memory maps, the vector can be in RAM visible only
-        // in console mode. Switching later would fetch it through the USER
-        // map and cause a bus timeout.
-        if (!was) on_halt_mode(true);
+        // The HALT entry constant selects the console map without
+        // overwriting CPC/CPSW. No stack cycles precede the vector.
+        load_psw_word(0757);
 
         // The high byte of SEL selects the vector page in console space.
         // Bit 8 of the PSW read from the vector sets the new mode.
@@ -566,6 +572,7 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
         } else {
             context.R[PDP11::REG_PC] = pc;
             load_psw_word(psw);
+            vm2_copy_registers();
         }
 
         // Hardware fetches the vector during entry. Clear any bus fault
@@ -574,6 +581,7 @@ void pdp11core::enter_halt_mode(uint16_t vector, bool report)
     } else {
         // VM2 without SEL enters the console via an ordinary trap through
         // halt_vector
+        context.halt_mode = true;
         do_trap(halt_vector);
         if (!was) on_halt_mode(true);
     }
@@ -709,6 +717,9 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
     const bool halt_ready = m_bus_poll ? (m_bus_poll & 8) != 0 : halt_pin;
     m_irq_seen = now;
 
+    // Discard any prefetched opcode before saving the return address.
+    if ((ready || halt_ready || is_aclo) && vm2_sel()) vm2_copy_registers();
+
     // On the ВМ1 a console exception vector can set PSW bit 10 to mask all
     // external interrupts. The CPU can still take its own exceptions.
     const bool vm1_masked = vm1_console && (context.PSW & 02000) != 0;
@@ -780,8 +791,7 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
             if (vm2_sel() && virq_no_reply) {
                 // Both writes still use USER, followed by an unanswered unaddressed
                 // cycle. 274 is the reason for console entry, not a supplied vector.
-                push(psw_word());
-                push(context.R[PDP11::REG_PC]);
+                vm2_push_frame();
                 if (m_abort) { vm2_bus_error(); cycles += C_TRAP; return true; }
                 m_last_iako = m_last_iako_timeout = true;
                 m_iako_count++;
@@ -1041,6 +1051,8 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
                 cycles += single_op_cycles(op, OP_READ);
                 uint16_t v = read_operand(op, true);
                 if (m_abort) return true;
+                // An immediate operand advances PC before MTPS can freeze CPC.
+                if (vm2_sel()) vm2_copy_registers();
                 // The trace bit cannot be set this way
                 // and the console bits 10 and 11 of the ВМ1 stay as they are
                 context.PSW = (uint16_t)((context.PSW & (PDP11::F_T | 06000)) | (v & 0xFF & ~PDP11::F_T));
@@ -1500,19 +1512,6 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
     //   $RUN$ 12  $STEP$ 16  $MFPM$ 21  $MFPC$ 22  $MFPS$ 24
     //   $MTPM$ 31  $MTPC$ 32  $MTPS$ 34
     if (has_console && context.halt_mode) {
-        // On the ВМ2, КРСК and КРСП track writes to PC and PSW unless PSW
-        // bits 7 and 8 are both set (cpu11, vm2_wb.v, pc_wr and cpsw_stb).
-        // A console vector with PSW 0600 or 0740 freezes the shadows,
-        // preserving the interrupted program's state. At priority 0 in
-        // console mode the shadows keep tracking PC and PSW. RCPC reads
-        // the next instruction address, START and STEP fall through, and
-        // writes by WCPC and WCPS do not persist. Alex_K's HALT tests
-        // (CHLT and PHLT) rely on this when they execute consecutive
-        // copies of START in console mode with PSW 0400.
-        if (vm2_sel() && (context.PSW & 0200) == 0) {
-            context.console_pc = context.R[PDP11::REG_PC];
-            context.console_psw = (uint16_t)(context.PSW | 0400);
-        }
         switch (command) {
         case 0000010:                                   // RUN (decoder matches 10-13)
         case 0000011:
@@ -1715,6 +1714,8 @@ unsigned int pdp11core::execute()
     // successfully fetched instruction (FKTHB0 test 35).
     if (vm3 && !m_abort && (m_sr0 & 0160000) == 0) m_sr2 = fetch_pc;
     m_last_command = command;
+    // RCPC and START already see the incremented PC at priority zero.
+    if (vm2_sel()) vm2_copy_registers();
 
     // On the ВМ2, FADD/FSUB/FMUL/FDIV enter the console through vector 010
     // for software emulation. On the УК-НЦ the peripheral processor installs
@@ -1778,7 +1779,7 @@ unsigned int pdp11core::execute()
             }
         if (vm1_console) { m_abort = false; vm1_timeout(0); }
         else if (vm3 && m_mmu_abort) { m_mmu_abort = false; do_trap(PDP11::V_MMU); }
-        else if (vm2_sel()) vm2_bus_error();
+        else if (vm2_sel()) { vm2_copy_registers(); vm2_bus_error(); }
         else do_trap(PDP11::V_BUS_ERROR);
         m_last_trapped = true;
     } else if (!handled) {
@@ -1792,12 +1793,16 @@ unsigned int pdp11core::execute()
         m_yellow_trap = false;
         m_last_trapped = true;
     } else if (trace) {
+        if (vm2_sel()) vm2_copy_registers();
         m_trace_cycles = cycles;
         cycles += C_TRAP;
         do_trap(PDP11::V_BPT);
         m_trace_cycles = 0;
         m_last_trapped = true;
     }
+
+    // Commit the final PC and flags, including a newly unmasked PSW.
+    if (vm2_sel()) vm2_copy_registers();
 
     // Compatibility with old snapshots only. STEP no longer sets
     // m_step_pending. In those snapshots the instruction started by

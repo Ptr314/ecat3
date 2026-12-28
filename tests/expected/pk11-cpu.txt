@@ -5,7 +5,7 @@
 [cpu.psw] &000000
 [cpu.pc] &002022
 [cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000064 SP=010000 PC=002022 PSW=000000
-[cpu.cpc] &004000
+[cpu.cpc] &002022
 [cpu.cpsw] &000000
 [cpu.iako_count] &000001
 [cpu.iako_timeouts] &000001

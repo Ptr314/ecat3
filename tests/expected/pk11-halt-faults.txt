@@ -129,8 +129,8 @@
 [cpu.cpsw] 0
 [cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=161004 PC=000204 PSW=000000
 [cpu.halt_mode] 1
-[cpu.cpc] 1024
-[cpu.cpsw] 0
+[cpu.cpc] 132
+[cpu.cpsw] 256
 [cpu.timeouts] 8
 [pic.poll] 0
 [pic.poll_reads] 1
@@ -157,8 +157,8 @@
 [cpu.cpsw] 0
 [cpu.registers] R0=000000 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=161004 PC=000204 PSW=000000
 [cpu.halt_mode] 1
-[cpu.cpc] 1024
-[cpu.cpsw] 0
+[cpu.cpc] 132
+[cpu.cpsw] 256
 [cpu.timeouts] 9
 [pic.poll] 0
 [pic.poll_reads] 1

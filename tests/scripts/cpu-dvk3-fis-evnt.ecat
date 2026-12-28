@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: DVK-3 timer interrupt inside the 055 monitor's software FIS routine.
+# @timeout 30
+MACHINE "../../tests/files/dvk3-055.ext"
+WAIT _2000
+KEY _100,_50,ret
+WAIT _300
+LOGDEFS _16,_8
+COMMAND ram.set16(100,001100,000340)
+# BIT #400,2(SP) / BEQ RTI / INC @#2010 / RTI
+COMMAND ram.set16(1100,032766,400,2,001402,005237,2010,2)
+# MOV #10000,SP / MOV #2000,R1 / FADD R1 / repeat until EVNT interrupted FIS
+COMMAND ram.set16(1000,012706,010000,012701,002000,075001,005737,002010,001772)
+# Only a successful RTI and completion of FADD can store 002004.
+COMMAND ram.set16(001020,010137,002012,000777)
+COMMAND ram.set16(2000,0,0,0,0,0,0)
+TYPE "1000G"
+WAIT _500
+LOG ram.value16(2010,2013)
+LOG cpu.timeouts
+EXIT

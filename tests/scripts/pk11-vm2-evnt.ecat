@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 USER interrupt in the HALT FIS handler and frozen trap frame.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm2-evnt.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# Start in USER. FADD enters a masked console handler at 160000.
+COMMAND halt-ram.set16(0,001000,0)
+COMMAND ram.set16(001000,012706,010000,075000)
+COMMAND halt-ram.set16(010,160000,0740)
+COMMAND halt-ram.set16(160000,106427,1,000240,000240)
+COMMAND ram.set16(100,002000,0340)
+COMMAND ram.set16(002000,2)
+COMMAND halt-ram.set16(100,003000,0740)
+COMMAND control.set16(0,2)
+COMMAND control.set16(0,0)
+COMMAND cpu.until(160000)
+LOG cpu.cpc
+LOG cpu.cpsw
+# MTPS #1 enables EVNT. CPC and CPSW both follow the PSW write.
+COMMAND control.set16(0,4)
+COMMAND cpu.tstep(1)
+LOG cpu.cpc
+LOG cpu.cpsw
+COMMAND cpu.tstep(1)
+COMMAND control.set16(0,0)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG ram.value16(007774,007777)
+LOG halt-ram.value16(007774,007777)
+# RTI to the upper 8K restores HALT.
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+# With both bits set, BPT must push the frozen pair in USER space.
+COMMAND halt-ram.set16(0,160020,0740)
+COMMAND halt-ram.set16(160020,012706,010000,012700,01234,032,012700,025,034,3)
+COMMAND ram.set16(014,002200,0340)
+COMMAND control.set16(0,2)
+COMMAND control.set16(0,0)
+COMMAND cpu.until(160040)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG ram.value16(007774,007777)
+LOG halt-ram.value16(007774,007777)
+# An unanswered VIRQ switches back to HALT for 274, without a second
+# frame or a copy of the temporary zero PSW.
+COMMAND halt-ram.set16(0,160060,0740)
+COMMAND halt-ram.set16(160060,012706,010000,106427,5,000240)
+COMMAND halt-ram.set16(274,160100,0740)
+COMMAND control.set16(0,2)
+COMMAND control.set16(0,0)
+COMMAND cpu.until(160064)
+COMMAND control.set16(0,1)
+COMMAND cpu.tstep(2)
+COMMAND control.set16(0,0)
+LOG cpu.registers
+LOG cpu.halt_mode
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_timeouts
+LOG ram.value16(007774,007777)
+LOG halt-ram.value16(007774,007777)
+LOG cpu.timeouts
+EXIT

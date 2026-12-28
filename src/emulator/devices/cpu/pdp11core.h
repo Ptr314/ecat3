@@ -173,6 +173,8 @@ protected:
     // opcode is fetched successfully, even across instructions or snapshots.
     bool m_vm2_timeout = false;
     void vm2_bus_error();
+    void vm2_copy_registers();
+    void vm2_push_frame();
 
 
     uint16_t fetch();

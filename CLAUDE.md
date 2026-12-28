@@ -228,4 +228,7 @@ checks the measured numbers of real machines. Read `docs/dev/cpu-timing.md` befo
 
 - Branches: `master` (releases), `dev` (integration, PRs from forks), feature branches per machine or
   subsystem. Tags are versions (`v3.5.0`). Changelog: `docs/HISTORY.md` (Russian).
+- When fixing a user-visible bug or changing user-visible behaviour, update the current release section of
+  `docs/HISTORY.md` in the same change. Briefly describe the effect in Russian under the relevant machine or
+  subsystem.
 - Do not commit unless asked; leave changes in the working tree.

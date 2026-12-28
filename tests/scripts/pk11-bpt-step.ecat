@@ -8,18 +8,21 @@ LOGDEFS _16,_10
 COMMAND cpu.pause()
 COMMAND ram.load("../tests/files/pk11/beam.bin")
 COMMAND rom.set16(0,001000,000600)
-COMMAND rom.set16(014,003000,000600)
+COMMAND ram.set16(014,003000,000600)
 COMMAND rom.set16(003000,000777)
-# HR2 maps the stack to PA $4004..$4007. BPT pushes PSW, then PC.
-COMMAND rom.set16(001000,012737,100,161204,012706,040010,012702,_251)
+# UR2 maps the stack to PA $4004..$4007. BPT pushes frozen CPSW, then CPC.
+COMMAND rom.set16(001000,012737,100,161224,012706,040010,012702,_251)
 COMMAND rom.set16(001016,077201,000003,000777)
 COMMAND power.set(0,1)
 COMMAND power.set(0,0)
 COMMAND cpu.until(001020)
+# Distinct from the live PC/PSW. Keep both DMA words visible.
+COMMAND cpu.setreg(CPC,001234)
+COMMAND cpu.setreg(CPSW,000625)
 LOG display.time
 LOG cpu.registers
 LOG mmu.writes
-# At T=12299 the PSW is already in RAM. PC changes later in this step.
+# At T=12299 CPSW is already in RAM. CPC changes later in this step.
 COMMAND display.trace(1,$4004,$4004)
 COMMAND cpu.tstep(1)
 LOG display.time
