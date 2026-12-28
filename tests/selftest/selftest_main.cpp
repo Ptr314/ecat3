@@ -1125,6 +1125,42 @@ bool check_late_repaint(const std::string &work_path, const std::string &data_pa
     return resumed && !display->has_valid_renderer() && !renderer.get_buffer();
 }
 
+// Scripts see individual fields and the compact register log, not the
+// numeric rows (including the binary column) used by RegistersView.
+bool check_vm2_debug_registers(const std::string &work_path, const std::string &data_path)
+{
+    NullRenderer renderer;
+    Emulator e(work_path, data_path, "", "", &renderer);
+    e.set_audio_enabled(false);
+    if (!e.load_config("../tests/files/pk11-cpu.ext")) return false;
+    auto *cpu = dynamic_cast<CPU *>(e.dm->get_device_by_name("cpu"));
+    auto *ram = dynamic_cast<RAM *>(e.dm->get_device_by_name("halt-ram"));
+    if (!cpu || !ram) return false;
+    // Reset reads the vector from console memory in both modes.
+    ram->set_value_word(0, 01000);
+    for (unsigned psw : {0601u, 0201u}) {
+        ram->set_value_word(2, psw);
+        cpu->reset(true);
+        cpu->m_debug = DEBUG_STOPPED;
+        cpu->execute();
+        cpu->set_context_value("CPC", 012346);
+        cpu->set_context_value("CPSW", 0740);
+        auto rows = cpu->get_register_values();
+        const auto matches = [&](const char *name, unsigned value) {
+            for (const auto &r : rows)
+                if (r.name == name) return r.bits == 16 && r.value == value;
+            return false;
+        };
+        if (!matches("PSW", psw) || !matches("PC", 01000) ||
+            !matches("CPC", 012346) || !matches("CPSW", 0740)) return false;
+        // Try changing both the carry and the displayed mode bit.
+        cpu->set_context_value("PSW", psw ^ 0401);
+        rows = cpu->get_register_values();
+        if (!matches("PSW", psw ^ 1) || !matches("CPSW", 0740)) return false;
+    }
+    return true;
+}
+
 // Scripts can inspect the instruction, but cannot call the debugger's
 // byte editor or ask whether it would accept a write.
 bool check_mmu_editor(const std::string &work_path, const std::string &data_path)
@@ -1462,6 +1498,10 @@ int run_selftest(const std::string &work_path, const std::string &data_path, con
     const bool disasm_ok = check_disassembly(data_path, message);
     if (!disasm_ok) { std::cout << "FAIL disassembly: " << message << std::endl; failed++; }
     std::cout << "debugger listing: " << (disasm_ok ? "ok" : "FAILED") << std::endl;
+
+    const bool regs_ok = check_vm2_debug_registers(work_path, data_path);
+    if (!regs_ok) failed++;
+    std::cout << "VM2 debugger registers: " << (regs_ok ? "ok" : "FAILED") << std::endl;
 
     const bool editor_ok = check_mmu_editor(work_path, data_path);
     if (!editor_ok) failed++;

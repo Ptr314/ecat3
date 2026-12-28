@@ -666,7 +666,7 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
     if (field == "trap_pc")         { out.values.push_back(core->m_trap_pc);     return true; }
     if (field == "sel")             { out.values.push_back(core->una_value); return true; }
     if (field == "sel_present")     { out.values.push_back(m_family == PDP11_FAMILY_1801VM2 && (core->sel_present || core->halt_sel != 0)); return true; }
-    if (field == "psw")             { out.values.push_back(core->get_context()->PSW | ((m_family == PDP11_FAMILY_1801VM2 && core->get_context()->halt_mode) ? 0400 : 0)); return true; }
+    if (field == "psw")             { out.values.push_back(core->debug_psw()); return true; }
     if (field == "cpc")             { out.values.push_back(core->get_context()->console_pc); return true; }
     if (field == "cpsw")            { out.values.push_back(core->get_context()->console_psw); return true; }
     if (field == "halt_mode")       { out.values.push_back(core->get_context()->halt_mode); return true; }
@@ -807,7 +807,12 @@ void k1801vm1::set_context_value(const std::string &name, unsigned int value)
     else if (name == "SP")
         c->R[PDP11::REG_SP] = (uint16_t)value;
     else if (name == "PSW")
-        c->PSW = (uint16_t)value;
+        // Editing the flags must not copy the displayed HALT bit into the low-byte register.
+        c->PSW = (uint16_t)(m_family == PDP11_FAMILY_1801VM2 ? value & 0377 : value);
+    else if (m_family == PDP11_FAMILY_1801VM2 && name == "CPC")
+        c->console_pc = (uint16_t)value;
+    else if (m_family == PDP11_FAMILY_1801VM2 && name == "CPSW")
+        c->console_psw = (uint16_t)value;
     else if (name.size() == 2 && name[0] == 'R' && name[1] >= '0' && name[1] <= '5')
         c->R[name[1] - '0'] = (uint16_t)value;
     else if (core->is_vm3())
@@ -887,6 +892,11 @@ void k1801vm1::set_mmu_register(const std::string &name, unsigned int value)
 std::vector<std::string> k1801vm1::get_context_names()
 {
     std::vector<std::string> names = CPU::get_context_names();
+    if (m_family == PDP11_FAMILY_1801VM2) {
+        names.push_back("CPC");
+        names.push_back("CPSW");
+        return names;
+    }
     for (const std::string &n : mmu_register_names())
         if (!n.empty()) names.push_back(n);
     return names;
@@ -895,6 +905,15 @@ std::vector<std::string> k1801vm1::get_context_names()
 std::vector<CpuRegister> k1801vm1::get_register_values()
 {
     std::vector<CpuRegister> r = CPU::get_register_values();
+    if (m_family == PDP11_FAMILY_1801VM2) {
+        const pdp11context *c = core->get_context();
+        for (CpuRegister &reg : r)
+            if (reg.name == "PSW") reg.value = core->debug_psw();
+        r.push_back({"", 0, 0});
+        r.push_back({"CPC", c->console_pc, 16});
+        r.push_back({"CPSW", c->console_psw, 16});
+        return r;
+    }
     if (!core->is_vm3()) return r;
     uint16_t v[pdp11core::VM3_STATE_WORDS];
     core->get_vm3(v);

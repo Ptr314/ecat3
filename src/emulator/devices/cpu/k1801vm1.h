@@ -43,6 +43,11 @@ public:
     void on_fis_entry() override;
     bool trace_jsr_link() const override;
     bool accept_reset();
+    // The VM2 keeps PSW bit 8 separately, even on boards without SEL.
+    uint16_t debug_psw() const {
+        if (!has_console) return context.PSW;
+        return (context.PSW & 0377) | (context.halt_mode ? 0400 : 0);
+    }
     unsigned evnt() const { return is_irq2 ? 1 : 0; }
     bool waiting_request() const {
         return ((m_bus_poll & 8) && !context.halt_mode) ||
