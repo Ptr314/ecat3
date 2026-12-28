@@ -140,6 +140,9 @@ struct SystemData {
     //stderr, and a test run counts any stderr output as a failure.
     bool            audio_enabled = true;
 
+    // A first-clock script needs a repeatable initial calendar.
+    bool            use_host_time = true;
+
     //Read-only access to the ini file, installed by the Emulator. Lets a device
     //resolve a setting on its own, the way the tape recorder looks up the file
     //format of an image in [TapeFiles].

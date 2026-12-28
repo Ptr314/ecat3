@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 
 #include "mc146818.h"
 #include "emulator/utils.h"
@@ -79,6 +80,22 @@ emulator::Result MC146818::load_config(SystemData *sd)
             "mc146818: register_step must be 1 or 2");
     m_battery = read_confg_value(cd, "battery", false, false);
     m_valid = m_battery;
+    const bool host_time = read_confg_value(cd, "host_time", false, false);
+    // Seed a powered chip once, in its initial binary, 24-hour mode.
+    // Resets preserve guest writes and the divider keeps emulated time.
+    if (m_battery && host_time && sd->use_host_time) {
+        const std::time_t now = std::time(nullptr);
+        const std::tm *local = now == std::time_t(-1) ? nullptr : std::localtime(&now);
+        if (local) {
+            m_regs[REG_SEC] = (uint8_t)local->tm_sec;
+            m_regs[REG_MIN] = (uint8_t)local->tm_min;
+            m_regs[REG_HOUR] = (uint8_t)local->tm_hour;
+            m_regs[REG_DOW] = (uint8_t)(local->tm_wday + 1);
+            m_regs[REG_DAY] = (uint8_t)local->tm_mday;
+            m_regs[REG_MONTH] = (uint8_t)(local->tm_mon + 1);
+            m_regs[REG_YEAR] = (uint8_t)(local->tm_year % 100);
+        }
+    }
     addresable_size = 64 * m_register_step;
     return emulator::Result::ok();
 }

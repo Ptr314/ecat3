@@ -332,6 +332,7 @@ emulator::Result Emulator::build_machine(const std::string &file_name)
     sd.system_charmap = system->get_parameter("charmap", false).value;
     sd.software_path = software_path;
     sd.data_path = data_path;
+    sd.use_host_time = !m_source.is_state && m_script_state != SCRIPT_ARMED;
     //From here on every value without a prefix is read in the notation this
     //machine uses. Validated by EmulatorConfig::apply_radix()
     sd.radix = system->radix;

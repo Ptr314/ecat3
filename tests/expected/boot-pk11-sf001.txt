@@ -8,7 +8,7 @@
 [storage.fd_cmd] &106 &000 &000 &000 &003 &002 &037 &005 &377
 [storage.transfers] &00000001000 &00000005000 &00000005000 &00000000000
 [storage.tc] &00000000222
-[storage.fd_counts] &00000531351 &00000000531 &00000000000 &00000000000
+[storage.fd_counts] &00000532000 &00000000532 &00000000000 &00000000000
 [storage.unsupported] &00000000000
 [storage.fd_unsupported] &00000000000
 [hdc.unsupported] &00000000000
@@ -21,7 +21,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &33450577577
+[display.frame_crc] &07474150406
 [storage.tc] &00000000260
 [storage.fd_counts] &00000646000 &00000000646 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -36,7 +36,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &22212554067
+[display.frame_crc] &00226034076
 [storage.tc] &00000000263
 [storage.fd_counts] &00000652000 &00000000652 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -51,4 +51,4 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &34310477344
+[display.frame_crc] &24324256463

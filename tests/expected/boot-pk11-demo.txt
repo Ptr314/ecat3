@@ -8,6 +8,8 @@
 [mapper.crc32] &36143564011
 [storage.fd_cmd] &106 &000 &000 &000 &003 &002 &037 &005 &377
 [storage.transfers] &00000001000 &00000005000 &00000005000 &00000000000
+[rtc.control] 42 14 80 128
+[rtc.time] 43 0 16 0 23 0 2 28 12 26
 [storage.tc] &00000000170
 [storage.fd_counts] &00000407000 &00000000407 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -22,7 +24,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &36747501511
+[display.frame_crc] &24611006713
 [storage.tc] &00000000204
 [storage.fd_counts] &00000442000 &00000000442 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -37,7 +39,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &13456057363
+[display.frame_crc] &13245620224
 [storage.tc] &00000000274
 [storage.fd_counts] &00000672000 &00000000672 &00000000000 &00000000000
 [storage.unsupported] &00000000000

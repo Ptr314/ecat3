@@ -73,6 +73,48 @@ class Headless(unittest.TestCase):
         self.assertEqual(len(values), 1, (filename, key))
         return int(values[0])
 
+    def test_rtc_startup(self):
+        # Hold the oscillator stopped so even a late embedded script sees
+        # the exact calendar sampled while the machine was being built.
+        self.config += """rtc : mc146818 {
+    battery = 1
+    host_time = 1
+    register_step = 1
+    ~osc_enable = 0
+}
+"""
+        log = self.script("""LOG rtc.time
+LOG rtc.control
+COMMAND rtc.set(0,_55,0,_59,0,_23,0,2,_28,_12,_26)
+RESET cold
+LOG rtc.time
+SAVESTATE "clock.ecats" """)
+        self.assertIn("[rtc.time] 0 0 0 0 0 0 6 1 1 88", log)
+        self.assertIn("[rtc.control] 32 6 0 128", log)
+        written = "[rtc.time] 55 0 59 0 23 0 2 28 12 26"
+        self.assertIn(written, log)
+        self.assertIn(written, self.script("LOG rtc.time", "clock.ecats"))
+
+        # An ordinary configuration load takes local time. The embedded
+        # script starts afterwards and only observes it.
+        self.put("computers/clock.ext", """@extends test.cfg
+@version RTC
+@script
+LOGDEFS _16,_10
+LOG rtc.time
+EXIT
+""")
+        start = int(time.time())
+        self.cli("--config", "clock.ext")
+        end = int(time.time())
+        log = text(next(self.machines.glob("clock-*.log"))).strip()
+        expected = set()
+        for stamp in range(start, end + 1):
+            t = time.localtime(stamp)
+            expected.add(f"[rtc.time] {t.tm_sec} 0 {t.tm_min} 0 {t.tm_hour} 0 "
+                         f"{(t.tm_wday + 1) % 7 + 1} {t.tm_mday} {t.tm_mon} {t.tm_year % 100}")
+        self.assertIn(log, expected)
+
     def test_vm1_static(self):
         self.config = self.config.replace("vm2", "vm1").replace("_7700000", "_3000000")
         for opcode, clocks in (("020102", 8), ("021102", 18), ("010112", 26)):

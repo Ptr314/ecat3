@@ -8,8 +8,8 @@
 #include "emulator/core.h"
 
 // Fourteen registers and 50 bytes of RAM, one byte per register (register_step = 2 by default). The
-// chip counts emulated time from 32768 Hz, so that a run
-// repeats exactly. It starts from date; with battery = 1 a cold reset leaves the
+// chip counts emulated time from 32768 Hz. With battery = 1 it can start
+// from local time (host_time = 1). A cold reset with battery = 1 leaves the
 // time and the RAM alone, and with battery = 0 it is the state of a chip that lost
 // its power: register D says so until it is first read.
 class MC146818: public AddressableDevice

@@ -8,6 +8,8 @@ LOGDEFS _16,_8
 LOG fdd0.file
 COMMAND fdd0.protect(1)
 LOG fdd0.protected
+# A valid battery keeps a programmed date through CLK.PRC startup.
+COMMAND rtc.set(0,_30,0,_15,0,_23,0,2,_28,_12,_26)
 WAITFOR storage.tc == 1, _48000
 COMMAND cpu.pause()
 LOG storage.fd_cmd
@@ -26,6 +28,10 @@ LOG storage.transfers
 COMMAND cpu.go()
 WAIT _40000
 COMMAND cpu.pause()
+LOGDEFS _16,_10
+LOG rtc.control
+LOG rtc.time
+LOGDEFS _16,_8
 LOG storage.tc
 LOG storage.fd_counts
 LOG storage.unsupported
