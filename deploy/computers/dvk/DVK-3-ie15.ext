@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: DVK-3 with the 15IE-00-013 serial terminal
+
+@extends dvk/DVK-3.cfg
+@version ДВК-3 с 15ИЭ
+@protected
+
+-ksm-cpu
+-ksm-rom
+-ksm-ram
+-ksm-vram
+-ksm-cg
+-ksm-pic
+-ksm-line
+-ksm-kbd
+-ksm-ppi
+-ksm-mapper
+-display
+-keyboard
+
+// КГД получает синхронизацию от КСМ.
+-kgd
+-mapper:@memory[0:1][176640-176647]
+-dma-mapper:@memory[176640-176647]
+
+// Терминал и клавиатура ДВК-2 на той же линии ИРПС, 9600 бод.
+tt:~rxd = ie15-io.txd
+
+ie15-cpu : ie15-cpu {
+	clock = _3080000
+	mapper = ie15-mapper
+}
+
+ie15-rom : rom {
+	size = _4k
+	label = Прошивка терминала
+	image_1 = ie15.rom
+	title_1 = 15ИЭ, 5 микросхем
+	image_2 = ie15_6chip.rom
+	title_2 = 15ИЭ, 6 микросхем
+}
+
+ie15-vram : ram {
+	size = _4k
+}
+
+ie15-cg : rom {
+	size = _2k
+	image = ie15_cg.rom
+}
+
+display : ie15-display {
+	font = ie15-cg
+}
+
+ie15-io : ie15-io {
+	clock_source = ie15-cpu
+	display = display
+	vram = ie15-vram
+	keyboard = keyboard
+	~rxd = tt.txd
+}
+
+sound : speaker {
+	~input = ie15-io.beep
+}
+
+keyboard : ie15-keyboard {
+	map = 15vvv.map
+	keys = 15vvv.keys
+	picture = 15vvv_keyboard.svg
+	ruslat = caps
+	rusmode = code
+	use_remap = 0
+	rus_switches = $0E/$0F
+}
+
+ie15-mapper : memory-mapper {
+	@memory[0000-7777] = ie15-rom {mode = r}
+	@port[00-27] = ie15-io
+}

@@ -1,0 +1,26 @@
+[display.text] 
+SL V08.00 [SW] Сторожевых С.В. 1988
+ПРИМЕНЯЙТЕ КОМАНДУ "SET MX INFORM"
+
+RT-11SJ  V05.04 (Rus\Lat)
+
+.SET TT QUIET
+
+Assignments:
+Symbol  Status  Value
+------  ------  -----
+^E      auto    SET SL LET
+^       auto    RUN K78
+^H              HELP
+^B      auto    BASIC
+^D              DIR/VOL/FU/BLO
+^T              PRINT
+^P      auto    SET SL PRINT
+^N      auto    SET SL NOPRINT
+^^      auto    DESS
+^L      auto    DEL/LOG/NOQ *.BAK
+---------------------
+Empty bytes: 178.
+
+.
+[ie15-io.overruns] $00

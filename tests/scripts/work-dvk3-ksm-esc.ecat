@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: DVK-3 KSM escape sequences and 15IE control codes (issue 96)
+
+MACHINE "dvk/DVK-3.cfg"
+# Без прерывания таймера при выходе из пульта.
+COMMAND panel.option(1,0)
+WAIT _1500
+
+# Передать строку через ИРПС с ожиданием готовности передатчика.
+COMMAND ram.set16(1000, 012700, 1100)         // MOV #1100,R0
+COMMAND ram.set16(1004, 112001, 001406)       // MOVB (R0)+,R1 / BEQ 1024
+COMMAND ram.set16(1010, 105737, 177564, 100375) // TSTB @#177564 / BPL 1010
+COMMAND ram.set16(1016, 110137, 177566)       // MOVB R1,@#177566
+COMMAND ram.set16(1022, 000770, 000777)       // BR 1004 / BR .
+
+# ESC H, ESC J, ESC Y (1,3), ABC, ESC D, ESC K оставляют AB.
+# ESC I поднимает курсор на строку. X, ESC E, 035, Y, 027 дают XY рядом.
+# ESC Y (3,0), S, ВК, 013, T дают T поверх S. В 15ИЭ коды 035 и 013
+# перевели бы курсор вниз, как при выводе логотипа и подсказок XONIX.
+COMMAND ram.set(1100, 033,110, 033,112, 033,131,041,043, 101,102,103, 033,104, 033,113)
+COMMAND ram.set(1117, 033,111, 130, 033,105, 035, 131, 027)
+COMMAND ram.set(1127, 033,131,043,040, 123, 015, 013, 124, 0)
+TYPE "1000G"
+WAIT _350
+
+LOGDEFS _8,_8
+LOG tt.output(_31)
+LOG display.text
+LOG ksm-line.traffic
+EXIT

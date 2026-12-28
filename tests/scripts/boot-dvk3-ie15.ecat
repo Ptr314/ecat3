@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Boot the supplied RT-11 MY floppy on DVK-3 with the 15IE terminal
+
+MACHINE "dvk/DVK-3-ie15.ext"
+WAIT _1800
+# Включить VT52 для редактора SL. У приглашения должна остаться только
+# точка, без буквы K от команды ESC K.
+KEY _100,_50,f6
+KEY _60,_40,right,right,right,right,right,right,right
+KEYDOWN key_setup_next
+WAIT _50
+KEYUP key_setup_next
+WAIT _150
+KEY _100,_50,f6
+KEY _100,_50,ret
+WAIT _300
+TYPE "BMY"
+KEY _100,_50,ret
+WAIT _16000
+LOG display.text
+LOG ie15-io.overruns
+EXIT

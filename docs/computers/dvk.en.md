@@ -11,6 +11,7 @@ DVK (dialogue computing complexes) on processors of the 1801 series (the PDP-11 
 | DVK-1 | MS1201.01 (K1801VM1) | 15IE-00-013 | none; BASIC or FOCAL in ROM | [DVK-1.en.md](../../deploy/computers/dvk/DVK-1.en.md) |
 | DVK-2 | MS1201.01 | 15IE-00-013 | two 8" GMD-7012 (DX, RX11) | [DVK-2.en.md](../../deploy/computers/dvk/DVK-2.en.md) |
 | DVK-3 | MS1201.02 (KM1801VM2) | KSM + KGD, MS7004 | MX, MY, DW hard disk | [DVK-3.en.md](../../deploy/computers/dvk/DVK-3.en.md) |
+| DVK-3 with 15IE | MS1201.02 (KM1801VM2) | 15IE-00-013, 15VVV-97-006 | MX, MY, DW hard disk | [DVK-3-ie15.en.md](../../deploy/computers/dvk/DVK-3-ie15.en.md) |
 | DVK-4 (Kvant-4S) | MS1201.04 (KM1801VM3, 1 MB) | KTsGD (800x480, 16 colours, mouse), MS7004 | MY, MX, DW hard disk | [DVK-4.en.md](../../deploy/computers/dvk/DVK-4.en.md) |
 
 Debugging configuration: «К1801ВМ3, тесты DEC» (K1801VM3, DEC tests).
@@ -43,4 +44,5 @@ The ROMs (monitors, terminals, KSM, KTsGD, KMD) come with the emulator: `deploy/
 ## Notes
 
 * After power-on the 15IE is in its own mode; VT52 mode is turned on with a setup bit (see the DVK-1 description).
+* The KSM supports VT52 commands `ESC I`, `ESC K` and `ESC Y`, but cannot switch to native 15IE mode with `ESC E`. Choose DVK-3 with 15IE for the hard disk version of XONIX.
 * DVK-4: the serial port 176570 and the LP11 parallel port 177514; their output is shown in the "Emulation / I/O ports" window.

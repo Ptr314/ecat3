@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: XONIX on DVK-3 with a 15IE-00-013 terminal (issue 96)
+
+MACHINE "dvk/DVK-3-ie15.ext"
+COMMAND dw.load("../library/dvk/rt11-dw.dsk")
+COMMAND dw.volatile(1)
+WAIT _2000
+KEY _100,_50,ret
+WAIT _300
+TYPE "BDW"
+KEY _100,_50,ret
+WAIT _4800
+# ВК в DAY, затем ВК на просьбу игры отключить звук.
+KEY _100,_50,ret
+WAIT _1000
+TYPE "R XONIX"
+KEY _100,_50,ret
+WAIT _1500
+KEY _100,_50,ret
+WAIT _1800
+
+# Игра сама переключает режимы терминала командами ESC E и 027.
+# Проверяем все семь строк логотипа и обе подсказки внизу.
+LOG display.text
+LOG ie15-io.overruns
+EXIT
