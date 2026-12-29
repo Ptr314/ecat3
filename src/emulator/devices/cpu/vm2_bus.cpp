@@ -586,6 +586,13 @@ void k1801vm1::live_retire(unsigned address)
     }
 }
 
+// With PC as the EIS result register and no PC in the source, the
+// VM2 writes PC and accepts the sequential opcode in the same microstep.
+static bool eis_keeps_sequential(uint16_t w)
+{
+    return ((w >> 6) & 7) == 7 && (w & 7) != 7;
+}
+
 // Materialize the stream steps that precede the next requested operand.
 // A literal of the destination can precede the source DATI. Hold it until
 // decode_operand asks for it. Never replay a port read to recover its value.
@@ -602,10 +609,11 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
         }
         // A terminal prefetch needs the final PC (branch, RTI, START...).
         if (!finish && role == Timing::R_PREFETCH && p.i + 1 == p.n) break;
-        // A register EIS can change PC (including the low half of a
-        // pair) after A+2. Only a fetch following the operand is a target.
-        const bool early_eis = p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR && !p.i;
-        const unsigned a = role == Timing::R_PREFETCH && p.i + 1 == p.n && !early_eis
+        // Early EIS reads always use A+2. A late sequential read follows
+        // the extension word, even when the ALU has just changed PC.
+        const bool sequential_eis = p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR &&
+                                    (!p.i || eis_keeps_sequential(core->m_last_command));
+        const unsigned a = role == Timing::R_PREFETCH && p.i + 1 == p.n && !sequential_eis
                          ? core->get_pc() : live.next;
         const unsigned previous_strobe = p.strobe;
         p.issue_fetch(*m_timing, s);
@@ -991,13 +999,18 @@ bool k1801vm1::live_tail()
         p.retire(0, 0);
     }
     if (!p.n || p.i != p.n) return false;
-    // EIS and MTPS discard the early opcode when PC participates as
-    // a register or (PC). A failed DIV does not write the result pair.
-    if (p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR && p.steps[0].role == Timing::R_PREFETCH) {
+    if (p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR) {
         const unsigned r = (w >> 6) & 7;
         const unsigned group = (w >> 9) & 3;
-        const bool writes_pc = (r == 7 || (r == 6 && group != 2)) && !(group == 1 && core->m_last_div_v);
-        if (writes_pc || (w & 067) == 7) m_opcode.valid = false;
+        // The bus has already seen the old address. Decode this word
+        // at the new PC, fetching its extensions from the new stream.
+        // An overflowing DIV leaves the result registers unchanged.
+        if (eis_keeps_sequential(w)) {
+            if (m_opcode.valid && !m_opcode.timeout) m_opcode.address = core->get_pc();
+        } else if (p.steps[0].role == Timing::R_PREFETCH) {
+            const bool writes_pc = (r == 7 || (r == 6 && group != 2)) && !(group == 1 && core->m_last_div_v);
+            if (writes_pc || (w & 067) == 7) m_opcode.valid = false;
+        }
     }
     if (p.form == Timing::F2_SINGLE + 26*16 + 1 || p.form == Timing::F2_SINGLE + 26*16 + 3)
         m_opcode.valid = false;

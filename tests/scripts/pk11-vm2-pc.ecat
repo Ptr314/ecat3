@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: VM2 byte writes to PC and the sequential opcode retained across EIS.
+# @timeout 15
+MACHINE "../tests/files/pk11-start.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001400,000600,002000,000600)
+COMMAND rom.set16(001400,012706,010000,012700,001000,000032,005000,000034,000010)
+COMMAND rom.set16(002000,000777)
+COMMAND ram.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.until(001000)
+
+# ADCB PC with C clear. PC1 = 376, PC2 = 400. A byte write keeps
+# the high byte of PC2. The two possible destinations have opposite effects.
+COMMAND ram.set16(374,105507,005301)
+COMMAND ram.set16(776,005201)
+COMMAND cpu.setreg(PC,374)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# BISB R0,PC across the same boundary, and just short of it.
+COMMAND ram.set16(3372,150007,150007,005301)
+COMMAND ram.set16(3776,005201)
+COMMAND cpu.setreg(PC,3372)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# MOVB sign-extends the entire register, even at this boundary.
+COMMAND ram.set16(4374,110007)
+COMMAND cpu.setreg(PC,4374)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+
+# Each EIS below yields 2004. INC R1 from 1002 runs in place of
+# DEC R1 at 2004. The next opcode must come from 2006 (INC R2).
+COMMAND ram.set16(002004,005301,005202,000777)
+COMMAND ram.set16(001000,070700,005201,005302)
+COMMAND cpu.setreg(R0,2)
+COMMAND cpu.setreg(PC,1000)
+COMMAND mmu.trace(_16)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+COMMAND ram.set16(001000,071700)
+COMMAND cpu.setreg(R0,077777)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+COMMAND ram.set16(001000,072700)
+COMMAND cpu.setreg(R0,1)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+COMMAND ram.set16(001000,073700)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+
+# ASH PC,PC must refill at 4010.
+COMMAND ram.set16(001000,072707)
+COMMAND ram.set16(004010,005204,000777)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# DIV overflow leaves PC at 1002 with V set, then executes INC R1.
+COMMAND ram.set16(001000,071700)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# ASH 2(R3),PC reads a count of one. Fetch MOV #n,R5 at 1004
+# but its literal at 2012. Neither DEC R5 at 2010 nor 123 may win.
+COMMAND ram.set16(001000,072763,2,012705,000123)
+COMMAND ram.set16(002010,005305,000456,000777)
+COMMAND ram.set16(003002,1)
+COMMAND cpu.setreg(R3,3000)
+COMMAND cpu.setreg(PC,1000)
+COMMAND mmu.trace(_16)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+# ASH R0,R3 leaves the stream alone.
+COMMAND ram.set16(001000,072300,005201)
+COMMAND cpu.setreg(R3,3)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+EXIT

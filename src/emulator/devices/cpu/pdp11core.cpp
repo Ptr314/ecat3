@@ -401,9 +401,14 @@ uint16_t pdp11core::read_operand(pdp11operand & op, bool is_byte)
 void pdp11core::write_operand(const pdp11operand & op, bool is_byte, uint16_t value)
 {
     if (op.is_reg) {
-        if (is_byte)
-            context.R[op.reg] = (uint16_t)((context.R[op.reg] & 0xFF00) | (value & 0x00FF));
-        else
+        if (is_byte) {
+            // VM2 reads PC1, but merges the low byte into PC2. The
+            // sequential prefetch has already advanced PC2 by one word.
+            // MOVB and MFPS sign-extend separately and never merge bytes.
+            uint16_t dest = context.R[op.reg];
+            if (has_console && op.reg == PDP11::REG_PC) dest += 2;
+            context.R[op.reg] = (uint16_t)((dest & 0xFF00) | (value & 0x00FF));
+        } else
             context.R[op.reg] = value;
     } else {
         m_bus_reuse = op.bus_read;
