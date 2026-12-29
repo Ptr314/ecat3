@@ -16,6 +16,10 @@ Wait for the dot prompt in the VT-100 window. Type `@DEM` and press Enter
 to start the demo. Use `DIR` to list the files on the disk. Press Shift+2
 in Latin mode to type `@`.
 
+In eCat3 a short turquoise bar appears above the VT-100 window on the right.
+It occupies part of the two extra rows that the emulator displays at the
+top of the frame. The bottom two rows of the desktop fall outside the visible area.
+
 Both drives are empty in the [1024 KiB](../../deploy/computers/souz-neon/pk11-16.en.md)
 and [2048 KiB](../../deploy/computers/souz-neon/pk11-16-2048.en.md) debug
 configurations. Insert the floppy from `software/souz-neon/` into FD0.

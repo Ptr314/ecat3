@@ -1,5 +1,8 @@
+[display.trace] $0004DBDB $00000000 $000024AC $00000C03 $00000010 $0000001B $0004DFDB $00000000 $000024B0 $00000C02 $0000007D $0000001B
 [display.line_crc] $3550F6D4 $8B3FDCAB $D8C45F4D
 [display.line_crc] $ED5FAF49
 [display.line_crc] $A3B5618C $1C06CBDF
 [display.line_crc] $A93CD685 $B5717165
 [display.unsupported] $00000000
+[display.line_crc] $D8C45F4D
+[display.line_crc] $ED5FAF49 $D8C45F4D $8B3FDCAB
