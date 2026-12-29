@@ -191,8 +191,10 @@ void UPD765::ready(unsigned i)
 void UPD765::seek(unsigned i)
 {
     Drive &v = d[i];
-    const bool present = disk[i]->is_ready() && disk[i]->get_generation() == v.seek_generation;
-    if (present && v.cylinder != v.target) {
+    // With RDY tied high, STEP and TRK0 work even with an empty drive.
+    const bool can_step = fixed_ready ||
+        (disk[i]->is_ready() && disk[i]->get_generation() == v.seek_generation);
+    if (can_step && v.cylinder != v.target) {
         if (v.cylinder < v.target) ++v.cylinder;
         else --v.cylinder;
         if (v.cylinder != v.target) {
@@ -201,7 +203,7 @@ void UPD765::seek(unsigned i)
         }
     }
     v.step = 0;
-    enqueue((present ? 0x20 : 0x68) | v.unit, v.cylinder);
+    enqueue((can_step ? 0x20 : 0x68) | v.unit, v.cylinder);
 }
 
 void UPD765::schedule(Event what, unsigned ticks)
@@ -309,7 +311,8 @@ void UPD765::accept()
         return result(2);
     case Seek: case Recal:
         // STEP and TRK0 operate even with RUN off during firmware discovery.
-        if (!command_valid || selected != i || generation != disk[i]->get_generation() || (unit & 3) >= d.size() || v.step)
+        if (!command_valid || selected != i || (unit & 3) >= d.size() || v.step ||
+            (!fixed_ready && generation != disk[i]->get_generation()))
             enqueue(0x68 | unit, command_valid ? v.cylinder : 0);
         else {
             v.seek_generation = generation;
@@ -338,14 +341,21 @@ void UPD765::accept()
         id[2] = 1;
         id[3] = cmd[2];
     }
+    const bool media_ready = disk[i]->is_ready();
     if (!command_valid || !running || selected != i || (unit & 3) >= d.size() ||
-        !disk[i]->is_ready() || generation != disk[i]->get_generation()) return finish(0, 0, true);
+        (!media_ready && !fixed_ready) || generation != disk[i]->get_generation()) return finish(0, 0, true);
     if (v.step || head != unit >> 2) return finish(ND);
     if (!(cmd[0] & 0x40)) {
         unsupported("fd-fm");
         return finish(MA | ND);
     }
     if (id[3] > 5 || (scanning() && cmd[8] != 1 && cmd[8] != 2)) return finish(ND);
+    if (!media_ready) {
+        // RDY cannot drop. Bound the search for an ID mark to two
+        // nominal revolutions even when there are no index pulses.
+        res[1] |= MA;
+        return schedule(Missing, turn * 2);
+    }
     if ((writing() || op() == Format) && disk[i]->is_protected()) return finish(NW);
     const unsigned hlt = (mode >> 1) ? mode >> 1 : 128;
     schedule(HeadLoad, v.spin + (v.unload ? 0 : hlt * 2 * ms()));
@@ -616,6 +626,8 @@ void UPD765::tick()
 // register access, without a controller clock in between.
 void UPD765::check_media()
 {
+    // A failed search has no pending transfer to the newly inserted disk.
+    if (fixed_ready && event == Missing) return;
     FDD *drive = disk[active];
     if (!drive->is_ready() || drive->get_generation() != generation) finish(0, 0, true);
     else if ((writing() || op() == Format) && drive->is_protected()) finish(NW);

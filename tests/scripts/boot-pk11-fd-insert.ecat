@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Series 1 disk discovery with empty drives and late insertion.
+# @timeout 90
+MACHINE "souz-neon/pk11-16.cfg"
+LOGDEFS _16,_8
+# P16HDC selects HD after recalibrating both empty drives. Check the last SIS.
+WAITFOR storage.sdh == 010, _22000
+LOG fdc.fd_result
+# P16BOT has tried the empty FD0 and switched to FD1. Insert the
+# system disk in FD0 and let the firmware retry without a reset.
+WAITFOR storage.sdh == 066, _36000
+LOG fdd0.loaded
+LOG fdd1.loaded
+LOG storage.tc
+COMMAND fdd0.load("SOUZ-NEON_DEMO_.dsk")
+COMMAND fdd0.protect(1)
+WAITFOR storage.tc == 1, _12000
+COMMAND cpu.pause()
+LOG storage.sdh
+LOG fdc.fd_cmd
+COMMAND cpu.until(001356)
+LOGDEFS _16,_16
+LOG mapper.crc32(60000,60777)
+COMMAND cpu.until(0)
+LOG mapper.crc32(0,777)
+EXIT

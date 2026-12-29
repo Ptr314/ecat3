@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
 # Part of the eCat3 project: https://github.com/Ptr314/ecat3
-# Description: VM2 word strobes to D59, SIS and not-ready IRQ on an empty drive.
+# Description: Empty FD0 can recalibrate but cannot find an ID address mark.
 
 MACHINE "../tests/files/pk11-start.ext"
 LOGDEFS _16,_8
 COMMAND cpu.pause()
 COMMAND rom.set16(0,001000,000600)
-# FD0 empty. Hold and release D59, Specify, Recalibrate, spin on BR.
+# FD0 empty. Hold and release D59, Specify, Seek to cylinder 2.
 COMMAND rom.set16(001000,012737,022,161054,012737,020,161076,005037,161076)
 COMMAND rom.set16(001020,012737,003,161072,012737,301,161072,012737,002,161072)
-COMMAND rom.set16(001042,012737,007,161072,012737,000,161072,000777)
+COMMAND rom.set16(001042,012737,017,161072,012737,000,161072,012737,002,161072,000777)
+# Recalibrate and spin on BR.
+COMMAND rom.set16(001140,012737,007,161072,012737,000,161072,000777)
 # SIS twice. Stop after the second ST0.
 COMMAND rom.set16(001100,012737,010,161072,013700,161072,013701,161072)
 COMMAND rom.set16(001116,012737,010,161072,013702,161072,000777)
@@ -21,12 +23,20 @@ COMMAND rom.set16(001252,012737,037,161072,012737,005,161072,012737,377,161072,0
 COMMAND rom.set16(001300,013703,161073,013704,161072,013705,161072,000777)
 COMMAND power.set(0,1)
 COMMAND power.set(0,0)
-COMMAND cpu.until(001056)
+COMMAND cpu.until(001064)
+COMMAND cpu.tstep(_10000)
+LOG storage.fd_sis
+LOG fdd0.track
+COMMAND cpu.setreg(PC,001100)
+COMMAND cpu.until(001130)
+COMMAND cpu.setreg(PC,001140)
+COMMAND cpu.until(001154)
 LOG storage.fd_msr
 LOG storage.fd_cmd
-COMMAND cpu.tstep(_5000)
+COMMAND cpu.tstep(_10000)
 LOG storage.ir1
 LOG storage.fd_sis
+LOG fdd0.track
 COMMAND cpu.setreg(PC,001100)
 COMMAND cpu.until(001130)
 LOG cpu.registers
@@ -36,6 +46,9 @@ COMMAND cpu.setreg(PC,001200)
 COMMAND cpu.until(001274)
 COMMAND cpu.tstep(_2)
 LOG storage.fd_cmd
+LOG storage.ir1
+# Two nominal revolutions at 300 rpm. BR . takes 16 clocks at 8 MHz.
+COMMAND cpu.tstep(_200000)
 LOG storage.fd_result
 LOG mapper.value16(161070,161073)
 LOG storage.ir1

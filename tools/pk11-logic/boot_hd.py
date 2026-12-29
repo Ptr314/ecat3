@@ -84,7 +84,9 @@ def boot(exe, image, output):
 
     check("ERROR" not in log, "script error")
     check(rows("mapper.value") == [[8], [9], [1]], "P16BOT units")
-    check(rows("mapper.value16") == [[1], [0o4230], [0o4231]], "HFBUF")
+    # Before each request HFBUF holds the previous result. Both empty
+    # drives passed discovery, so the high byte is ST1.MA (missing ID).
+    check(rows("mapper.value16") == [[1], [0o630], [0o631]], "HFBUF")
     check("SP=010000 PC=000000" in log, "entry point")
     check(rows("mapper.crc32") == [[0x8315F06C]] * 2, "HD1 block 0")
     commands = rows("storage.hd_cmd")

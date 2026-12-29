@@ -18,8 +18,8 @@ in Latin mode to type `@`.
 
 Both drives are empty in the [1024 KiB](../../deploy/computers/souz-neon/pk11-16.en.md)
 and [2048 KiB](../../deploy/computers/souz-neon/pk11-16-2048.en.md) debug
-configurations. To run the demo, insert the floppy from `software/souz-neon/`
-into FD0 and select **Emulation / Cold restart**.
+configurations. Insert the floppy from `software/souz-neon/` into FD0.
+The loader checks the drives again, so you can boot without restarting.
 
 ## Keyboard and mouse
 
