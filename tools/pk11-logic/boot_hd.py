@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 from boot_fd import ROOT, KeepIni
-from rt11 import LIBRARY, check, verify_install, verify_media
+from rt11 import check, verify_install, verify_media
 
 
 def command(line):
@@ -20,7 +20,7 @@ def command(line):
     return "".join(f"KEY _55,_55,{keys.get(c, c)}\n" for c in line + "\n")
 
 
-def script(image):
+def script():
     header = Path(__file__).read_text(encoding="utf8").splitlines()[:4]
     units = """COMMAND cpu.until(1324)
 LOG cpu.registers
@@ -31,7 +31,7 @@ COMMAND cpu.tstep(1)
     return "\n".join(header) + f'''
 MACHINE "souz-neon/pk11-16.cfg"
 LOGDEFS _16,_8
-COMMAND hdd.load("../library/souz-neon/{image}")
+COMMAND hdd.load("test.p11hd")
 WAITFOR storage.hd_counts == _512, _48000
 COMMAND cpu.pause()
 {units * 3}COMMAND cpu.until(1356)
@@ -62,13 +62,13 @@ def boot(exe, image, output):
     source = image.read_bytes()
     verify_install(source, verify_media())
     output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=LIBRARY) as tmp, KeepIni():
+    with tempfile.TemporaryDirectory() as tmp, KeepIni():
         folder = Path(tmp)
         scratch = folder / "test.p11hd"
         with scratch.open("xb") as f:
             f.write(source)
         path = folder / "boot-pk11-hd1.ecat"
-        path.write_text(script(scratch.relative_to(LIBRARY).as_posix()), encoding="utf8")
+        path.write_text(script(), encoding="utf8")
         p = subprocess.run([exe, "--script", path, "--no-sound", "--speed", "max"],
                            cwd=ROOT / "deploy", timeout=300, capture_output=True)
         check(not p.returncode and not p.stderr, (p.returncode, p.stderr))

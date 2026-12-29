@@ -7,7 +7,7 @@
     python .build/pack_library.py [архив.zip]
 
 По умолчанию пишет .build/release/ecat3-library.zip. В архиве - каталог
-library/ с образами и их .lst, кроме личного каталога souz-neon/.
+library/ с образами и их .lst.
 Распакуйте архив в корень репозитория для запуска тестов. README.md каталога в архив не идёт: он про
 устройство репозитория. Конвертер wav2uknc.py лежит в tools/, а в архив кладётся
 к образам УК-НЦ, куда на него ссылаются описания машин.
@@ -29,12 +29,18 @@ EXTRA = {
 }
 
 
+# Older local libraries also contain private snapshots and scratch disks.
+PK11_DISKS = ("sf001.dsk", "SOUZ-NEON_ASPEKT_GAMES_.dsk", "System-ioscan.dsk",
+              "Work.dsk", "SOUZ-NEON_SYSTEM_0B_IMG.DSK", "rt11-st225.p11hd")
+
+
 def collect():
     entries = {}
     for dirpath, dirnames, filenames in os.walk(LIBRARY):
-        # Working disks and test copies, never for distribution.
-        if dirpath == LIBRARY:
-            dirnames[:] = [d for d in dirnames if d.casefold() != "souz-neon"]
+        if os.path.relpath(dirpath, LIBRARY).casefold() == "souz-neon":
+            dirnames.clear()
+            allowed = set(PK11_DISKS) | {os.path.splitext(d)[0] + ".lst" for d in PK11_DISKS}
+            filenames = [n for n in filenames if n in allowed]
         dirnames.sort()
         for name in filenames:
             path = os.path.join(dirpath, name)

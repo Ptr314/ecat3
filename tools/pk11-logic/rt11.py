@@ -11,7 +11,9 @@ from pathlib import Path
 import struct
 import zlib
 
-LIBRARY = Path(__file__).resolve().parents[2] / "library/souz-neon"
+ROOT = Path(__file__).resolve().parents[2]
+LIBRARY = ROOT / "library/souz-neon"
+DEMO = ROOT / "deploy/software/souz-neon/SOUZ-NEON_DEMO_.dsk"
 DISKS = (
     ("sf001.dsk", 839680,
      "27d4c174057005eb7c922c6a5a3c73c53b1475d827efefdc942e21bdfecabb7e"),
@@ -19,16 +21,16 @@ DISKS = (
      "3fc5ad2404cfe5a79f3f0bf64c3f517622b9fbf092342e70f3114cfd998f0417"),
     ("SOUZ-NEON_DEMO_.dsk", 819200,
      "0d93dc08d71fb1f60d53fa8dc756e2726cbcccd608404066c8115f8669272523"),
-    ("disk images/Work.dsk", 819200,
+    ("Work.dsk", 819200,
      "6d756dcef268a5ce40eb8a11e16449f8b2286ca5921852f64d174e89f6b1f50a"),
     ("SOUZ-NEON_SYSTEM_0B_IMG.DSK", 819200,
      "0860998310afb34c4645006122ea0081e58898e2a52dc6c329a15ae55d2d8c9a"),
-    ("NeonIoscan/System-ioscan.dsk", 839680,
+    ("System-ioscan.dsk", 839680,
      "0dacc267fa634764427610cfbcf41e9e722cc3a4497e590e7bfd7c10850b3dc6"),
 )
 PROGRAMS = {
     "SOUZ-NEON_ASPEKT_GAMES_.dsk": ("MEMSUP.SAV", 546, 7, 0x48B4E588),
-    "NeonIoscan/System-ioscan.dsk": ("IOSCAN.SAV", 986, 3, 0x70CE7969),
+    "System-ioscan.dsk": ("IOSCAN.SAV", 986, 3, 0x70CE7969),
     "sf001.dsk": ("KEY100.SAV", 407, 2, 0x98814471),
     "SOUZ-NEON_DEMO_.dsk": ("ELIZY.SND", 376, 6, 0xBF84BBFF),
 }
@@ -84,7 +86,7 @@ def catalog(volume):
 def verify_media():
     system = None
     for path, length, digest in DISKS:
-        data = (LIBRARY / path).read_bytes()
+        data = (DEMO if path == DEMO.name else LIBRARY / path).read_bytes()
         check(len(data) == length and hashlib.sha256(data).hexdigest() == digest, path)
         blocks = [0, 1, 9, 10, 19, 20, length // 512 - 1]
         crc = [zlib.crc32(data[n * 512:(n + 1) * 512]) for n in blocks]

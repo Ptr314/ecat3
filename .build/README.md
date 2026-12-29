@@ -61,7 +61,8 @@ cmake -S src -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release       -DENABL
 упаковывает `library/` в `release/ecat3-library.zip` для
 https://ecat.emuverse.ru/library/. Это не выпуск эмулятора: в git каталога
 нет, архив собирается из того, что лежит на диске (см. `library/README.md`).
-Оба упаковщика пропускают `library/souz-neon/` с рабочими образами дисков.
+Из `library/souz-neon/` оба упаковщика берут только пять дискет и винчестер из
+`library/README.md` и их `.lst`, чтобы не захватить рабочие файлы из старых копий библиотеки.
 Состав архива меняйте в обоих скриптах одновременно. ПЗУ серии 1 из
 `deploy/computers/souz-neon/files/pk11.rom` входит в настольную поставку
 и в каждый из четырёх пакетов ПК-11 для WASM.
