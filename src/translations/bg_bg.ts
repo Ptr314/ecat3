@@ -897,22 +897,22 @@
     <message>
         <location filename="../emulator/devices/specific/azbk_sdcard.cpp" line="-85"/>
         <source>microSD card folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Папка на картата microSD</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>microSD card writes</source>
-        <translation type="unfinished"></translation>
+        <translation>Запис върху картата microSD</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>Into memory only, the folder stays as it was</source>
-        <translation type="unfinished"></translation>
+        <translation>Само в паметта, папката не се променя</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Into the files of the folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Във файловете в папката</translation>
     </message>
     <message>
         <location filename="../emulator/devices/common/mc146818.cpp" line="+366"/>
@@ -2142,12 +2142,12 @@
     <message>
         <location filename="../emulator/devices/common/hdd_unit.cpp" line="-100"/>
         <source>Disk image file not found</source>
-        <translation type="unfinished">Файлът с образа на диска не е намерен</translation>
+        <translation>Файлът с образа на диска не е намерен</translation>
     </message>
     <message>
         <location line="+197"/>
         <source>Command &apos;load&apos; expects a file name</source>
-        <translation type="unfinished">Командата &apos;load&apos; изисква име на файл</translation>
+        <translation>Командата &apos;load&apos; изисква име на файл</translation>
     </message>
 </context>
 <context>
