@@ -4,7 +4,7 @@
 // Description: PK-11/16 memory variant, 512 KiB.
 @extends souz-neon/pk11-16.cfg
 @protected
-@version 512 KiB
+@version 512 Кб
 
 system:debug = 0
 ram:size = _512k
