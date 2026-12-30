@@ -249,6 +249,10 @@ public:
     // Clock periods the memory takes to answer a bus cycle (tn), 2 by default
     void set_reply_delay(unsigned int periods);
 
+    // Chip variant within the VM2 family. Restored from the machine
+    // configuration, independent of the board's SEL and reset state.
+    bool vm1806 = false;
+
     // Console vector base on the SEL pins (0160000 on UKNC).
     // The high byte supplies the vector base. Without sel_present,
     // zero halt_sel retains the legacy trap through halt_vector.

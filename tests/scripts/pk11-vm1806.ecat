@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: Start the N1806VM2 through SEL zero and switch from ROM to USER RAM.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# HALT: MOV #1000,R0 / WCPC / CLR R0 / WCPS / START
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012700,001000,000032,005000,000034,000010)
+# USER: MOV #1234,@#2000 / INC @#2000 / MOV @#2000,R1
+COMMAND ram.set16(001000,012737,001234,002000,005237,002000,013701,002000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(1)
+LOG cpu.vm1806
+LOG cpu.sel_present
+LOG cpu.sel
+LOG cpu.halt_mode
+LOG cpu.registers
+COMMAND cpu.tstep(4)
+LOG cpu.halt_mode
+LOG cpu.registers
+COMMAND mmu.trace(_64)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG cpu.psw
+LOG ram.value16(002000)
+LOG cpu.traps
+LOG cpu.timeouts
+LOG cpu.bus_accesses
+LOG mmu.din
+LOG mmu.dout
+EXIT

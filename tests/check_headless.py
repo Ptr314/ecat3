@@ -726,6 +726,50 @@ SAVESTATE "end.ecats" """)
         self.assertIn("[tape.writes] 1", log)
         self.assertEqual(self.state_counter("end.ecats", "clock"), sum(lengths) + 20)
 
+    def test_vm1806_invalid_config(self):
+        self.put("bad.ecat", 'MACHINE "bad.cfg"\nEXIT\n')
+        requires = "timing = vm1806 requires 1801vm2 with bus_sync = 1"
+        for cpu, timing, sync, error in (
+                ("1801vm2", "vm1806", None, requires),
+                ("1801vm2", "vm1806", 0, requires),
+                ("1801vm1", "vm1806", 1, requires),
+                ("1801vm3", "vm1806", 1, requires),
+                ("km1811vm1", "vm1806", 1, requires),
+                ("1801vm2", "legacy", 1, "bus_sync requires"),
+                ("1801vm1", "vm2", 1, "bus_sync requires"),
+                ("1801vm2", "vm1806x", 1, "Unknown timing")):
+            with self.subTest(cpu=cpu, timing=timing, sync=sync):
+                cfg = self.config.replace("1801vm2", cpu)
+                options = f"timing = {timing}"
+                if sync is not None:
+                    options += f"\n    bus_sync = {sync}"
+                self.put("computers/bad.cfg", cfg.replace("timing = vm2", options))
+                self.cli("--script", "bad.ecat", error=error)
+
+    def test_vm1806_profile(self):
+        # No SEL on this board. Save after MOV with INC already prefetched.
+        base = self.config.replace("timing = vm2", "bus_sync = 1\n    timing = PROFILE")
+        step = """COMMAND cpu.tstep(1)
+LOG cpu.vm1806
+LOG cpu.sel_present
+LOG cpu.registers
+LOG cpu.bus_accesses
+LOG cpu.bus_clocks"""
+        for profile, other, flag in (("vm2", "vm1806", 0), ("vm1806", "vm2", 1)):
+            with self.subTest(profile=profile):
+                self.config = base.replace("PROFILE", profile)
+                log = self.script("""COMMAND ram.set16(001000,012700,01234,005200,000777)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(1)
+SAVESTATE "cpu.ecats"
+""" + step)
+                self.assertIn(f"[cpu.vm1806] {flag}\n[cpu.sel_present] 0", log)
+                self.assertIn("R0=001235", log)
+                self.assertIn("PC=001006", log)
+                # A fresh process must use the embedded configuration.
+                self.put("computers/test.cfg", base.replace("PROFILE", other))
+                self.assertEqual(log, self.script(step, "cpu.ecats"))
+
     def vm2(self, holes=(), no_reply=False):
         # SEL=0 boots in USER with the zeroed vector. For a HALT start
         # the caller writes a new vector and pulses DCLO via ctrl.

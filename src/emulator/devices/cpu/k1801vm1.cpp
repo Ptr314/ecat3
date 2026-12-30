@@ -204,19 +204,24 @@ emulator::Result k1801vm1::load_config(SystemData *sd)
     // its reply through BusReply or WaitSource. The vm3 model uses an
     // instruction timing table (see vm3_cycles()).
     const std::string timing = read_confg_value(cd, "timing", false, std::string("legacy"));
+    core->vm1806 = (timing == "vm1806");
+    m_timing_vm2 = (timing == "vm2" || core->vm1806);
     delete m_timing;
     m_timing = nullptr;
     if (timing == "vm1")
         m_timing = new Vm1BusTiming(clock);
-    else if (timing == "vm2")
+    else if (m_timing_vm2)
+        // The experimental vm1806 profile still uses the KM1801VM2 templates.
         m_timing = new Vm1BusTiming(clock, Vm1BusTiming::CHIP_VM2);
     else if (timing != "legacy" && timing != "vm3")
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{CPU|" + std::string(QT_TRANSLATE_NOOP("CPU", "Unknown timing")) + "} " + name + ": " + timing);
-    m_timing_vm2 = (timing == "vm2");
     m_bus_sync = read_confg_value(cd, "bus_sync", false, false);
+    if (core->vm1806 && (m_family != PDP11_FAMILY_1801VM2 || !m_bus_sync))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError,
+            "timing = vm1806 requires 1801vm2 with bus_sync = 1");
     if (m_bus_sync && (!m_timing_vm2 || m_family != PDP11_FAMILY_1801VM2))
-        return emulator::Result::error(emulator::ErrorCode::ConfigError, "bus_sync requires 1801vm2 timing = vm2");
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "bus_sync requires 1801vm2 timing = vm2 or vm1806");
     if (m_bus_sync) m_live_forms.resize(LIVE_FORMS);
     m_timing_vm3 = (timing == "vm3");
     // With timing = vm3, reply_clocks counts CLC cycles from DIN/DOUT
@@ -567,6 +572,8 @@ void k1801vm1::note_timeout(unsigned int address)
 std::vector<DeviceFieldInfo> k1801vm1::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = CPU::get_device_fields();
+    if (m_family == PDP11_FAMILY_1801VM2)
+        r.push_back({"vm1806", "Experimental N1806VM2 profile selected", false});
     if (m_bus_sync) {
         r.push_back({"fetch_buffered", "VM2 second ready word, bit 16 valid", false});
         r.push_back({"fetch_poll", "VM2 priority sample during preceding DOUT", false});
@@ -616,6 +623,10 @@ bool k1801vm1::get_field(const std::string &field, unsigned int from, unsigned i
 {
     out.numeric = true;
     out.width = 16;
+    if (field == "vm1806" && m_family == PDP11_FAMILY_1801VM2) {
+        out.values.push_back(core->vm1806);
+        return true;
+    }
     if (field == "fetch_buffered" && m_bus_sync) {
         out.width = 32;
         out.values = {m_opcode.valid ? m_opcode.buffered : 0u};

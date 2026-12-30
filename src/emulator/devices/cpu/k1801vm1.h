@@ -205,7 +205,7 @@ private:
     // simulations (see vm1_timing.h). Both УК-НЦ processors use vm2.
     // This pointer is null for timing = legacy and timing = vm3.
     Vm1BusTiming * m_timing = nullptr;
-    bool m_timing_vm2 = false;      // timing = vm2 selects the КМ1801ВМ2 tables
+    bool m_timing_vm2 = false;      // shared VM2 bus engine for vm2 and vm1806
     unsigned int timed_cycles(unsigned int legacy);
     unsigned int timed_cycles_vm2(unsigned int legacy, uint16_t pc);
     // With timing = vm3, look up the КМ1801ВМ3 instruction form in
