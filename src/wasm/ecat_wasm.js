@@ -2708,9 +2708,13 @@ function saveDisk(module, drive) {
 // changed; Save hands the image with them to the browser as a new file.
 
 const HOST_FILE_WORKER = `
-onmessage = (event) => {
-    const { memory, box, file } = event.data;
+onmessage = ({ data: file }) => {
     const reader = new FileReaderSync();
+    onmessage = event => readHostFile(file, reader, event.data);
+    postMessage("ready");
+};
+
+function readHostFile(file, reader, { memory, box }) {
     const at = box >>> 2;
     let seen = 0;
     for (;;) {
@@ -2737,9 +2741,34 @@ onmessage = (event) => {
         if (length < 0) break;
     }
     close();
-};`;
+}`;
 
 let hostFileWorkerUrl = null;
+
+// Chrome needs the main event loop to deliver a disk-backed File. Wait for
+// that delivery before wasm_hdd_load blocks the page reading the first sector.
+// Allocate the mailbox only once there is a worker to answer its stop request.
+async function startHostFileWorker(file) {
+    if (!hostFileWorkerUrl)
+        hostFileWorkerUrl = URL.createObjectURL(new Blob([HOST_FILE_WORKER], { type: "text/javascript" }));
+    const worker = new Worker(hostFileWorkerUrl);
+    let timer;
+    try {
+        await new Promise((resolve, reject) => {
+            worker.onmessage = e => { if (e.data === "ready") resolve(); };
+            worker.onerror = e => reject(new Error(e.message || "Hard disk worker failed"));
+            timer = setTimeout(() => reject(new Error("Hard disk worker startup timed out")), 10000);
+            worker.postMessage(file);
+        });
+        return worker;
+    } catch (err) {
+        worker.terminate();
+        throw err;
+    } finally {
+        clearTimeout(timer);
+        worker.onmessage = worker.onerror = null;
+    }
+}
 
 function readHardDisks(module) {
     const text = module.ccall("wasm_hdd_info", "string", [], []);
@@ -2763,18 +2792,21 @@ function readHardDisks(module) {
 }
 
 async function loadHardDisk(module, drive, file) {
-    setStatus("stDiskLoading", "loading", file.name);
-    const id = module.ccall("wasm_host_file_create", "number", ["number"], [file.size]);
-    if (!id) {
+    if (!file.size) {
         setStatus("stHddFailed", "error", file.name);
         return;
     }
+    setStatus("stDiskLoading", "loading", file.name);
+    drive.ui.load.disabled = true;
+    let worker, id;
     try {
-        if (!hostFileWorkerUrl)
-            hostFileWorkerUrl = URL.createObjectURL(new Blob([HOST_FILE_WORKER], { type: "text/javascript" }));
-        const worker = new Worker(hostFileWorkerUrl);
+        worker = await startHostFileWorker(file);
+        if (!drives.includes(drive)) return; // The machine changed during startup.
+        id = module.ccall("wasm_host_file_create", "number", ["number"], [file.size]);
+        if (!id) throw new Error("Cannot allocate hard disk mailbox");
         const box = module.ccall("wasm_host_file_box", "number", ["number"], [id]);
-        worker.postMessage({ memory: module.ecatMemory, box, file });
+        worker.postMessage({ memory: module.ecatMemory, box });
+        worker = null; // HostFile now owns the worker.
         const path = "/host/" + id + "/" + file.name;
         const result = module.ccall("wasm_hdd_load", "number", ["string", "string"], [drive.name, path]);
         if (result === 0) {
@@ -2786,10 +2818,13 @@ async function loadHardDisk(module, drive, file) {
         else setStatus("stHddFailed", "error", module.ccall("wasm_last_error", "string", [], []) || result);
     } catch (err) {
         console.error("Hard disk load error:", err);
-        setStatus("stError", "error", err.message);
+        if (drives.includes(drive)) setStatus("stHddFailed", "error", file.name);
+    } finally {
+        // A file the controller did not take stops its worker here.
+        if (worker) worker.terminate();
+        if (id) module.ccall("wasm_host_file_release", null, ["number"], [id]);
+        drive.ui.load.disabled = false;
     }
-    // A file the controller did not take stops its worker here
-    module.ccall("wasm_host_file_release", null, ["number"], [id]);
     pollDrives(module);
 }
 
