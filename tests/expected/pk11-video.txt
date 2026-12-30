@@ -1,7 +1,7 @@
 [ram.value16] $2000: $0000 $0000 $0000 $0000 $0C00 $0000 $0C00 $0000
 [ram.value16] $24B4: $0C00 $0000
 [mmu.hr] $0000 $0000 $0040 $0000 $0000 $0000 $0000 $0000
-[display.resolution] 832x300
+[display.resolution] 832x301
 [display.frame_clocks] $00027000
 [display.frame] $00000002
 [display.tap] $00001000
@@ -10,6 +10,6 @@
 [display.clut_crc] $EC5D8F21 $334B092F
 [display.line_crc] $6FD28EF6 $6FD28EF6 $9C13DB10
 [display.line_crc] $9C13DB10
-[display.frame_crc] $4796BCFC
+[display.frame_crc] $BB9BB131
 [display.unsupported] $00000000
 [display.line_crc] $6FD28EF6 $FF5DA729

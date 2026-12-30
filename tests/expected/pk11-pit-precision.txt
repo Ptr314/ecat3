@@ -1,51 +1,53 @@
 [display.precise] 1
 [display.precise_active] 0
-[cpu.bus_clocks] 185 0 185 0
+[cpu.bus_clocks] 201 0 201 0
 [pitclk.phase] 1
 [snd.counters] 2 0 0
 [snl.counters] 1 0 0
 [snl.outputs] 0 1 1
 [snl.rises] 1 0 0
-[sound.area] 548 0
+[sound.area] 596 0
 [display.precise_active] 0
-[display.time] 319478 0
-[pitclk.phase] 3
-[sound.area] 450489 0
-[display.precise_active] 1
-[cpu.bus_clocks] 159785 0 159785 0
+[display.time] 320434 0
+[cpu.pc] 514
 [pitclk.phase] 1
+[sound.area] 451843 0
+[display.precise_active] 1
+[cpu.bus_clocks] 160263 0 160263 0
+[pitclk.phase] 3
+[snd.counters] 3 0 0
+[snl.counters] 2 0 0
+[snl.outputs] 1 1 1
+[snl.rises] 7206 0 0
+[sound.area] 451965 0
+[display.precise_active] 1
+[cpu.bus_clocks] 160463 0 160463 0
+[pitclk.phase] 3
 [snd.counters] 2 0 0
 [snl.counters] 1 0 0
 [snl.outputs] 0 1 1
-[snl.rises] 7183 0 0
-[sound.area] 450620 0
+[snl.rises] 7215 0 0
+[sound.area] 452532 0
+[display.precise] 0
 [display.precise_active] 1
-[cpu.bus_clocks] 159985 0 159985 0
+[display.time] 639910 0
+[cpu.pc] 532
+[pitclk.phase] 3
+[sound.area] 902293 0
+[display.precise_active] 0
+[cpu.bus_clocks] 320001 0 320001 0
 [pitclk.phase] 1
 [snd.counters] 5 0 0
 [snl.counters] 2 0 0
 [snl.outputs] 1 1 1
-[snl.rises] 7192 0 0
-[sound.area] 451187 0
-[display.precise] 0
-[display.precise_active] 1
-[display.time] 638894 0
-[pitclk.phase] 3
-[sound.area] 900868 0
+[snl.rises] 14394 0 0
+[sound.area] 902431 0
 [display.precise_active] 0
-[cpu.bus_clocks] 319493 0 319493 0
-[pitclk.phase] 1
+[cpu.bus_clocks] 320263 0 320263 0
+[pitclk.phase] 3
 [snd.counters] 3 0 0
 [snl.counters] 2 0 0
 [snl.outputs] 1 1 1
-[snl.rises] 14372 0 0
-[sound.area] 900991 0
-[display.precise_active] 0
-[cpu.bus_clocks] 319785 0 319785 0
-[pitclk.phase] 1
-[snd.counters] 2 0 0
-[snl.counters] 1 0 0
-[snl.outputs] 0 1 1
-[snl.rises] 14382 0 0
-[sound.area] 901824 0
+[snl.rises] 14407 0 0
+[sound.area] 903165 0
 [cpu.timeouts] 0

@@ -24,7 +24,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &24611006713
+[display.frame_crc] &12670707264
 [storage.tc] &00000000204
 [storage.fd_counts] &00000442000 &00000000442 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -39,7 +39,7 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &13245620224
+[display.frame_crc] &20607002525
 [storage.tc] &00000000274
 [storage.fd_counts] &00000672000 &00000000672 &00000000000 &00000000000
 [storage.unsupported] &00000000000
@@ -54,4 +54,4 @@
 [serial.unsupported] &00000000000
 [display.unsupported] &00000000000
 [cpu.timeouts] &000005
-[display.frame_crc] &15442226122
+[display.frame_crc] &00314304260

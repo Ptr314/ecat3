@@ -122,7 +122,7 @@ def run(exe, root, tag, machine, commands, expected_error=0, audio=False):
 # execute a short nonuniform prefix on the first frame.
 FRAME = 312 * 1024
 CASES = {
-    "line": (10000, 370194), "clut": (8485, 321714), "pair": (8769, 330958),
+    "line": (10000, 370194), "last": (8432, 320018), "clut": (8485, 321714), "pair": (8769, 330958),
     "pixels": (9979, 369678),
     "io": (0, 274762), "irq": (2, 542), "ack": (3, 994),
     "fd": (505000, 16161266), "hd": (0, 1083462),
@@ -161,7 +161,7 @@ def start(root, case):
         prefix += "COMMAND ram.set16($8,$800,0)\n"
     elif n:
         prefix += steps(n)
-    if case in ("line", "pixels"):
+    if case in ("line", "last", "pixels"):
         prefix += "COMMAND ram.set16($4000,0,0,0,0)\n"
     if case == "clut":
         prefix += "COMMAND ram.set16($1030,$1234,$5678)\n"
@@ -244,8 +244,9 @@ def verify(case, plain, root):
         assert "row = _7\n" in state and "pending = 1\n" in state
         assert "write_high[0-2] = &001" in nxt
         assert rows("snl.start")[2][0] == 0o471
-    elif case == "line":
-        assert rows("display.x")[0] == [530] and rows("display.y")[0] == [474]
+    elif case in ("line", "last"):
+        y = 211 if case == "last" else 474
+        assert rows("display.x")[0] == [530] and rows("display.y")[0] == [y]
         assert media["media/displayline.rgba"][:530*4].count(255) > 530
         assert rows("display.frame_crc")[0] != rows("display.frame_crc")[-1]
     elif case == "pixels":
@@ -294,7 +295,7 @@ def negatives(exe, root, case):
     edits = {
         "io": [("cpu", "fetch_address", "_65536"), ("cpu", "timing_flags", "_32"),
                ("cpu", "R[0-7]", "0,0"), ("system", "clock", "_18446744073709551616"),
-               ("display", "sp", "_4"), ("display", "index", "_1024"),
+               ("display", "image_height", "_300"), ("display", "sp", "_4"), ("display", "index", "_1024"),
                ("mmu", "ef", "_4"), ("pic", "icw_step", "_256"), ("pic", "poll", "2"),
                ("snd", "orders[0-2]", "0,_256,0"), ("pitclk", "phase", "_4"),
                ("serial", "control_state", "1"), ("mouse", "phase", "4"),
@@ -319,6 +320,20 @@ def negatives(exe, root, case):
     name = next(k for k in files if k.endswith(".ecats"))
     prefix, state = files[name].decode().split("@state 1")
     cases = []
+    if case == "io":
+        # Drop the last row and the height key as in a pre-4.6.1 snapshot.
+        image = "media/displayimage.rgba"
+        with zipfile.ZipFile(root/"legacy.ecats.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            for key, data in files.items():
+                if key == name:
+                    data = data.replace(b"\timage_height = _301\n", b"")
+                if key == image:
+                    data = data[:-3328]
+                z.writestr(key, data)
+        run(exe, root, "upgrade", "legacy.ecats.zip",
+            'LOG display.frame_crc\nSAVESTATE "upgraded.ecats.zip"\n')
+        equal("legacy image", unpack(root/"upgraded.ecats.zip")[1][image],
+              files[image][:-3328] + bytes((0, 0, 0, 255))*832)
     if case in ("fd", "hd"):
         # At 1:1 there is no fractional tick, so the writer omits clock_stored.
         dev = case + "c"

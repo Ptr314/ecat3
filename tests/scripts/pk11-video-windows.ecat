@@ -43,29 +43,35 @@ COMMAND ram.set16($3028,$1000,$6D00,$2090,$4100,$1000,$0100)
 COMMAND ram.set16($3034,$1000,$6D00,$2090,$4101,$1000,$0100)
 COMMAND ram.fill($8240,$8263,$FF)
 COMMAND ram.fill($48240,$48263,$FF)
-# Keep the CPU in WAIT while the video sequencer scans the tables.
+# BR . takes 32T. Step directly to Y211 to observe both sides of x=832.
 COMMAND rom.set16(0,001000,000600)
-COMMAND rom.set16(001000,000001,000240)
+COMMAND rom.set16(001000,000777)
 COMMAND power.set(0,1)
 COMMAND power.set(0,0)
-# DMA reads TAS[299] and prefetches TAS[300] before blanking.
+# The last two visible rows use TAS[299..300]. Only TAS[301] is prefetched.
 COMMAND display.trace(3,$24AC,$24B7)
-COMMAND cpu.go()
-WAITFOR display.frame == 1, _100
-COMMAND cpu.pause()
+COMMAND cpu.tstep(_10009)
+LOG display.frame
+LOG display.y
+LOG display.x
+LOG display.line_crc(_300,_300)
+COMMAND cpu.tstep(1)
+LOG display.x
+LOG display.line_crc(_300,_300)
+COMMAND cpu.tstep(_6)
+LOG display.frame
 LOG display.trace
 LOG display.line_crc(0,2)
-LOG display.line_crc(_299,_299)
+LOG display.line_crc(_299,_300)
 LOG display.line_crc(3,4)
 LOG display.line_crc(5,6)
 LOG display.unsupported
 SCREEN "../results/pk11-video-windows.png"
-# Move VDPTAS by two entries. White TAS[2] now starts the field,
-# and all three end markers must be visible in order.
-COMMAND ram.set16($8,$802)
-COMMAND cpu.go()
-WAITFOR display.frame == 2, _100
-COMMAND cpu.pause()
+# One leading entry instead of two, as in UEIT. The green bar in
+# TAS[301] must reach Y211 and match the first field's row 1.
+COMMAND ram.set16($8,$801)
+COMMAND cpu.tstep(_9984)
+LOG display.frame
 LOG display.line_crc(0,0)
-LOG display.line_crc(_297,_299)
+LOG display.line_crc(_298,_300)
 EXIT

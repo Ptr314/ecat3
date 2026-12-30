@@ -7,12 +7,13 @@ LOGDEFS _16,_10
 COMMAND cpu.pause()
 COMMAND rom.set16(0,001000,000600)
 # The two mode 2 timers are programmed every 200 CLC. BR repeats all four MOVs.
-COMMAND rom.set16(001000,012737,000024,161016,012737,000005,161010)
-COMMAND rom.set16(001014,012737,000024,161026,012737,000003,161020,000763)
+# A one-time BR advances the loop phase by 32T so both VSYNC edges fall in MOV.
+COMMAND rom.set16(001000,000400,012737,000024,161016,012737,000005,161010)
+COMMAND rom.set16(001016,012737,000024,161026,012737,000003,161020,000763)
 COMMAND power.set(0,1)
 COMMAND power.set(0,0)
 # Start with the default fast clock. The first request waits until frame end.
-COMMAND cpu.tstep(_4)
+COMMAND cpu.tstep(_5)
 COMMAND display.precise(1)
 LOG display.precise
 LOG display.precise_active
@@ -23,9 +24,10 @@ LOG snl.counters
 LOG snl.outputs
 LOG snl.rises
 LOG sound.area
-COMMAND cpu.tstep(_3989)
+COMMAND cpu.tstep(_4001)
 LOG display.precise_active
 LOG display.time
+LOG cpu.pc
 LOG pitclk.phase
 LOG sound.area
 COMMAND cpu.tstep(_1)
@@ -53,6 +55,7 @@ LOG display.precise
 COMMAND cpu.tstep(_3987)
 LOG display.precise_active
 LOG display.time
+LOG cpu.pc
 LOG pitclk.phase
 LOG sound.area
 COMMAND cpu.tstep(_1)

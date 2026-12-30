@@ -129,6 +129,9 @@ emulator::Result PK11Display::load_config(SystemData *sd)
     staging.resize(image.size());
     std::fill_n(line, Width, rgba(0, 0));
     std::fill_n(colors, 1024, rgba(0, 0));
+    // T=0 starts at Y=211, the last active row of an incomplete field.
+    std::copy_n(colors, 1024, frame->palette);
+    begin_line(LastY, 0);
     return emulator::Result::ok();
 }
 
@@ -159,7 +162,7 @@ void PK11Display::address(unsigned x, unsigned y)
             next = b.mpc + ((carry[vd] >> ((x >> 4) & 3)) & 1);
         }
     } else if (y > 210) {
-        // D46 sees neither X8 nor X9. On Y211 this pattern repeats.
+        // D46 sees neither X8 nor X9 during horizontal blanking.
         switch (k) {
         case 64: b.sp = (b.sp + 3) & 3; break;
         case 80: case 208: next = b.stack[b.sp] + 1; break;
@@ -235,7 +238,7 @@ void PK11Display::latch(unsigned x, unsigned y, bool low, bool high)
             if (row) b.tao = b.r << 2;
             else {
                 b.descriptor = b.pair;
-                if ((y >= 212 || y == 200) && (x >= 991 || active) &&
+                if ((active || ((y > LastY || y == 200) && x >= 991)) &&
                     (b.pair & 0x03c00000) == 0x03000000)
                     note_unsupported("VM1/VD3");
             }
@@ -275,8 +278,8 @@ void PK11Display::PixelDecoder::decode(unsigned x, unsigned y, unsigned end, uns
                                        unsigned vrf, bool gate, const uint32_t (&colors)[1024],
                                        uint32_t (&line)[Width])
 {
-    const bool visible = y >= 212 && x < Width;
-    const bool output = visible || y == 200 || y > 212;
+    const bool visible = y >= LastY && x < Width;
+    const bool output = visible || y == 200 || y > LastY;
     // Every mode reloads D34 at x=1022. Earlier blank samples cannot
     // survive that load. Use the incoming line's video selector for its
     // first two samples, also on leaving VSYNC. The palette selector at
@@ -415,7 +418,7 @@ void PK11Display::sync_pixels()
         if (tail_pixels) b.pixels = end;
         tail = nullptr;
     }
-    if (y < 212 || x == decoded || x >= Width) return;
+    if (y < LastY || x == decoded || x >= Width) return;
     CapturedLine &row = frame->rows[511 - y];
     if (x & 15) row.store(x >> 4, b);
     b.pixels = row.decode(y, x, frame->palette, line);
@@ -478,7 +481,7 @@ void PK11Display::draw_until(unsigned row, unsigned end)
     while (x < end) {
         const unsigned p = x & 15, ticks = end - x;
         unsigned n;
-        if (y >= 212 && x < Width) {
+        if (y >= LastY && x < Width) {
             n = std::min(ticks, 16 - p);
             advance_slot<true>(x, y, p, p + n);
             if (p + n == 16) frame->rows[511 - y].store(x >> 4, b);
@@ -494,12 +497,12 @@ void PK11Display::draw_until(unsigned row, unsigned end)
             if (x + n > 1022) {
                 b.pixels.decode(x, y, x + n, b.mode, b.vrf, b.gate, colors, line);
                 tail_pixels = false;
-                if (y == 200 || y > 212) leading_count = x + n - 1022;
+                if (y == 200 || y > LastY) leading_count = x + n - 1022;
             }
         }
         b.time += n;
         x += n;
-        if (x == Width && y >= 212) {
+        if (x == Width && y >= LastY) {
             // A partial row restored from a snapshot has no full input
             // record. Seal that single row eagerly, using the saved prefix.
             if (frame->rows[511 - y].from) {
@@ -529,8 +532,9 @@ void PK11Display::draw_until(unsigned row, unsigned end)
                 frame->prefix.clear();
                 std::copy_n(colors, 1024, frame->palette);
                 begin_line(511, 0);
-            } else if (y > 212) begin_line(y - 1, 0);
-            else if (y == 212) {
+            } else if (y > LastY) begin_line(y - 1, 0);
+            else if (y == LastY && b.time >= Frame) {
+                // Do not present the isolated power-on row as a full frame.
                 frame->number = b.time / Frame;
                 {
                     compat_lock_guard guard(exchange);
@@ -728,7 +732,10 @@ bool PK11Display::get_field(const std::string &field, unsigned from, unsigned to
 {
     auto &v = out.values;
     if (field == "precise_active") v.push_back(im->dm->precise_clock());
-    else if (field == "frame") v.push_back(unsigned(b.time / Frame));
+    else if (field == "frame") {
+        // The first VSYNC at T=1024 precedes the first complete field.
+        v.push_back(b.time < 1024 ? 0 : unsigned((b.time - 1024) / Frame));
+    }
     else if (field == "frame_clocks") v.push_back(frame_clocks());
     else if (field == "time" || field == "last" || field == "dma" || field == "cas") {
         const uint64_t value = field == "time" ? b.time : field == "last" ? b.last :
@@ -806,6 +813,7 @@ void PK11Display::save_state(StateWriter &w)
     w.blob("high", "display/high.bin", b.high, 1024);
     w.blob("low", "display/low.bin", b.low, 1024);
     w.blob("line", "display/line.rgba", reinterpret_cast<const uint8_t*>(line), sizeof(line));
+    w.n("image_height", Height);
     w.blob("image", "display/image.rgba", reinterpret_cast<const uint8_t*>(image.data()), image.size() * 4);
 }
 
@@ -820,13 +828,22 @@ emulator::Result PK11Display::load_state(const StateReader &r)
     r.u("descriptor", b.descriptor); r.u("pair", b.pair); r.u("vrf", b.vrf);
     r.u("d14", b.d14); r.u("mode", b.mode); r.u("count", b.count);
     r.u("gate", b.gate); r.u("shift", b.pixels.shift); r.u("index", b.pixels.index);
-    if (b.sp > 3 || b.mpc > Mask || b.r > Mask || *std::max_element(b.stack, b.stack + 4) > Mask ||
+    // Earlier snapshots ended at Y=212. Do not reread guest RAM to
+    // reconstruct pixels that the old display never captured.
+    unsigned height = 300;
+    r.u("image_height", height);
+    if ((height != 300 && height != Height) ||
+        b.sp > 3 || b.mpc > Mask || b.r > Mask || *std::max_element(b.stack, b.stack + 4) > Mask ||
         ((b.tap | b.tas | b.tao) & ~0x3ffffcu) || b.d14 > 127 || b.mode > 127 ||
         b.count > 31 || b.gate > 1 || b.pixels.shift > 15 || b.pixels.index > 1023 || b.last > b.time ||
         !r.blob_into("high", b.high, 1024) || !r.blob_into("low", b.low, 1024) ||
         !r.blob_into("line", reinterpret_cast<uint8_t*>(line), sizeof(line)) ||
-        !r.blob_into("image", reinterpret_cast<uint8_t*>(image.data()), image.size() * 4))
+        !r.blob_into("image", reinterpret_cast<uint8_t*>(image.data()), Width * height * 4))
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "pk11-display: invalid beam or surface state");
+    if (height < Height) {
+        std::fill(image.begin() + Width * height, image.end(), rgba(0, 0));
+        if (raster_y(b.time) == LastY) std::fill_n(line, Width, rgba(0, 0));
+    }
     return emulator::Result::ok();
 }
 
@@ -843,9 +860,9 @@ void PK11Display::state_restored()
     std::fill_n(dirty, Height, false);
     for (unsigned i = 0; i < 1024; ++i) colors[i] = rgba(b.high[i], b.low[i]);
     const unsigned y = raster_y(b.time), x = b.time & 1023;
-    published = y >= 212 ? 511 - y + (x >= Width) : 0;
+    published = y >= LastY ? 511 - y + (x >= Width) : 0;
     frame->prefix.assign(image.begin(), image.begin() + published * Width);
-    if (y >= 212) {
+    if (y >= LastY) {
         frame->prefix.reserve((published + (x < Width && x > 0)) * Width);
         std::copy_n(colors, 1024, frame->palette);
         if (x < Width) begin_line(y, x);

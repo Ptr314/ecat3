@@ -9,7 +9,7 @@ from firmware import FILES, ROOT, SCRIPTS, output
 from struct import pack_into
 from zlib import crc32
 
-from check_video import Beam, FIELD, equal, put, rgba
+from check_video import Beam, FIELD, HEIGHT, equal, put, rgba
 from video_reference import dac_line
 
 
@@ -17,7 +17,7 @@ def memory():
     ram = bytearray(65536)
     put(ram, 4, 0x1000)
     put(ram, 8, 0x2000)
-    for row in range(300):
+    for row in range(HEIGHT):
         put(ram, 0x2000+4*row, 0x3000)
         put(ram, 0x2800+4*row, 0x3100)
     put(ram, 0x3000, 0x4000, 0x1b40)
@@ -36,7 +36,8 @@ def run(writes, reference=None, ram=None):
     first = None
     for frame in range(2):
         pixels = bytearray()
-        for line in range(312):
+        # The first Y211 is a partial field. Later fields start at Y210.
+        for line in range(0 if frame == 0 else 1, 313):
             end = b.t + 1024
             samples = []
             # A write at T follows the video edge of T, including p11.
@@ -61,7 +62,7 @@ def run(writes, reference=None, ram=None):
                     source = next(pair for pair in reversed(b.fetches) if pair[0] <= t)
                     first = t, *source, output[x][0], int.from_bytes(row[4*x:4*x+4], 'little')
             pixels.extend(row)
-        equal(len(b.fetches), (frame+1)*18463, 'pairs', b.t)
+        equal(len(b.fetches), 59+(frame+1)*18463, 'pairs', b.t)
         frames.append(pixels)
     return frames, first, dict(b.fetches)
 

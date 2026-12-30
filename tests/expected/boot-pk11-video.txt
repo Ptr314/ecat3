@@ -1,4 +1,4 @@
-[display.frame_crc] $693399ED
+[display.frame_crc] $54AEE612
 [mapper.value] &000013: &000144
 [cpu.registers] R0=000000 R1=020000 R2=000144 R3=120000 R4=100000 R5=062270 SP=001404 PC=002046 PSW=000000
 [cpu.registers] R0=000000 R1=020000 R2=000000 R3=120000 R4=100000 R5=063110 SP=001404 PC=002060 PSW=000004
@@ -9,7 +9,7 @@
 [display.tas] &00000400000
 [display.tap] &00000500000
 [display.line_crc] $9D003EFF $9D003EFF $6FD28EF6
-[display.frame_crc] $2B3D0D58
+[display.frame_crc] $A4FBC3CD
 [mmu.value16] &013000: &000017 &040007
 [mmu.value16] &012700: &023740
 [mmu.value16] &013000: &000046 &000006

@@ -13,7 +13,7 @@ class PK11MMU;
 // sequencer. Every read uses the physical module wiring, never HR/UR.
 class PK11Display : public RasterDisplay
 {
-    enum { Width = 832, Height = 300, Frame = 312 * 1024, Mask = 0xfffff };
+    enum { Width = 832, LastY = 211, Height = 512 - LastY, Frame = 312 * 1024, Mask = 0xfffff };
     PK11MMU *mmu = nullptr;
     bool started = false;
     bool select_instruction_clock() override { return !im->dm->precise_clock(); }

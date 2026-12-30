@@ -13,14 +13,14 @@ COMMAND rom.set16(0,001000,000600)
 COMMAND rom.set16(001000,000777)
 COMMAND power.set(0,1)
 COMMAND power.set(0,0)
-# BR . takes 32T. Each 9984th step crosses the frame by 2T.
+# BR . takes 32T. The first complete field ends after 10016 steps, then every 9984.
 COMMAND cpu.tstep(_100)
 LOG display.time
 LOG display.clut_crc
 COMMAND display.precise(1)
 LOG display.precise
 LOG display.precise_active
-COMMAND cpu.tstep(_9883)
+COMMAND cpu.tstep(_9915)
 LOG display.time
 LOG display.precise_active
 COMMAND cpu.tstep(1)

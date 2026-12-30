@@ -14,7 +14,7 @@ from zlib import crc32
 from PIL import Image
 
 import beam_reference
-from check_video import Beam, FIELD, equal, fixture, patterns, put, rgba
+from check_video import Beam, FIELD, HEIGHT, equal, fixture, patterns, put, rgba
 from video_reference import dac_line
 
 
@@ -119,7 +119,8 @@ COMMAND rom.set16(0,001000,000600)
 COMMAND rom.set16(001000,000777)
 COMMAND power.set(0,1)
 COMMAND power.set(0,0)
-COMMAND display.trace(_18463)
+# Startup Y211 (59 pairs) plus one full field (18463 pairs).
+COMMAND display.trace(_18522)
 COMMAND cpu.go()
 WAITFOR display.frame == 1, _100
 COMMAND cpu.pause()
@@ -130,7 +131,7 @@ LOG display.time
 LOG display.dma
 LOG display.cas
 LOG display.trace
-LOG display.line_crc(0,_299)
+LOG display.line_crc(0,_300)
 LOG display.frame_crc
 SCREEN "visible.png"
 EXIT
@@ -145,7 +146,7 @@ EXIT
         equal(values.pop('precise_active'), [precise], 'display schedule')
         equal(values['frame'], [1], 'WAITFOR')
         with Image.open(d/'visible.png') as im:
-            equal(im.size, (832, 300), 'surface')
+            equal(im.size, (832, HEIGHT), 'surface')
             return values, im.convert('RGBA').tobytes()
 
 
@@ -170,7 +171,7 @@ def test(exe, name, ram):
     beam = Beam(ram, dac=True)
     tail = beam.advance(FIELD)[-2:]
     rows = []
-    for line in range(300):
+    for line in range(HEIGHT):
         start = beam.t
         samples = beam.advance(1024)
         pixels = list(dac_line(beam, tail, samples))
@@ -191,7 +192,7 @@ def test(exe, name, ram):
         lo, hi, address, data, mode, count = trace[6*i:6*i+6]
         equal((lo + (hi << 32), address, data), (t, pa, int.from_bytes(ram[pa:pa+4], 'little')),
               'DMA T, PA, page (D68=%d)' % count, t, mode, pa)
-    print('%s (step + precise): %d pairs, 300 lines, %d RGBA bytes, CRC32 %08x' %
+    print('%s (step + precise): %d pairs, 301 lines, %d RGBA bytes, CRC32 %08x' %
           (name, len(beam.fetches), len(raw), crc32(raw)))
     return {pa for _, pa in beam.fetches}
 
@@ -201,7 +202,7 @@ def timed(exe, precise):
     ram = bytearray(65536)
     src = beam_reference.memory()
     for a, n in [(4, 8), (0x104c, 4), (0x114c, 4), (0x2000, 8),
-                 (0x24ac, 4), (0x3000, 4), (0x4000, 8)]:
+                 (0x24b0, 4), (0x3000, 4), (0x4000, 8)]:
         ram[a:a+n] = src[a:a+n]
     # MOV starts at 12270. In step mode its result is visible throughout
     # the instruction, including the fetch at T=12299. DOUT is at 12310.
@@ -221,7 +222,7 @@ def timed(exe, precise):
                 raise RuntimeError((r.returncode, r.stderr))
             log = next(path.parent.glob('beam-*.log')).read_text(encoding='utf-8-sig')
             with Image.open(path.parent/'visible.png') as im:
-                equal(im.size, (832, 300), 'timed surface')
+                equal(im.size, (832, HEIGHT), 'timed surface')
                 pixels = im.convert('RGBA').tobytes()
         if before is not None:
             equal(log, before, 'step vs breakpoint')

@@ -60,7 +60,7 @@ class Slot(NamedTuple):
 
 
 @lru_cache(None)
-def raster(settle_y_first=True):
+def raster(settle_y_first=False):
     """First line Y=211. Keep D56.19 and D56.12 feedback across lines."""
     network = frame_network()
     for n in range(1024):
@@ -83,7 +83,8 @@ def raster(settle_y_first=True):
         x = low | ((15-pack(q, (17, 15, 16, 14))) << 6)
         inputs = {name: bit(~x, i) for i, name in enumerate(xnets, 4)}
         if not x and settle_y_first:
-            # Settle Y before feeding the new X decode into the blanking latch.
+            # Alternate ordering only. On the V3 board UEIT reaches TAS[300]:
+            # the new X decode enters D56.12 before registered Y settles.
             network.drive(1024+t, {xnets[-1]: 1})
         network.drive(1024+t, inputs)
         v = network.levels

@@ -17,10 +17,10 @@
 [display.x] 274
 [display.y] 204
 [display.pipeline] 1024 1361 0 0 0 0 0 0 0 0
-[display.clut_crc] 3965554465 4126543936
+[display.clut_crc] 3965554465 2538557505
 [display.time] 7442 0
 [display.pipeline] 1024 1361 0 0 0 0 0 0 0 0
-[display.clut_crc] 3965554465 4126543936
+[display.clut_crc] 3965554465 2538557505
 [display.time] 12258 0
 [display.x] 994
 [display.y] 200

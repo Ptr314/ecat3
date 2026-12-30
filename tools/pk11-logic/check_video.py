@@ -13,7 +13,9 @@ from zlib import crc32
 from logic import LogicError
 from video_reference import Beam, Control, Sequencer, raster, length_edge
 
+# T=0 is Y211. The first complete field runs from Y511 through the next Y211.
 FIELD = 12*1024
+HEIGHT = 301
 MASK = 0x3fffff
 
 
@@ -33,7 +35,7 @@ def fixture():
     ram = bytearray(1 << 22)
     put(ram, 4, 0x1000)
     put(ram, 8, 0x2000)
-    for i in range(2, 302):
+    for i in range(2, HEIGHT+2):
         put(ram, 0x2000+4*i, 0x3000)
     put(ram, 0x3000, 0x4000, 0x1b40)
     ram[0x4000:0x4004] = bytes.fromhex("e4 e4 e4 e4")
@@ -93,16 +95,16 @@ def counters():
     equal(len(slots), 19968, "frame")
     for i, s in enumerate(slots):
         t = i*16
-        equal(s.blank, int(s.y <= 211 or s.x >= 832), "/DAC_EN", t)
+        equal(s.blank, int(s.y <= 210 or s.x >= 832), "/DAC_EN", t)
         equal(s.vsync, int(s.y <= 210), "VSYNC", t)
         low = (848 <= s.x < 928 or (207 <= s.y <= 209 and s.x < 768)
                or (208 <= s.y <= 210 and s.x >= 928))
         equal(s.csyn, int(not low), "CSYN", t)
-    # Hazard probe: decode X before the vertical registers finish changing.
-    early = raster(False)
-    equal([s.y for s, old in zip(early, slots) if s.blank != old.blank],
-          [211]*52, "D56.12 propagation order")
-    print("312 x 1024T, DAC [0,832) Y511..212, blank Y211..200, VSYNC Y210..200")
+    # Settling Y first removes just the 52 active slots before VSYNC.
+    late = raster(settle_y_first=True)
+    equal([(s.y, s.x) for s, other in zip(slots, late) if s != other],
+          [(211, x) for x in range(0, 832, 16)], "D56.12 propagation order")
+    print("312 x 1024T, DAC [0,832) Y511..211, blank Y210..200, VSYNC Y210..200")
     print("CSYN low [848,928); Y210 [848,1024); Y209/208 [0,768)+[848,1024); "
           "Y207 [0,768)+[848,928)")
 
@@ -192,7 +194,7 @@ def frame(trace, output):
     equal([rgba(c).hex() for c in expected],
           ["000000ff", "ff0000ff", "00ff00ff", "0000ffff"], "RGB")
     raw, logical = bytearray(), bytearray()
-    for line in range(300):
+    for line in range(HEIGHT):
         t = b.t
         samples = b.advance(1024)
         fetches = dict(b.fetches[-64:])
@@ -222,7 +224,7 @@ def frame(trace, output):
           "x=4i+1, CWR1 Y209/207/205/203")
     print("TAS 8 @Y200:971; TAS[0]/TAO/data x=987/1003/1019; LL/HL 988/990, "
           "1004/1006, extra 972/974 on Y200")
-    print("§6.4 832x300 RGBA CRC32 walk=%08x pins=%08x; 0000 1c18 e0e0 0307" %
+    print("§6.4 832x301 RGBA CRC32 walk=%08x pins=%08x; 0000 1c18 e0e0 0307" %
           (crc32(logical), crc32(raw)))
 
 
@@ -231,7 +233,7 @@ def patterns():
     for i in range(2048):
         ram[0x1000+i] = (i*73 + i//256*37 + 19) & 255
     # All first three rows and the proposed last rows are distinguishable.
-    for line in range(302):
+    for line in range(HEIGHT+2):
         table = 0x3000+4*line
         put(ram, 0x2000+4*line, table)
         a = 0x10000+256*line
@@ -246,7 +248,7 @@ def modes():
     ram = patterns()
     b = Beam(ram, direct=0xabcde)
     check_palette(b, b.advance(FIELD))
-    for line in range(300):
+    for line in range(HEIGHT):
         t = b.t
         samples = b.advance(1024)
         fetches = dict(b.fetches[-64:])
@@ -270,10 +272,10 @@ def modes():
             equal(s.color, color(ram, i), "Hc:Lc", t+x, s.mode, base)
         alternative = next(walk(ram, line))
         equal(alternative[:3], (row+8, table+8, base+512), "walk +2", t-37)
-        if line in (0, 1, 2, 299):
+        if line in (0, 1, 2, 299, 300):
             print("line %d: CAS %06x -> %06x -> %06x; §6.1 +2 %06x -> %06x -> %06x" %
                   ((line, row, table, base) + alternative[:3]))
-    print("300 rows; 128 modes including 8 prohibited VM1/VD3 probes; 1024 CLUT pairs")
+    print("301 rows; 128 modes including 8 prohibited VM1/VD3 probes; 1024 CLUT pairs")
 
 
 def joins():
@@ -395,7 +397,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--trace", type=Path, help="§6.4 CAS events in JSONL")
     parser.add_argument("--full", action="store_true", help="include all edges in --trace")
-    parser.add_argument("--frame", type=Path, help="prefix for two raw 832x300 RGBA files")
+    parser.add_argument("--frame", type=Path, help="prefix for two raw 832x301 RGBA files")
     args = parser.parse_args()
     counters()
     registers()

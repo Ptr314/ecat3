@@ -2,7 +2,7 @@
 
 [Русский](souz-neon.md) | [Български](souz-neon.bg.md)
 
-The PK-11/16 has an 8 MHz N1806VM2 processor, 16 KiB of ROM, an 832 × 300
+The PK-11/16 has an 8 MHz N1806VM2 processor, 16 KiB of ROM, an 832 × 301
 colour display, three-channel sound and an MS7007 keyboard.
 
 ## First boot
@@ -18,7 +18,7 @@ in Latin mode to type `@`.
 
 In eCat3 a short turquoise bar appears above the VT-100 window on the right.
 It occupies part of the two extra rows that the emulator displays at the
-top of the frame. The bottom two rows of the desktop fall outside the visible area.
+top of the frame. The first 299 of the 300 desktop rows are visible.
 
 Both drives are empty in the [1024 KiB](../../deploy/computers/souz-neon/pk11-16.en.md)
 and [2048 KiB](../../deploy/computers/souz-neon/pk11-16-2048.en.md) debug

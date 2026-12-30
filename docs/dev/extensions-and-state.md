@@ -58,6 +58,11 @@ a pending schedule change goes into the snapshot. The divider phase, counter
 state and speaker accumulator still belong to the machine. In either mode the saved
 pair is authoritative from p11 through the two VRF loads, even if RAM has changed.
 
+Display snapshots without `image_height` contain exactly 300 rows. Restore
+those pixels unchanged and fill row 300 with opaque black until the beam
+reaches it. If the old snapshot stops on Y=211, clear the missing line's
+prefix too. The saved VRF and DMA state still determine the following pixels.
+
 The unit of execution is one VM2 instruction, including any interrupt
 acknowledge it performs. A script can stop on either side of it. Peripheral
 events may span many instructions. The [resume test](../../tests/README.md#state-pk11)
@@ -80,7 +85,7 @@ from registers during load and values depending on other devices in
 | cpu, observations | Bus reads/writes, IAKO count/timeouts, timeouts and last address/PC, IRQ2 edges, ACLO asserts/releases, trap count/vector/PC | Older snapshots may lack counters or contain only their low word |
 | dram, rr1, d35, ram, rom | Bus response phases, RAM data, ROM file from resolved configuration | Bind the buffers once. A forced debugger patch to a ROM does not change the bundled file |
 | mapper, regs, mmu | First range and absent device value, HR/UR, EF, raw HALT, virtual cycle, last transfer, read/write/register/denial counts, capture count and last capture | Rebind RAM, rebuild translations, invalidate pages, refresh signals. No outstanding half of a CPU bus cycle at this boundary |
-| display | `time,last,dma,cas,r,mpc,sp,stack,tap,tas,tao,descriptor,pair,vrf,d14,mode,count,gate,shift,index`, both 1024-byte CLUT planes, unfinished RGBA line and RGBA image | Keep the `GenericDisplay` snapshot format. In `state_restored()` derive the `RasterDisplay` counters from `time` alone, rebuild colours and repaint from saved pixels. Renderer resources and DMA tracing start fresh |
+| display | `time,last,dma,cas,r,mpc,sp,stack,tap,tas,tao,descriptor,pair,vrf,d14,mode,count,gate,shift,index`, both 1024-byte CLUT planes, unfinished RGBA line, `image_height` and RGBA image (832 × 301) | Keep the `GenericDisplay` snapshot format. In `state_restored()` derive the `RasterDisplay` counters from `time` alone, rebuild colours and repaint from saved pixels. Renderer resources and DMA tracing start fresh |
 | pic | ICW, OCW, IMR, IRR, ISR, ICW position, initialized, read selection, Poll latch, result and read count | IRQ levels are in the lines. No acknowledge or EOI on restore |
 | ppi | Ports A/B/C and control word, D27 data on `pd`, printer control, sample and XP7 strobes on lines | Compute contacts and PA from the latched output and actual pins. A direct read of PC skips the sample pulse |
 | pitclk, snd, snl | Divider phase, per-channel clock remainders when enabled, modes, BCD, orders, read indexes, write-high flags, low bytes, initial/current/latched counts, latched, loaded, counting, strobe, rises, restart, gates, last gate sample, pending triggers | Re-read current gates and next output from lines. Old files use the shared byte index if write-high is absent |

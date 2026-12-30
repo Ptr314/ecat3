@@ -87,7 +87,7 @@ latch : register {
         reference = work / "image.rgba"
         with zipfile.ZipFile(fixture) as bundle:
             pixels = bundle.read("media/displayimage.rgba")
-        if len(pixels) != 832 * 300 * 4:
+        if len(pixels) != 832 * 301 * 4:
             raise RuntimeError("Invalid PK-11 snapshot image")
         reference.write_bytes(pixels)
         args.append(reference)
