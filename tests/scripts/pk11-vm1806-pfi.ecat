@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: PFITST interrupt and self-modification probes for N1806VM2.
+# @timeout 15
+MACHINE "../tests/files/pk11-vm1806-pfi.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# Enable PC3 and PIC IR6. Enter USER at 4000 with SP=10000.
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(170,001500,000600)
+COMMAND rom.set16(274,001600,000600)
+COMMAND rom.set16(001000,012706,010000,012737,212,161036,012737,015,161034)
+COMMAND rom.set16(001020,012737,022,161000,005037,161002,012737,277,161002)
+COMMAND rom.set16(001040,012700,004000,032,005000,034,010)
+# HALT: Poll, EOI, lower PC3, STEP. Unanswered IAKO: raise PC3,
+# load CPC/CPSW from USER vector 100 via MFUS, STEP to INC R4 / RTI.
+COMMAND rom.set16(001500,012737,014,161000,013705,161000,012737,040,161000,012737,005,161034,016)
+COMMAND rom.set16(001600,012737,015,161034,012705,100,021,032,021,034,005000,016)
+COMMAND ram.set16(100,003000,340)
+COMMAND ram.set16(003000,005204,2)
+COMMAND ram.set16(004000,240,010213,012700,005201,777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_11)
+LOG cpu.vm1806
+# Write the literal. An interrupt after MOV pushes 4004, RTI resumes there.
+COMMAND cpu.setreg(R2,005201)
+COMMAND cpu.setreg(R3,004006)
+COMMAND signal.set(0,1)
+COMMAND cpu.tstep(2)
+LOG cpu.cpc
+LOG cpu.pc
+COMMAND signal.set(0,0)
+COMMAND cpu.tstep(5)
+LOG mmu.virq_req
+LOG cpu.pc
+COMMAND cpu.tstep(2)
+LOG cpu.pc
+LOG cpu.iako_timeouts
+LOG ram.value16(007774,007777)
+COMMAND cpu.tstep(_11)
+LOG cpu.registers
+LOG mmu.virq_req
+
+# HALT just after the write, with P set. Skip the damaged opcode.
+COMMAND cpu.setreg(PSW,340)
+COMMAND cpu.setreg(R0,0)
+COMMAND cpu.setreg(R2,012700)
+COMMAND cpu.setreg(R3,004004)
+COMMAND cpu.setreg(PC,004000)
+COMMAND cpu.tstep(2)
+COMMAND signal.set(0,1)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.cpc
+COMMAND signal.set(0,0)
+COMMAND cpu.tstep(6)
+LOG cpu.registers
+# Release PC3 before the next trial.
+COMMAND ram.set16(004100,012737,015,161034,240)
+COMMAND cpu.setreg(PC,004100)
+COMMAND cpu.tstep(2)
+LOG mmu.virq_req
+
+# Without STEP, the preceding write to PC3 raises VIRQ after its poll.
+# Do not extend the observed stop to this unmeasured case.
+COMMAND ram.set16(003774,012737,005,161034)
+COMMAND cpu.setreg(PSW,0)
+COMMAND cpu.setreg(PC,003774)
+COMMAND cpu.tstep(2)
+LOG cpu.bus_poll
+LOG cpu.pc
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.iako_timeouts
+COMMAND cpu.tstep(_11)
+LOG cpu.registers
+COMMAND ram.set16(004000,240,010213)
+
+# Repeat the first trial, now overwriting the opcode itself.
+COMMAND cpu.setreg(PSW,0)
+COMMAND cpu.setreg(PC,003776)
+COMMAND ram.set16(003776,240)
+COMMAND ram.set16(004004,005300)
+COMMAND cpu.tstep(1)
+COMMAND signal.set(0,1)
+COMMAND cpu.tstep(2)
+COMMAND signal.set(0,0)
+COMMAND cpu.tstep(5)
+LOG cpu.registers
+LOG mmu.virq_req
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(1)
+LOG mmu.din
+LOG mmu.dout
+LOG ram.value16(004004)
+LOG cpu.registers
+LOG cpu.bus_accesses
+# No response to HALT, but SQW keeps ticking. Inspect via the debugger.
+COMMAND signal.set(0,1)
+LOG mmu.halt_req
+COMMAND rtc.set(12,140,016)
+COMMAND rtc.set(12,052)
+LOG rtc.sqw_edges
+COMMAND cpu.tstep(_16000)
+LOG rtc.sqw_edges
+LOG cpu.registers
+LOG cpu.history(2)
+LOG cpu.bus_accesses
+LOG cpu.iako_timeouts
+LOG cpu.timeouts
+# Only DCLO restarts the core.
+COMMAND signal.set(0,0)
+COMMAND rom.set16(0,002000,000600)
+COMMAND rom.set16(002000,012700,012345,000777)
+COMMAND power.set(0,1)
+COMMAND cpu.tstep(1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.halt_mode
+EXIT

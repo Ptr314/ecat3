@@ -43,6 +43,14 @@ public:
     void on_fis_entry() override;
     bool trace_jsr_link() const override;
     bool accept_reset();
+    bool poll_deferred() const { return m_no_poll; }
+    bool stepped_virq() const {
+        // Only VIRQ won the write's poll. HALT, EVNT, IRQ3 and ACLO
+        // all take precedence, and P masks VIRQ.
+        return (m_bus_poll & 15) == 4 && !(context.PSW & PDP11::F_MASK) &&
+               !is_aclo && !context.halt_mode && !m_step_pending;
+    }
+    void refetch_halt();
     // The VM2 keeps PSW bit 8 separately, even on boards without SEL.
     uint16_t debug_psw() const {
         if (!has_console) return context.PSW;

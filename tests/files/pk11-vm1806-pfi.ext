@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+// Part of the eCat3 project: https://github.com/Ptr314/ecat3
+// Description: PFITST interrupt and self-modification probes for N1806VM2.
+@extends ../../tests/files/pk11-vm1806.ext
+@version PFITST
+pic:~ir[6] = signal.value[0]
+signal : port {
+    size = 1
+    default = 0
+}

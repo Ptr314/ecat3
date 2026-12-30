@@ -722,12 +722,22 @@ void k1801vm1::live_repeat_fetch()
     live_retire(f.address);
 }
 
+// N1806: HALT arriving after the write's priority test can still
+// interrupt the retry. PC1 has advanced past the invalid word by then.
+void K1801VM1Core::refetch_halt()
+{
+    if (!halt_pin || context.halt_mode || !vm2_sel() || is_aclo || m_no_poll || m_step_pending) return;
+    m_bus_poll |= 16 | 8;
+    context.R[PDP11::REG_PC] += 2;
+}
+
 // Resolve a late write collision before advancing PC or logging an opcode.
 void k1801vm1::live_refetch()
 {
     if (core->sampled_request()) return;
     auto &b = *m_timing;
     if (core->vm1806) {
+        if (m_opcode.valid && !m_opcode.timeout) core->refetch_halt();
         // N1806 rereads the overwritten word first. Use the ordinary
         // stream refill so A+2 reaches a device only once, after decode.
         m_opcode.valid = false;

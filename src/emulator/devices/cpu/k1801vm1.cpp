@@ -1073,6 +1073,7 @@ unsigned int k1801vm1::execute()
     if (m_timing_vm2) m_halt_before = core->get_context()->halt_mode;
     const bool vm1_timed = m_timing && !m_timing_vm2;
     const bool waiting = vm1_timed && core->get_context()->halted;
+    bool stepped = false;
     if (m_bus_sync) {
         // Start each instruction with an empty bus plan and stream.
         // A constant template avoids building a temporary on every step.
@@ -1080,6 +1081,9 @@ unsigned int k1801vm1::execute()
         live = empty;
         live.origin = m_timing->m_now;
         if (m_timing->m_flags2 & Vm1BusTiming::F2_REFETCH) live_refetch();
+        // STEP suppresses the poll before one instruction. An overlapping
+        // RESET also suppresses it, but has its own pending INIT release.
+        stepped = core->vm1806 && core->poll_deferred() && !m_reset_fall;
     }
     unsigned int cycles = core->execute();
     if (vm1_timed) {
@@ -1108,9 +1112,17 @@ unsigned int k1801vm1::execute()
     if (m_bus_sync) {
         cycles = finish_live(cycles);
         if (i_irq2.linked) live_clock_to(cycles);
+        auto *ctx = core->get_context();
+        if (stepped && live.plan.refetch && m_opcode.valid && !m_opcode.timeout &&
+            core->stepped_virq()) {
+            // N1806 PFITST: DOUT completed, but no frame or IAKO follows.
+            // The normal stopped state still clocks the board until DCLO.
+            ctx->stop = true;
+            m_opcode.valid = false;
+            m_timing->drop_refetch();
+        }
         // PC1 advances on the opcode fetch. The console freezes these
         // copies on HALT entry, before fetching the monitor's first word.
-        auto *ctx = core->get_context();
         if (!ctx->halt_mode) {
             ctx->console_pc = m_opcode.valid && m_opcode.pc2.words ? m_opcode.pc2.target
                 : (uint16_t)(core->get_pc() + (m_opcode.valid && !m_opcode.timeout && !m_opcode.hold_cpc ? 2 : 0));
