@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 sequential word as literal, displacement or (PC) data after ASH.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012706,010000,012700,001000,000032,005000,000034,000010)
+COMMAND ram.set16(001000,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_6)
+COMMAND cpu.setreg(R2,1)
+# ASH R2,PC. MOV #n,R3 uses the old literal and continues at 2404.
+COMMAND ram.set16(001200,072702,012703,000006,000777)
+COMMAND ram.set16(002404,005201,000777,000111,000222)
+COMMAND cpu.setreg(PC,1200)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+# MOV 6(PC),R3 uses the old displacement but the new base.
+COMMAND ram.set16(001202,016703)
+COMMAND cpu.setreg(PC,1200)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+# MOV (PC),R3 reads the INC as data. INC runs exactly once.
+COMMAND ram.set16(001202,011703,005204)
+COMMAND cpu.setreg(PC,1200)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG mmu.din
+# With a zero count and no PC dependency both INCs execute twice.
+COMMAND cpu.setreg(R2,0)
+COMMAND ram.set16(001202,005204,005205)
+COMMAND cpu.setreg(PC,1200)
+COMMAND cpu.tstep(5)
+LOG cpu.registers
+# With a PC dependency there is no repetition even for count zero.
+COMMAND ram.set16(001202,010703)
+COMMAND cpu.setreg(PC,1200)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+# A debugger PC write flushes the pending continuation.
+COMMAND cpu.setreg(R2,1)
+COMMAND ram.set16(001202,005204)
+COMMAND cpu.setreg(PC,1200)
+COMMAND cpu.tstep(1)
+COMMAND cpu.setreg(PC,1202)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# Ordinary result register. ASH PC,PC refills from 4010 instead.
+COMMAND ram.set16(001000,072202,005201,000777)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+COMMAND ram.set16(001000,072707)
+COMMAND ram.set16(004010,005205,000777)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# RTL prediction for indexed ASH 2(R3),PC. Unlike vm2, refill
+# at 2010, without executing the MOV at 1004.
+COMMAND ram.set16(001000,072763,2,012705,000123)
+COMMAND ram.set16(002010,005305,000456,000777)
+COMMAND ram.set16(003002,1)
+COMMAND cpu.setreg(R3,3000)
+COMMAND cpu.setreg(PC,1000)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+LOG cpu.timeouts
+EXIT

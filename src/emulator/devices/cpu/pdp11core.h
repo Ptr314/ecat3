@@ -177,6 +177,7 @@ protected:
     void vm2_push_frame();
 
 
+    void advance_pc();
     uint16_t fetch();
     uint16_t read_stream(uint16_t address);
     uint16_t read_word_checked(uint16_t address);
@@ -252,6 +253,15 @@ public:
     // Chip variant within the VM2 family. Restored from the machine
     // configuration, independent of the board's SEL and reset state.
     bool vm1806 = false;
+    bool branch_condition(uint16_t command) const;
+
+    // N1806: PC2 can diverge from the address of the prefetched words.
+    // The bus loads this scratch copy on opcode DIN. Only the fetch
+    // latch survives the instruction, including a stop or a snapshot.
+    struct StreamPC {
+        uint16_t target = 0;
+        uint8_t words = 0;
+    } m_stream_pc;
 
     // Console vector base on the SEL pins (0160000 on UKNC).
     // The high byte supplies the vector base. Without sel_present,

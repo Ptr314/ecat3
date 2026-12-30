@@ -770,6 +770,27 @@ SAVESTATE "cpu.ecats"
                 self.put("computers/test.cfg", base.replace("PROFILE", other))
                 self.assertEqual(log, self.script(step, "cpu.ecats"))
 
+    def test_vm1806_ash_state(self):
+        # Both sequential opcodes survive the shift. MOV PC,R3 sees
+        # the new PC even though the opcode itself comes from 1004.
+        self.config = self.config.replace("timing = vm2", "bus_sync = 1\n    timing = vm1806")
+        for steps in (1, 2):
+            with self.subTest(steps=steps):
+                tail = f"""COMMAND cpu.tstep({3 - steps})
+LOG cpu.registers
+LOG cpu.bus_accesses
+LOG cpu.bus_clocks"""
+                log = self.script(f"""COMMAND ram.set16(001000,072702,005201,010703)
+COMMAND ram.set16(002004,000777)
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep({steps})
+SAVESTATE "ash.ecats"
+""" + tail)
+                self.assertIn("R1=000001 R2=000001 R3=002004", log)
+                self.assertIn("PC=002004", log)
+                self.assertEqual(log, self.script(tail, "ash.ecats"))
+
     def vm2(self, holes=(), no_reply=False):
         # SEL=0 boots in USER with the zeroed vector. For a HALT start
         # the caller writes a new vector and pulses DCLO via ctrl.

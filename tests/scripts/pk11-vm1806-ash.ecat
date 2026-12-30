@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 ASH writeback versus a dependent instruction in BREG.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012706,010000,012700,001000,000032,005000,000034,000010)
+COMMAND ram.set16(001000,000777)
+COMMAND ram.set16(20,003000,000200)
+COMMAND ram.set16(34,003002,000200)
+COMMAND ram.set16(003000,000777,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_6)
+LOG cpu.vm1806
+COMMAND cpu.setreg(R2,1)
+# ASH R2,PC / MOV PC,R3 / INC R1 / IOT. MOV cancels the shift.
+COMMAND ram.set16(001100,072702,010703,005201,000004,000240)
+COMMAND ram.set16(002204,000004,000004,000004)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.cpc
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG ram.value16(7774,7777)
+# INC before MOV. The two opcodes are still at 1102 and 1104.
+# The second one sees PC=2204, where the next IOT is fetched.
+COMMAND ram.set16(001102,005201,010703)
+COMMAND cpu.setreg(PC,1100)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.cpc
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG mmu.din
+COMMAND cpu.tstep(1)
+LOG ram.value16(7770,7773)
+# TST PC, CMP PC,R3 and ADD PC,R3 must all retain the old stream.
+COMMAND ram.set16(001102,005707,005201)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+COMMAND ram.set16(001102,020703)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+COMMAND ram.set16(001102,060703)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# Taken BNE uses 1104 as base. BEQ falls through to INC, then 2204.
+COMMAND ram.set16(001102,001002,005201,005301,000777)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(2)
+LOG cpu.pc
+COMMAND ram.set16(001102,001402)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+# With a 16-bit shift the new Z is set and BEQ is taken.
+COMMAND cpu.setreg(R2,_16)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# IOT and TRAP stack the old PC, with distinct vectors.
+COMMAND cpu.setreg(R2,1)
+COMMAND ram.set16(001102,000004)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(2)
+LOG cpu.trap_vector
+LOG ram.value16(7764,7767)
+COMMAND ram.set16(001102,104411)
+COMMAND cpu.setreg(PC,1100)
+COMMAND cpu.tstep(2)
+LOG cpu.trap_vector
+LOG ram.value16(7760,7763)
+LOG cpu.timeouts
+EXIT

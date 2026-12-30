@@ -362,6 +362,10 @@ void k1801vm1::save_state(StateWriter &w)
                 if (m_opcode.valid && m_opcode.hold_cpc) w.b("fetch_hold_cpc", true);
                 w.u("fetch_address", m_opcode.address);
                 w.u("fetch_word", m_opcode.word);
+                if (m_opcode.valid && m_opcode.pc2.words) {
+                    w.u("fetch_pc2", m_opcode.pc2.target);
+                    w.u("fetch_pc2_words", m_opcode.pc2.words);
+                }
                 if (m_opcode.valid && m_opcode.buffered) w.u("fetch_buffered", m_opcode.buffered, 17);
                 if (m_opcode.valid && m_opcode.init_delay) w.u("fetch_init_delay", m_opcode.init_delay);
                 if (m_reset_fall) w.n64("reset_fall", m_reset_fall);
@@ -465,6 +469,14 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
                 r.b("fetch_hold_cpc", m_opcode.hold_cpc);
                 r.u("fetch_address", m_opcode.address);
                 r.u("fetch_word", m_opcode.word);
+                unsigned pc2 = 0, words = 0;
+                const bool has_pc2 = r.u("fetch_pc2", pc2);
+                if (r.u("fetch_pc2_words", words) != has_pc2 ||
+                    (has_pc2 && (!core->vm1806 || !m_opcode.valid || m_opcode.timeout ||
+                                 pc2 > 0xffff || words < 1 || words > 2)))
+                    return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid N1806 PC2 state");
+                m_opcode.pc2.target = (uint16_t)pc2;
+                m_opcode.pc2.words = (uint8_t)words;
                 // Older writers omitted the valid bit but emitted the key
                 // only for a full buffer, even when the second word was 0.
                 if (r.u("fetch_buffered", m_opcode.buffered)) m_opcode.buffered |= 0x10000;
@@ -1093,7 +1105,8 @@ unsigned int k1801vm1::execute()
         // copies on HALT entry, before fetching the monitor's first word.
         auto *ctx = core->get_context();
         if (!ctx->halt_mode) {
-            ctx->console_pc = (uint16_t)(core->get_pc() + (m_opcode.valid && !m_opcode.timeout && !m_opcode.hold_cpc ? 2 : 0));
+            ctx->console_pc = m_opcode.valid && m_opcode.pc2.words ? m_opcode.pc2.target
+                : (uint16_t)(core->get_pc() + (m_opcode.valid && !m_opcode.timeout && !m_opcode.hold_cpc ? 2 : 0));
             ctx->console_psw = ctx->PSW & 0377;
         }
     }

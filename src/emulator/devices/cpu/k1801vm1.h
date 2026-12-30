@@ -134,9 +134,10 @@ private:
     bool m_bus_sync = false;
     bool m_evnt_armed = true;
     struct Fetch {
+        unsigned address = 0, word = 0, buffered = 0; // bit 16 marks a second ready word
+        pdp11core::StreamPC pc2; // redirect after one or two sequential words
         bool hold_cpc = false;
         uint8_t early_poll = 0; // next decode overlaps DOUT
-        unsigned address = 0, word = 0, buffered = 0; // bit 16 marks a second ready word
         bool valid = false, halt = false, timeout = false, abort_sel = false;
         uint8_t init_delay = 0; // CLC from delayed (PC) reread release to pending INIT
     } m_opcode;
@@ -146,6 +147,7 @@ private:
     struct Live {
         Vm1BusTiming::Vm2Plan plan;
         Fetch stream[4];
+        bool split_pc = false; // the first sequential word after a PC write
         unsigned count = 0, next = 0, pc = 0, clocked = 0;
         unsigned buffered = 0, evnt = 0;
         unsigned sel_ready = 0;

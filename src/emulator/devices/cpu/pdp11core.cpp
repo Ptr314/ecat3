@@ -277,13 +277,24 @@ void pdp11core::write_word_checked(uint16_t address, uint16_t value)
     write_word(address, value);
 }
 
+// Count words consumed by the decoder, not bus cycles. An immediate
+// operand advances PC even if its value is never read (MOV destination).
+void pdp11core::advance_pc()
+{
+    if (m_stream_pc.words && --m_stream_pc.words == 0) {
+        context.R[PDP11::REG_PC] = m_stream_pc.target;
+        return;
+    }
+    context.R[PDP11::REG_PC] += 2;
+}
+
 uint16_t pdp11core::fetch()
 {
     const bool was = m_abort;
     uint16_t value = read_stream(context.R[PDP11::REG_PC]);
     // If this fetch faults on the ВМ3, leave PC pointing at the unread
     // word so the trap pushes that address onto the stack.
-    if (!(vm3 && m_abort && !was)) context.R[PDP11::REG_PC] += 2;
+    if (!(vm3 && m_abort && !was)) advance_pc();
     return value;
 }
 
@@ -346,7 +357,8 @@ pdp11operand pdp11core::decode_operand(unsigned int spec, bool is_byte, unsigned
         break;
     case 2:                                     // (Rn)+ and #immediate
         op.addr = context.R[reg];
-        context.R[reg] += (reg == PDP11::REG_PC)? 2 : step;
+        if (reg == PDP11::REG_PC) advance_pc();
+        else context.R[reg] += step;
         if (vm3 && reg != PDP11::REG_PC && m_inc_count < 4) {
             m_inc_reg[m_inc_count] = (uint8_t)reg;
             m_inc_step[m_inc_count++] = (uint8_t)step;
@@ -354,7 +366,8 @@ pdp11operand pdp11core::decode_operand(unsigned int spec, bool is_byte, unsigned
         break;
     case 3:                                     // @(Rn)+ and @#absolute
         op.addr = (reg == PDP11::REG_PC) ? read_stream(context.R[reg]) : read_word_checked(context.R[reg]);
-        context.R[reg] += 2;
+        if (reg == PDP11::REG_PC) advance_pc();
+        else context.R[reg] += 2;
         if (vm3 && reg != PDP11::REG_PC && m_inc_count < 4) {
             m_inc_reg[m_inc_count] = (uint8_t)reg;
             m_inc_step[m_inc_count++] = 2;
@@ -1219,41 +1232,36 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
 
 //----------------------- Everything else -------------------------------//
 
+// Shared by execution and the N1806 test for a taken branch in BREG.
+bool pdp11core::branch_condition(uint16_t command) const
+{
+    const bool n = get_flag(PDP11::F_N), z = get_flag(PDP11::F_Z);
+    const bool v = get_flag(PDP11::F_V), c = get_flag(PDP11::F_C);
+    switch (command & 0177400) {
+    case 0000400: return true;                          // BR
+    case 0001000: return !z;                            // BNE
+    case 0001400: return z;                             // BEQ
+    case 0002000: return n == v;                        // BGE
+    case 0002400: return n != v;                        // BLT
+    case 0003000: return !z && (n == v);                // BGT
+    case 0003400: return z || (n != v);                 // BLE
+    case 0100000: return !n;                            // BPL
+    case 0100400: return n;                             // BMI
+    case 0101000: return !c && !z;                      // BHI
+    case 0101400: return c || z;                        // BLOS
+    case 0102000: return !v;                            // BVC
+    case 0102400: return v;                             // BVS
+    case 0103000: return !c;                            // BCC / BHIS
+    case 0103400: return c;                             // BCS / BLO
+    default:      return false;
+    }
+}
+
 bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace)
 {
-    // Branches
-    if ((command & 0177400) >= 0000400 && (command & 0177400) <= 0003400) {
-        bool n = get_flag(PDP11::F_N), z = get_flag(PDP11::F_Z);
-        bool v = get_flag(PDP11::F_V);
-        bool cond = false;
-        switch (command & 0177400) {
-        case 0000400: cond = true; break;                       // BR
-        case 0001000: cond = !z; break;                         // BNE
-        case 0001400: cond = z; break;                          // BEQ
-        case 0002000: cond = (n == v); break;                   // BGE
-        case 0002400: cond = (n != v); break;                   // BLT
-        case 0003000: cond = !z && (n == v); break;             // BGT
-        default:      cond = z || (n != v); break;              // BLE
-        }
-        do_branch(command, cond, cycles);
-        return true;
-    }
-
-    if ((command & 0177400) >= 0100000 && (command & 0177400) <= 0103400) {
-        bool n = get_flag(PDP11::F_N), z = get_flag(PDP11::F_Z);
-        bool v = get_flag(PDP11::F_V), c = get_flag(PDP11::F_C);
-        bool cond = false;
-        switch (command & 0177400) {
-        case 0100000: cond = !n; break;                         // BPL
-        case 0100400: cond = n; break;                          // BMI
-        case 0101000: cond = !c && !z; break;                   // BHI
-        case 0101400: cond = c || z; break;                     // BLOS
-        case 0102000: cond = !v; break;                         // BVC
-        case 0102400: cond = v; break;                          // BVS
-        case 0103000: cond = !c; break;                         // BCC / BHIS
-        default:      cond = c; break;                          // BCS / BLO
-        }
-        do_branch(command, cond, cycles);
+    const unsigned branch = command & 0177400;
+    if ((branch >= 0000400 && branch <= 0003400) || (branch >= 0100000 && branch <= 0103400)) {
+        do_branch(command, branch_condition(command), cycles);
         return true;
     }
 

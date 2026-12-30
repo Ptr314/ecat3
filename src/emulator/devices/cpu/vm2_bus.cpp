@@ -326,6 +326,7 @@ void k1801vm1::live_begin(const LiveForm &form)
     live.plan = form.plan;
     live.plan.start(*m_timing, true);
     live.count = 0;
+    live.split_pc = false;
     live.repeat = form.repeat;
     live.next = (live.pc + 2) & 0xffff;
     m_opcode.valid = false;
@@ -499,7 +500,10 @@ void k1801vm1::live_stream(const Fetch &f)
         return;
     }
     slot = f;
-    live.next = (f.address + 2) & 0xffff;
+    // The old stream supplies the extension but PC2 already points
+    // to the new stream. Repeated DINs above consume only one word.
+    live.next = live.split_pc ? core->m_stream_pc.target : (f.address + 2) & 0xffff;
+    live.split_pc = false;
 }
 
 // The unaddressed SEL read for an external request competes with
@@ -595,9 +599,25 @@ void k1801vm1::live_retire(unsigned address)
 
 // With PC as the EIS result register and no PC in the source, the
 // VM2 writes PC and accepts the sequential opcode in the same microstep.
-static bool eis_keeps_sequential(uint16_t w)
+static bool eis_keeps_sequential(uint16_t w, bool vm1806, const Timing::Vm2Plan &p)
 {
+    // An indexed ASH has already spent its first fetch on the displacement.
+    if (vm1806 && (w & 0177000) == 0072000 && p.steps[0].role == Timing::R_STREAM) return false;
     return ((w >> 6) & 7) == 7 && (w & 7) != 7;
+}
+
+// N1806: a PC-register operand, a taken branch or a software trap
+// in BREG uses the old PC and cancels simultaneous writeback. Test
+// the actual fetched word with the flags produced by the shift.
+static bool loses_pc_write(const pdp11core &cpu, uint16_t word)
+{
+    const unsigned f = Timing::form2_of(word, false, false);
+    if (f == Timing::F2_BR_NOT) return cpu.branch_condition(word);
+    if (f == Timing::F2_TRAP) return word != 0; // HALT is not a software trap
+    if (f < Timing::F2_SINGLE) return ((f >> 4) & 15) == 1 || (f & 15) == 1;
+    // CLR through ASL, including byte forms.
+    const unsigned op = word & 0077700;
+    return f < Timing::F2_EIS && (f & 15) == 1 && op >= 0005000 && op <= 0006300;
 }
 
 // Materialize the stream steps that precede the next requested operand.
@@ -619,7 +639,7 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
         // Early EIS reads always use A+2. A late sequential read follows
         // the extension word, even when the ALU has just changed PC.
         const bool sequential_eis = p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR &&
-                                    (!p.i || eis_keeps_sequential(core->m_last_command));
+                                    (!p.i || eis_keeps_sequential(core->m_last_command, core->vm1806, p));
         const unsigned a = role == Timing::R_PREFETCH && p.i + 1 == p.n && !sequential_eis
                          ? core->get_pc() : live.next;
         const unsigned previous_strobe = p.strobe;
@@ -672,6 +692,12 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
                 p.i && p.t - previous_strobe == 9*CLC;
             live_fetch_into<true>(m_opcode, a, Timing::R_PREFETCH);
             m_opcode.hold_cpc = hold;
+            // A+4 is an opcode. A later target fetch replaces the latch
+            // and cancels this continuation just like any other prefetch.
+            if (live.split_pc && !m_opcode.timeout) {
+                m_opcode.pc2 = core->m_stream_pc;
+                live.split_pc = false;
+            }
         } else {
             const Fetch f = live_fetch(a, Timing::R_STREAM);
             if (mm->no_device) return; // live_fault discarded this form
@@ -732,6 +758,7 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
         core->m_bus_poll = 0; // consume the previous decision, including STEP/RTT
         live.decoded = true;
         live.pc = address;
+        core->m_stream_pc.words = 0;
         Fetch op = m_opcode;
         const bool refetch = (b.m_flags2 & Timing::F2_REFETCH) != 0;
         if (refetch) {
@@ -775,6 +802,18 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
             entry.opcode = w;
         }
         live_begin(entry);
+        if (op.pc2.words) {
+            core->m_stream_pc = op.pc2;
+            if (op.pc2.words == 1) {
+                // A+4 reached decode. PC1 and the next DIN use PC2.
+                live.next = op.pc2.target;
+            } else {
+                live.split_pc = true;
+                // (PC) still reads the old PC as data. The overlapping
+                // PC2 write inhibits the usual restart after that DATI.
+                p.pc_src = false;
+            }
+        }
         if (w == 5 && op.init_delay && !m_reset_fall) {
             live.init_edge = op.init_delay * CLC;
             live.init_width = 106 * CLC;
@@ -1009,11 +1048,22 @@ bool k1801vm1::live_tail()
     if (p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR) {
         const unsigned r = (w >> 6) & 7;
         const unsigned group = (w >> 9) & 3;
-        // The bus has already seen the old address. Decode this word
-        // at the new PC, fetching its extensions from the new stream.
+        // The bus has already seen the old address. The KM1801VM2
+        // model executes the prefetched opcode at the result address.
         // An overflowing DIV leaves the result registers unchanged.
-        if (eis_keeps_sequential(w)) {
-            if (m_opcode.valid && !m_opcode.timeout) m_opcode.address = core->get_pc();
+        if (eis_keeps_sequential(w, core->vm1806, p)) {
+            if (m_opcode.valid && !m_opcode.timeout) {
+                if (core->vm1806 && group == 2) {
+                    // N1806 ASH writes PC2 while its previous value
+                    // is already on the way to the bus. Keep actual
+                    // fetch addresses for the debugger and history.
+                    if (!loses_pc_write(*core, m_opcode.word)) {
+                        m_opcode.pc2.target = core->get_pc();
+                        m_opcode.pc2.words = 2;
+                    }
+                    core->get_context()->R[PDP11::REG_PC] = (uint16_t)m_opcode.address;
+                } else m_opcode.address = core->get_pc();
+            }
         } else if (p.steps[0].role == Timing::R_PREFETCH) {
             const bool writes_pc = (r == 7 || (r == 6 && group != 2)) && !(group == 1 && core->m_last_div_v);
             if (writes_pc || (w & 067) == 7) m_opcode.valid = false;
