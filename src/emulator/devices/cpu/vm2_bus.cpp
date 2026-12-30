@@ -72,10 +72,10 @@ bool K1801VM1Core::accept_reset()
 {
     if (m_abort || m_step_pending || (context.PSW & PDP11::F_T)) return false;
     const uint8_t now = (is_irq2 ? 1 : 0) | (is_irq3 ? 2 : 0) | (is_virq ? 4 : 0);
-    const bool masked = (context.PSW & PDP11::F_MASK) != 0;
-    if ((is_aclo && !(masked && context.halt_mode)) ||
-        (vm2_sel() ? (m_bus_poll ? (m_bus_poll & 8) != 0 : halt_pin) && !context.halt_mode : is_halt_req) ||
-        (!masked && (m_bus_poll ? (m_bus_poll & 7) : (now & m_irq_seen)))) return false;
+    const bool halt = m_bus_poll ? (m_bus_poll & 8) != 0 : halt_pin;
+    if ((is_aclo && !((context.PSW & PDP11::F_MASK) && context.halt_mode)) ||
+        (vm2_sel() ? halt && !context.halt_mode : is_halt_req) ||
+        (!device_irq_masked(halt) && (m_bus_poll ? (m_bus_poll & 7) : (now & m_irq_seen)))) return false;
     m_irq_seen = now;
     m_no_poll = true;
     return true;
@@ -673,7 +673,7 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
                 live_advance(live.poll_at);
             // Only a pending target may be replaced. A sequential
             // prefetch in progress when the priority test runs stays.
-            if (core->sampled_request() && (late || p.prefetched ||
+            if (core->sampled_request(vector) && (late || p.prefetched ||
                 p.steps[p.i-1].role == Timing::R_DATA)) {
                 const unsigned gap = (p.sync - p.t)/CLC;
                 if (gap > 4) live.sel_ready = gap - 3;

@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 console copies, USER frames and trace priority at returns.
+# @timeout 15
+MACHINE "../tests/files/pk11-vm1806-pfi.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+# HALT with P clear. WCPS writes nine bits. BR preserves the copy,
+# NOP strobes the flags even if they do not change.
+COMMAND rom.set16(0,001000,000400,004004,000600)
+COMMAND rom.set16(001000,012706,010000,012700,012345,034,000400,024,000240,024)
+COMMAND rom.set16(001022,012700,012345,034,106427,340,000100)
+COMMAND ram.set16(4,003004,000600)
+COMMAND ram.set16(003004,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(5)
+LOG cpu.vm1806
+LOG cpu.registers
+LOG cpu.cpsw
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG cpu.cpsw
+# MTPS freezes the pair after its literal. JMP R0 is illegal even
+# in HALT. Vector 004 and the frozen frame use USER, bit 8 is ignored.
+COMMAND cpu.tstep(3)
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.psw
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.psw
+LOG cpu.trap_vector
+LOG ram.value16(007774,007777)
+# A real timeout in HALT uses ROM 004 without a stack frame.
+COMMAND rom.set16(0,001200,000400)
+COMMAND rom.set16(001200,012706,010000,005737,160002)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.timeouts
+# START sees T immediately. STEP with the same shadows executes INC first.
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012706,010000,012700,002000,032,012700,021,034,010)
+COMMAND ram.set16(002000,005201,000777)
+COMMAND ram.set16(014,003014,340)
+COMMAND ram.set16(003014,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(5)
+COMMAND mmu.trace(_16)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG ram.value16(007774,007777)
+LOG mmu.din
+COMMAND rom.set16(001420,016)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(7)
+LOG cpu.registers
+LOG ram.value16(007774,007777)
+# A pending VIRQ from PC3 waits behind RTT with T and the trace trap.
+# Without T the same request wins immediately and IAKO times out.
+COMMAND rom.set16(0,001600,600)
+COMMAND rom.set16(274,004274,600)
+COMMAND rom.set16(001600,012706,007774,012737,212,161036,012737,005,161034)
+COMMAND rom.set16(001620,012700,002200,032,012700,340,034,010)
+COMMAND ram.set16(002200,6)
+COMMAND ram.set16(007774,002000,021)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_9)
+LOG mmu.virq_req
+LOG cpu.psw
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.iako_timeouts
+LOG ram.value16(007774,007777)
+COMMAND ram.set16(007774,002000,1)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_10)
+LOG cpu.registers
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG cpu.iako_timeouts
+LOG ram.value16(007774,007777)
+# RTI restores a high PC before P and H lock the copies.
+COMMAND rom.set16(0,001000,340)
+COMMAND ram.set16(001000,012706,007774,2)
+COMMAND ram.set16(007774,160000,621)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG ram.value16(007774,007777)
+# A T bit in a USER vector traps before the handler's INC.
+COMMAND rom.set16(0,001000,340)
+COMMAND ram.set16(001000,012706,010000,4)
+COMMAND ram.set16(020,003020,021)
+COMMAND ram.set16(003020,005202)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG ram.value16(007770,007777)
+# Hold HALT via PIC IR6 and VIRQ via PC3. In HALT with P clear
+# the pending VIRQ waits until Poll releases HALT.
+COMMAND rom.set16(0,002200,600)
+COMMAND rom.set16(002200,012706,010000,012737,212,161036,012737,005,161034)
+COMMAND rom.set16(002220,012737,022,161000,005037,161002,012737,277,161002)
+COMMAND rom.set16(002240,106427,1,005202,012737,014,161000,013705,161000,240,240)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(6)
+COMMAND signal.set(0,1)
+COMMAND cpu.tstep(2)
+LOG mmu.halt_req
+LOG mmu.virq_req
+LOG cpu.psw
+LOG cpu.registers
+COMMAND signal.set(0,0)
+COMMAND cpu.tstep(3)
+LOG mmu.halt_req
+LOG cpu.iako_timeouts
+LOG cpu.registers
+LOG cpu.cpc
+LOG cpu.cpsw
+LOG ram.value16(007774,007777)
+EXIT

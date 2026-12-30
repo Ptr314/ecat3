@@ -142,8 +142,10 @@ void pdp11core::reset()
             on_halt_mode(true);
         }
         context.R[PDP11::REG_PC] = read_word(start_address);
-        if (has_console) load_psw_word(read_word(start_address + 2));
-        else context.PSW = read_word(start_address + 2);
+        if (has_console) {
+            load_psw_word(read_word(start_address + 2));
+            if (vm1806 && vm2_sel()) vm2_copy_registers();
+        } else context.PSW = read_word(start_address + 2);
     } else if (vm1_console) {
         // ВМ1 startup (chip description, microcode 01-22). Read the board
         // register at 177716 + 020 * CPU number. Its high byte supplies the
@@ -211,8 +213,12 @@ void pdp11core::set_latches(const saved_latches &s)
 // USER mode. The console map puts the monitor ROM at 140000-157777.
 void pdp11core::load_psw_return(uint16_t value)
 {
+    // PC has already been popped. The following PSW write can lock
+    // the copies, leaving the new PC paired with the previous CPSW.
+    if (vm1806 && vm2_sel()) vm2_copy_registers(false);
     if (vm2_sel() && context.R[PDP11::REG_PC] < 0160000) context.PSW = (uint16_t)(value & 0377);
     else load_psw_word(value);
+    m_flags_written = true;
 }
 
 uint16_t pdp11core::psw_word() const
@@ -311,6 +317,7 @@ uint16_t pdp11core::read_stream(uint16_t address)
 
 void pdp11core::set_flag(uint16_t flag, bool value)
 {
+    m_flags_written = true;
     if (value) context.PSW |= flag; else context.PSW &= ~flag;
 }
 
@@ -472,11 +479,12 @@ uint16_t pdp11core::pop()
 
 // Normal PSW writes also strobe CPC, using the new priority and mode
 // (cpu11 vm2_wb.v, cpsw_stb and pc_wr). Microcode constants do neither.
-void pdp11core::vm2_copy_registers()
+void pdp11core::vm2_copy_registers(bool psw_write)
 {
     if (context.halt_mode && (context.PSW & 0200)) return;
     context.console_pc = context.R[PDP11::REG_PC];
-    context.console_psw = psw_word();
+    // N1806 WCPS survives a PC-only strobe in an unmasked console.
+    if (!vm1806 || !context.halt_mode || psw_write) context.console_psw = psw_word();
 }
 
 void pdp11core::vm2_push_frame()
@@ -505,7 +513,9 @@ void pdp11core::do_trap(uint16_t vector)
     // console map. For example, the ДВК-3 monitor emulates FIS using
     // MFPM to read operands. Test 791403 gives it an unmapped address,
     // and trying to push the fault frame would stop the CPU.
-    if (vm2_sel() && context.halt_mode && vector == PDP11::V_BUS_ERROR) {
+    // On N1806 the vector number alone cannot identify a timeout.
+    // Illegal JMP/JSR and even an answered IAKO can also select 004.
+    if (!vm1806 && vm2_sel() && context.halt_mode && vector == PDP11::V_BUS_ERROR) {
         note_trap(vector, context.R[PDP11::REG_PC]);
         enter_halt_mode(004, false);
         return;
@@ -531,7 +541,8 @@ void pdp11core::do_trap(uint16_t vector)
     const uint16_t psw = read_word_checked(vector + 2);
     if (m_abort && vm2_sel()) { vm2_bus_error(); return; }
     context.R[PDP11::REG_PC] = pc;
-    load_psw_word(psw);
+    // N1806 USER entry writes only the low byte, even for a high PC.
+    load_psw_word(vm1806 && vm2_sel() ? psw & 0377 : psw);
     if (vm2_sel()) vm2_copy_registers();
     context.halted = false;
     m_abort = false;
@@ -545,6 +556,9 @@ void pdp11core::vm2_bus_error()
     if (twice) {
         note_trap(0174, context.R[PDP11::REG_PC]);
         enter_halt_mode(0174, false);
+    } else if (vm1806 && context.halt_mode) {
+        note_trap(PDP11::V_BUS_ERROR, context.R[PDP11::REG_PC]);
+        enter_halt_mode(004, false);
     } else {
         do_trap(PDP11::V_BUS_ERROR);
     }
@@ -736,8 +750,16 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
     const bool halt_ready = m_bus_poll ? (m_bus_poll & 8) != 0 : halt_pin;
     m_irq_seen = now;
 
+    // A vector can itself set T. Recheck before the handler's first
+    // instruction, without recursively entering a vector that sets T again.
+    const bool trace = vm1806 && vm2_sel() && get_flag(PDP11::F_T) && !context.halted;
     // Discard any prefetched opcode before saving the return address.
-    if ((ready || halt_ready || is_aclo) && vm2_sel()) vm2_copy_registers();
+    if ((ready || halt_ready || is_aclo || trace) && vm2_sel()) vm2_copy_registers(false);
+    if (trace) {
+        do_trap(PDP11::V_BPT);
+        cycles += C_TRAP;
+        return true;
+    }
 
     // On the ВМ1 a console exception vector can set PSW bit 10 to mask all
     // external interrupts. The CPU can still take its own exceptions.
@@ -799,7 +821,7 @@ bool pdp11core::check_interrupts(unsigned int & cycles)
     // Clear the matching bit in m_irq_seen on acceptance. The УК-НЦ channels
     // can assert the same line again immediately after acknowledgement.
     // That new request must wait for the next poll too.
-    if ((context.PSW & PDP11::F_MASK) == 0 && !vm1_masked) {
+    if (ready && !device_irq_masked(halt_ready) && !vm1_masked) {
         if (ready & 1)      { is_irq2 = false; m_irq_seen &= (uint8_t)~1; do_trap(PDP11::V_IRQ2); cycles += C_TRAP; return true; }
         else if (ready & 2) { is_irq3 = false; m_irq_seen &= (uint8_t)~2; do_trap(PDP11::V_IRQ3); cycles += C_TRAP; return true; }
         // Taking the request clears it: the line is read as a pulse. A device
@@ -1071,7 +1093,8 @@ bool pdp11core::execute_single(uint16_t command, unsigned int & cycles)
                 uint16_t v = read_operand(op, true);
                 if (m_abort) return true;
                 // An immediate operand advances PC before MTPS can freeze CPC.
-                if (vm2_sel()) vm2_copy_registers();
+                if (vm2_sel()) vm2_copy_registers(false);
+                m_flags_written = true;
                 // The trace bit cannot be set this way
                 // and the console bits 10 and 11 of the ВМ1 stay as they are
                 context.PSW = (uint16_t)((context.PSW & (PDP11::F_T | 06000)) | (v & 0xFF & ~PDP11::F_T));
@@ -1460,6 +1483,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
     if ((command & 0177740) == 0000240) {
         cycles += C_ALU;
         uint16_t flags = (uint16_t)(command & 017);
+        m_flags_written = true;
         if ((command & 020) != 0) context.PSW |= flags;
         else context.PSW &= ~flags;
         return true;
@@ -1515,6 +1539,9 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         // instruction without polling. Neither an interrupt nor a trace
         // trap can intervene between RTT and that instruction.
         if (vm1_console) m_no_poll = true;
+        // N1806 PLI ignores normal requests at RTT only with old or new T.
+        // Keep this distinct from STEP (the PFITST collision).
+        else if (vm1806 && vm2_sel()) m_no_trace = trace || get_flag(PDP11::F_T);
         else if (!has_console) m_no_trace = true;
         return true;
     }
@@ -1552,8 +1579,10 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
             m_step_pending = false;
             if ((command & 014) == 014) m_no_poll = true;
             // Bit 8 of КРСП restores the mode (zero for a USER program).
-            if (vm2_sel()) load_psw_word((uint16_t)context.console_psw);
-            else {
+            if (vm2_sel()) {
+                load_psw_word((uint16_t)context.console_psw);
+                m_flags_written = true;
+            } else {
                 context.PSW = context.console_psw;
                 context.halt_mode = false;
                 on_halt_mode(false);
@@ -1638,7 +1667,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
         case 0000036:
         case 0000037:
             cycles += C_ALU;
-            context.console_psw = context.R[0];
+            context.console_psw = vm1806 ? context.R[0] & 0777 : context.R[0];
             return true;
         default:
             break;
@@ -1695,7 +1724,7 @@ unsigned int pdp11core::execute()
 
     // STEP and ВМ1 RTT set m_no_poll to skip the next interrupt poll.
     // Only old snapshots can supply m_step_pending.
-    const bool no_poll = m_no_poll;
+    const bool no_poll = m_no_poll || deferred_rtt();
     m_no_poll = false;
 
     // F-11 WAIT with T set suppresses the trace trap. Only a short АИП
@@ -1708,7 +1737,8 @@ unsigned int pdp11core::execute()
 
     m_last_kind = LAST_INSN;
 
-    bool trace = get_flag(PDP11::F_T) && !m_no_trace;
+    bool trace = get_flag(PDP11::F_T) && (!m_no_trace || vm1806);
+    m_flags_written = false;
     const unsigned int traps_before = m_trap_count;
     const uint16_t psw_before = context.PSW;
     m_no_trace = false;
@@ -1732,7 +1762,7 @@ unsigned int pdp11core::execute()
     if (vm3 && !m_abort && (m_sr0 & 0160000) == 0) m_sr2 = fetch_pc;
     m_last_command = command;
     // RCPC and START already see the incremented PC at priority zero.
-    if (vm2_sel()) vm2_copy_registers();
+    if (vm2_sel()) vm2_copy_registers(false);
 
     // On the ВМ2, FADD/FSUB/FMUL/FDIV enter the console through vector 010
     // for software emulation. On the УК-НЦ the peripheral processor installs
@@ -1766,9 +1796,13 @@ unsigned int pdp11core::execute()
     // test (KC.SAV, error 15) checks this on the ВМ2 and FKABD0 on the ВМ3.
     // The ВМ1 follows the same rule. RTI ends with an interrupt poll
     // (microcode 2F-11), which RTT and STEP skip.
-    if ((vm3 || has_console || vm1_console) && command == 0000002 && get_flag(PDP11::F_T) && !context.halt_mode) trace = true;
-    // VM2: RTT also suppresses the old T. The next instruction checks
-    // the restored T itself, so do not set m_no_trace for it.
+    if (command == 2 && (vm3 || has_console || vm1_console) &&
+        (!context.halt_mode || (vm1806 && vm2_sel())) && get_flag(PDP11::F_T)) trace = true;
+    if ((command & 0177770) == 010 && vm1806 && vm2_sel()) {
+        // START tests old OR new T. STEP always bypasses the poll.
+        trace = !(command & 4) && (trace || get_flag(PDP11::F_T));
+    }
+    // VM2: RTT suppresses the old T too.
     if (has_console && command == 0000006) trace = false;
     // BPT, IOT, EMT and TRAP suppress the following trace trap. See FKABD0
     // test 101 on the ВМ3 and case 060 of test 791404 on the ФОДОС disk
@@ -1796,7 +1830,7 @@ unsigned int pdp11core::execute()
             }
         if (vm1_console) { m_abort = false; vm1_timeout(0); }
         else if (vm3 && m_mmu_abort) { m_mmu_abort = false; do_trap(PDP11::V_MMU); }
-        else if (vm2_sel()) { vm2_copy_registers(); vm2_bus_error(); }
+        else if (vm2_sel()) { vm2_copy_registers(false); vm2_bus_error(); }
         else do_trap(PDP11::V_BUS_ERROR);
         m_last_trapped = true;
     } else if (!handled) {
@@ -1810,7 +1844,7 @@ unsigned int pdp11core::execute()
         m_yellow_trap = false;
         m_last_trapped = true;
     } else if (trace) {
-        if (vm2_sel()) vm2_copy_registers();
+        if (vm2_sel()) vm2_copy_registers(m_flags_written);
         m_trace_cycles = cycles;
         cycles += C_TRAP;
         do_trap(PDP11::V_BPT);
@@ -1819,7 +1853,7 @@ unsigned int pdp11core::execute()
     }
 
     // Commit the final PC and flags, including a newly unmasked PSW.
-    if (vm2_sel()) vm2_copy_registers();
+    if (vm2_sel()) vm2_copy_registers(m_flags_written);
 
     // Compatibility with old snapshots only. STEP no longer sets
     // m_step_pending. In those snapshots the instruction started by

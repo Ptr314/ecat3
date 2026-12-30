@@ -59,12 +59,17 @@ public:
     unsigned evnt() const { return is_irq2 ? 1 : 0; }
     bool waiting_request() const {
         return ((m_bus_poll & 8) && !context.halt_mode) ||
-               ((m_bus_poll & 7) && !(context.PSW & PDP11::F_MASK));
+               ((m_bus_poll & 7) && !device_irq_masked(m_bus_poll & 8));
     }
-    bool sampled_request() const {
-        if (m_no_poll || m_step_pending) return false;
+    bool sampled_request(bool vector = false) const {
+        if (m_no_poll || deferred_rtt() || m_step_pending) return false;
+        // A newly loaded PSW can select trace or unmask a latched
+        // power failure before the target fetch (START, RTI, vector).
+        if (vector && vm1806 && vm2_sel() &&
+            ((context.PSW & PDP11::F_T) ||
+             (is_aclo && !(context.halt_mode && (context.PSW & PDP11::F_MASK))))) return true;
         return ((m_bus_poll & 8) && vm2_sel() && !context.halt_mode) ||
-               ((m_bus_poll & 7) && !(context.PSW & PDP11::F_MASK));
+               ((m_bus_poll & 7) && !device_irq_masked(m_bus_poll & 8));
     }
     uint8_t pins(unsigned event) const {
         return 16 | (halt_pin ? 8 : 0) | (is_virq ? 4 : 0) | (is_irq3 ? 2 : 0) | event;

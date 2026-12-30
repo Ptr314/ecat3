@@ -163,8 +163,10 @@ protected:
     // the fault according to the CPU and cause (normally vector 004).
     bool m_abort;
 
-    // RTT defers the trace trap until after the following instruction
+    // RTT defers the trace trap until after the following instruction.
+    // On N1806 this inhibits the entry poll, not the instruction's final T test.
     bool m_no_trace;
+    bool deferred_rtt() const { return vm1806 && m_no_trace; }
     // STEP on the ВМ1 and ВМ2, and RTT on the ВМ1, fetch the next
     // instruction without polling for interrupts. A pending request
     // therefore cannot preempt that instruction.
@@ -173,7 +175,8 @@ protected:
     // opcode is fetched successfully, even across instructions or snapshots.
     bool m_vm2_timeout = false;
     void vm2_bus_error();
-    void vm2_copy_registers();
+    bool m_flags_written = false; // current instruction only, even if NZVC did not change
+    void vm2_copy_registers(bool psw_write = true);
     void vm2_push_frame();
 
 
@@ -213,8 +216,14 @@ protected:
     void do_trap(uint16_t vector);
     void enter_halt_mode(uint16_t vector, bool report = true);
     bool vm2_sel() const { return has_console && (sel_present || halt_sel != 0); }
+    bool device_irq_masked(bool halt) const {
+        // N1806 PLI terms for EVNT and VIRQ require an inactive HALT
+        // pin even in console mode, where HALT itself cannot enter.
+        return (context.PSW & PDP11::F_MASK) || (vm1806 && halt && vm2_sel() && context.halt_mode);
+    }
     // On a ВМ2 with SEL, context.halt_mode holds PSW bit 8. Stacking
-    // includes it. Vector loads, START and STEP restore it from the PSW.
+    // includes it. Console vectors, START and STEP restore it from the PSW.
+    // N1806 USER vectors load just the low byte.
     // RTI and RTT restore it only for return addresses 160000-177777
     // (load_psw_return), regardless of the SEL base.
     uint16_t psw_word() const;
