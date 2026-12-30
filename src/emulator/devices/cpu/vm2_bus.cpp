@@ -578,9 +578,16 @@ void k1801vm1::live_retire(unsigned address)
             }
             const Fetch f = live_fetch(m_opcode.address, Timing::R_PREFETCH);
             if (p.t == p.strobe + 4 * CLC || f.timeout) m_opcode = f;
-            else if (live.init_edge && p.t < rise)
-                m_opcode.init_delay = uint8_t((rise - p.t) / CLC);
-            else if (live.init_edge) live_init_to(p.t);
+            else {
+                // N1806: A+2 is already in decode when the restarted DIN
+                // fills BREG at A. Keep the actual reply, even if A was
+                // also just read as the operand. The two reads can differ.
+                if (core->vm1806 && p.pc_restart)
+                    m_opcode.buffered = 0x10000 | f.word;
+                if (live.init_edge && p.t < rise)
+                    m_opcode.init_delay = uint8_t((rise - p.t) / CLC);
+                else if (live.init_edge) live_init_to(p.t);
+            }
             live.init_edge = 0;
         } else m_opcode = live_fetch(address, Timing::R_PREFETCH);
     }
@@ -1019,11 +1026,20 @@ bool k1801vm1::live_tail()
     // cpu11 reloads the stale word into IR. PC still advanced normally.
     auto &b = *m_timing;
     if (((b.m_flags2 & Timing::F2_BUFFER_FULL) || live.buffered) && p.data_free && p.n == 1 &&
-        m_opcode.valid && !m_opcode.timeout && p.steps[0].role == Timing::R_PREFETCH &&
-        (p.form < Timing::F2_JMP || p.form == Timing::F2_CC_CLEAR || p.form == Timing::F2_CC_SET) &&
-        p.t - p.strobe >= (Timing::tail2_of(p.form) + extra + (live.buffered ? 8 : 6)) * CLC) {
-        m_opcode.buffered = 0x10000 | m_opcode.word;
-        m_opcode.word = live.buffered ? live.buffered & 0xffff : w;
+        m_opcode.valid && !m_opcode.timeout && p.steps[0].role == Timing::R_PREFETCH) {
+        const bool cc = p.form == Timing::F2_CC_CLEAR || p.form == Timing::F2_CC_SET;
+        // N1806: a short ALU or untaken branch consumes the ready word
+        // before the sequential DIN replaces it. An extension, data cycle,
+        // EIS tail or taken branch lets the new transfer win instead.
+        const bool early = core->vm1806 && live.buffered
+            ? p.form < Timing::F2_EIS || (p.form >= Timing::F2_XOR && p.form < Timing::F2_JMP) ||
+              cc || p.form == Timing::F2_BR_NOT
+            : (p.form < Timing::F2_JMP || cc) &&
+              p.t - p.strobe >= (Timing::tail2_of(p.form) + extra + (live.buffered ? 8 : 6)) * CLC;
+        if (early) {
+            m_opcode.buffered = 0x10000 | m_opcode.word;
+            m_opcode.word = live.buffered ? live.buffered & 0xffff : w;
+        }
     }
     // With a register-indirect operand MTPS and EIS already have
     // A+2. Poll during the ALU tail, not on the preceding DATI.

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 restarted DIN, interleaved INC/ADD and shifted IOT frame.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012706,010000,012700,001000,000032,005000,000034,000010)
+COMMAND ram.set16(20,002000,000200)
+COMMAND ram.set16(002000,000777)
+# MOV -(PC),R5 / INC R2 / ADD R2,R4 / INC R3 / INC R1 / IOT
+COMMAND ram.set16(001000,014705,005202,060204,005203,005201,000004,000240,000240)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_6)
+LOG cpu.vm1806
+COMMAND mmu.trace(_64)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.fetch_buffered
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.fetch_buffered
+# The second MOV reads the INC as data. ADD sees R2=1, then R2=2.
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG mmu.din
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.tstep(4)
+LOG cpu.registers
+LOG cpu.fetch_buffered
+COMMAND cpu.tstep(1)
+LOG cpu.trap_vector
+LOG ram.value16(007774,007777)
+# A memory cycle lets the newer word replace the pending INC R0.
+# MOV -(PC),R5 / INC R0 / ADD (R5),R1 / INC R3 / BR .
+COMMAND ram.set16(003000,014705,005200,061501,005203,000777)
+COMMAND ram.set16(005200,000010)
+COMMAND cpu.setreg(PC,003000)
+COMMAND cpu.tstep(3)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(2)
+LOG mmu.din
+LOG cpu.fetch_buffered
+LOG cpu.registers
+LOG cpu.timeouts
+EXIT

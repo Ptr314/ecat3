@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 deferred PC decrement, branch flush and destination loops.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012706,010000,012700,001000,000032,005000,000034,000010)
+# MOV @-(PC),R5 / INC R0 / BNE +1 / INC R1 / INC R2 / BR .
+COMMAND ram.set16(001000,015705,005200,001001,005201,005202,000777)
+COMMAND ram.set16(015704,000765)
+COMMAND ram.set16(005200,001234)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_6)
+COMMAND mmu.trace(_64)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.fetch_buffered
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG cpu.fetch_buffered
+LOG mmu.din
+# The taken BNE uses PC=001004 and discards the buffered INC.
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.fetch_buffered
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+# TST -(PC) and CMP R0,-(PC) have no source restart. Bound both loops.
+COMMAND ram.set16(002000,005747,005203,000777,020047,005204,000777)
+COMMAND cpu.setreg(PC,002000)
+COMMAND cpu.tstep(_12)
+LOG cpu.registers
+COMMAND cpu.setreg(PC,002006)
+COMMAND cpu.tstep(_12)
+LOG cpu.registers
+LOG cpu.traps
+LOG cpu.timeouts
+EXIT
