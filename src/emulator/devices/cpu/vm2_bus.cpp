@@ -601,14 +601,14 @@ void k1801vm1::live_retire(unsigned address)
 // VM2 writes PC and accepts the sequential opcode in the same microstep.
 static bool eis_keeps_sequential(uint16_t w, bool vm1806, const Timing::Vm2Plan &p)
 {
-    // An indexed ASH has already spent its first fetch on the displacement.
-    if (vm1806 && (w & 0177000) == 0072000 && p.steps[0].role == Timing::R_STREAM) return false;
+    // An indexed EIS has already spent its first fetch on the displacement.
+    if (vm1806 && p.steps[0].role == Timing::R_STREAM) return false;
     return ((w >> 6) & 7) == 7 && (w & 7) != 7;
 }
 
 // N1806: a PC-register operand, a taken branch or a software trap
 // in BREG uses the old PC and cancels simultaneous writeback. Test
-// the actual fetched word with the flags produced by the shift.
+// the actual fetched word with the flags produced by EIS.
 static bool loses_pc_write(const pdp11core &cpu, uint16_t word)
 {
     const unsigned f = Timing::form2_of(word, false, false);
@@ -692,8 +692,8 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
                 p.i && p.t - previous_strobe == 9*CLC;
             live_fetch_into<true>(m_opcode, a, Timing::R_PREFETCH);
             m_opcode.hold_cpc = hold;
-            // A+4 is an opcode. A later target fetch replaces the latch
-            // and cancels this continuation just like any other prefetch.
+            // The first address supplied an opcode. A later target fetch
+            // replaces the latch and cancels the continuation.
             if (live.split_pc && !m_opcode.timeout) {
                 m_opcode.pc2 = core->m_stream_pc;
                 live.split_pc = false;
@@ -804,10 +804,8 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
         live_begin(entry);
         if (op.pc2.words) {
             core->m_stream_pc = op.pc2;
-            if (op.pc2.words == 1) {
-                // A+4 reached decode. PC1 and the next DIN use PC2.
-                live.next = op.pc2.target;
-            } else {
+            live.next = op.pc2.next();
+            if (op.pc2.words == 2) {
                 live.split_pc = true;
                 // (PC) still reads the old PC as data. The overlapping
                 // PC2 write inhibits the usual restart after that DATI.
@@ -1053,16 +1051,23 @@ bool k1801vm1::live_tail()
         // An overflowing DIV leaves the result registers unchanged.
         if (eis_keeps_sequential(w, core->vm1806, p)) {
             if (m_opcode.valid && !m_opcode.timeout) {
-                if (core->vm1806 && group == 2) {
-                    // N1806 ASH writes PC2 while its previous value
-                    // is already on the way to the bus. Keep actual
-                    // fetch addresses for the debugger and history.
+                if (!core->vm1806) m_opcode.address = core->get_pc();
+                else if (group != 1 || !core->m_last_div_v) {
+                    // BREG already holds the sequential opcode. The next
+                    // DIN uses PC2 before the final write: A+4 for ASH,
+                    // the high word or remainder for a pair aliased to PC.
+                    // Only the final write can be cancelled by BREG.
+                    auto &pc2 = m_opcode.pc2;
+                    pc2.first = group == 2 ? (uint16_t)(m_opcode.address + 2) : core->m_eis_first;
                     if (!loses_pc_write(*core, m_opcode.word)) {
-                        m_opcode.pc2.target = core->get_pc();
-                        m_opcode.pc2.words = 2;
+                        pc2.target = core->get_pc();
+                        pc2.words = 2;
+                    } else if (group != 2) {
+                        pc2.target = pc2.first;
+                        pc2.words = 1;
                     }
                     core->get_context()->R[PDP11::REG_PC] = (uint16_t)m_opcode.address;
-                } else m_opcode.address = core->get_pc();
+                }
             }
         } else if (p.steps[0].role == Timing::R_PREFETCH) {
             const bool writes_pc = (r == 7 || (r == 6 && group != 2)) && !(group == 1 && core->m_last_div_v);

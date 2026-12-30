@@ -135,7 +135,7 @@ private:
     bool m_evnt_armed = true;
     struct Fetch {
         unsigned address = 0, word = 0, buffered = 0; // bit 16 marks a second ready word
-        pdp11core::StreamPC pc2; // redirect after one or two sequential words
+        pdp11core::StreamPC pc2; // pending N1806 stream addresses
         bool hold_cpc = false;
         uint8_t early_poll = 0; // next decode overlaps DOUT
         bool valid = false, halt = false, timeout = false, abort_sel = false;

@@ -259,8 +259,10 @@ public:
     // The bus loads this scratch copy on opcode DIN. Only the fetch
     // latch survives the instruction, including a stop or a snapshot.
     struct StreamPC {
-        uint16_t target = 0;
+        uint16_t first = 0;  // next word if two remain
+        uint16_t target = 0; // final continuation
         uint8_t words = 0;
+        uint16_t next() const { return words == 2 ? first : target; }
     } m_stream_pc;
 
     // Console vector base on the SEL pins (0160000 on UKNC).
@@ -427,4 +429,5 @@ public:
     unsigned int m_last_shift = 0;
     int m_last_shift_n = 0;             // ВМ3 signed shift count (negative for right shifts)
     bool m_last_div_v = false;
+    uint16_t m_eis_first = 0; // first write to the pair, consumed by live_tail
 };

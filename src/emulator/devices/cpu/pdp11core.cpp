@@ -281,8 +281,9 @@ void pdp11core::write_word_checked(uint16_t address, uint16_t value)
 // operand advances PC even if its value is never read (MOV destination).
 void pdp11core::advance_pc()
 {
-    if (m_stream_pc.words && --m_stream_pc.words == 0) {
-        context.R[PDP11::REG_PC] = m_stream_pc.target;
+    if (m_stream_pc.words) {
+        context.R[PDP11::REG_PC] = m_stream_pc.next();
+        --m_stream_pc.words;
         return;
     }
     context.R[PDP11::REG_PC] += 2;
@@ -1339,6 +1340,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
             cycles += f11 ? C_MUL_F11 : C_MUL;
             int32_t product = (int32_t)(int16_t)context.R[r] * (int32_t)(int16_t)src;
             context.R[r] = (uint16_t)(product >> 16);
+            m_eis_first = context.R[r];
             if ((r & 1) == 0) context.R[r | 1] = (uint16_t)(product & 0xFFFF);
             else context.R[r] = (uint16_t)(product & 0xFFFF);
             set_flag(PDP11::F_N, product < 0);
@@ -1381,6 +1383,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
                 break;
             }
             context.R[r | 1] = (uint16_t)(dividend % divisor);
+            m_eis_first = context.R[r | 1];
             context.R[r] = (uint16_t)quotient;
             m_last_div_v = false;
             set_flag(PDP11::F_N, quotient < 0);
@@ -1432,6 +1435,7 @@ bool pdp11core::execute_misc(uint16_t command, unsigned int & cycles, bool trace
                 set_flag(PDP11::F_C, ((value >> (-shift - 1)) & 1) != 0);
             }
             context.R[r] = (uint16_t)(((uint32_t)res >> 16) & 0xFFFF);
+            m_eis_first = context.R[r];
             context.R[r | 1] = (uint16_t)((uint32_t)res & 0xFFFF);
             set_flag(PDP11::F_N, ((uint32_t)res & 0x80000000u) != 0);
             set_flag(PDP11::F_Z, ((uint32_t)res) == 0);

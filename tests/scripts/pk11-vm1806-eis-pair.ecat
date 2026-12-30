@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 pair writes to PC with an opcode already in BREG.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012706,010000,012700,001000,000032,005000,000034,000010)
+COMMAND ram.set16(001000,000777)
+COMMAND ram.set16(20,003000,000200)
+COMMAND ram.set16(34,003002,000200)
+COMMAND ram.set16(003000,000777,000777)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_6)
+LOG cpu.vm1806
+# MUL R2,PC. INC R1 was fetched before the high word (zero)
+# selected INC R3. The low word supplies the next DIN at 2004.
+COMMAND ram.set16(1000,070702,005201,005301)
+COMMAND ram.set16(0,005203,000004)
+COMMAND ram.set16(2004,000004,000240)
+COMMAND cpu.setreg(R2,2)
+COMMAND cpu.setreg(PC,1000)
+COMMAND mmu.trace(_16)
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+LOG cpu.cpc
+COMMAND cpu.tstep(1)
+LOG cpu.pc
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG mmu.din
+COMMAND cpu.tstep(1)
+LOG ram.value16(7774,7777)
+# MOV PC,R5 in BREG cancels the low word. BR uses the same zero base.
+COMMAND ram.set16(0,000004)
+COMMAND ram.set16(1002,010705)
+COMMAND cpu.setreg(R5,1)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+COMMAND ram.set16(1002,000401)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(2)
+LOG cpu.pc
+# DIV R2,PC. MOV at the remainder (3006) sees the quotient (2004).
+COMMAND ram.set16(1000,071702,000240)
+COMMAND ram.set16(3006,010705)
+COMMAND cpu.setreg(R2,077777)
+COMMAND cpu.setreg(PC,1000)
+COMMAND mmu.trace(_16)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG mmu.din
+# Overflow inhibits both writes. The same MOV now reads 1004.
+COMMAND cpu.setreg(R2,1)
+COMMAND ram.set16(1002,010705)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+# ASHC by zero. The accepted INC R4 runs three times, then DEC once.
+COMMAND ram.set16(1000,073702,005204,005304,000777)
+COMMAND cpu.setreg(R2,0)
+COMMAND cpu.setreg(PC,1000)
+COMMAND mmu.trace(_16)
+COMMAND cpu.tstep(5)
+LOG cpu.registers
+LOG mmu.din
+# Shift by one. Both words are 2004. IOT there stacks 2004.
+COMMAND cpu.setreg(R2,1)
+COMMAND cpu.setreg(PC,1000)
+COMMAND cpu.tstep(3)
+LOG ram.value16(7770,7773)
+# The first fetch of an indexed MUL is a displacement, not an opcode.
+# No INC R5 from 1004. DEC R5 is fetched at 2010.
+COMMAND ram.set16(1000,070763,2,005205)
+COMMAND ram.set16(2010,005305,000777)
+COMMAND ram.set16(4002,2)
+COMMAND cpu.setreg(R3,4000)
+COMMAND cpu.setreg(PC,1000)
+COMMAND mmu.trace(_16)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+LOG cpu.timeouts
+EXIT

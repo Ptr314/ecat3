@@ -791,6 +791,26 @@ SAVESTATE "ash.ecats"
                 self.assertIn("PC=002004", log)
                 self.assertEqual(log, self.script(tail, "ash.ecats"))
 
+    def test_vm1806_mul_state(self):
+        # The accepted INC, the MOV at the high word (zero), then the
+        # low word as the PC read by MOV. Zero must survive the snapshot.
+        self.config = self.config.replace("timing = vm2", "bus_sync = 1\n    timing = vm1806")
+        tail = """COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG cpu.bus_accesses
+LOG cpu.bus_clocks"""
+        log = self.script("""COMMAND ram.set16(001000,070702,005201,005301)
+COMMAND ram.set16(0,010703)
+COMMAND ram.set16(002004,000777)
+COMMAND cpu.setreg(R2,2)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(1)
+SAVESTATE "mul.ecats"
+""" + tail)
+        self.assertIn("R1=000001 R2=000002 R3=002004", log)
+        self.assertIn("PC=002004", log)
+        self.assertEqual(log, self.script(tail, "mul.ecats"))
+
     def vm2(self, holes=(), no_reply=False):
         # SEL=0 boots in USER with the zeroed vector. For a HALT start
         # the caller writes a new vector and pulses DCLO via ctrl.

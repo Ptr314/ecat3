@@ -365,6 +365,8 @@ void k1801vm1::save_state(StateWriter &w)
                 if (m_opcode.valid && m_opcode.pc2.words) {
                     w.u("fetch_pc2", m_opcode.pc2.target);
                     w.u("fetch_pc2_words", m_opcode.pc2.words);
+                    if (m_opcode.pc2.words == 2 && m_opcode.pc2.first != (uint16_t)(m_opcode.address + 2))
+                        w.u("fetch_pc2_first", m_opcode.pc2.first);
                 }
                 if (m_opcode.valid && m_opcode.buffered) w.u("fetch_buffered", m_opcode.buffered, 17);
                 if (m_opcode.valid && m_opcode.init_delay) w.u("fetch_init_delay", m_opcode.init_delay);
@@ -470,11 +472,16 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
                 r.u("fetch_address", m_opcode.address);
                 r.u("fetch_word", m_opcode.word);
                 unsigned pc2 = 0, words = 0;
+                // Older ASH snapshots always use the sequential address first.
+                unsigned first = (uint16_t)(m_opcode.address + 2);
+                const bool has_first = r.u("fetch_pc2_first", first);
                 const bool has_pc2 = r.u("fetch_pc2", pc2);
                 if (r.u("fetch_pc2_words", words) != has_pc2 ||
+                    (has_first && (words != 2 || first > 0xffff)) ||
                     (has_pc2 && (!core->vm1806 || !m_opcode.valid || m_opcode.timeout ||
                                  pc2 > 0xffff || words < 1 || words > 2)))
                     return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid N1806 PC2 state");
+                m_opcode.pc2.first = (uint16_t)first;
                 m_opcode.pc2.target = (uint16_t)pc2;
                 m_opcode.pc2.words = (uint8_t)words;
                 // Older writers omitted the valid bit but emitted the key
