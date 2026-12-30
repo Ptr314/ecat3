@@ -1,0 +1,51 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+; Part of the eCat3 project: https://github.com/Ptr314/ecat3
+; Description: AK's UKNC instruction prefetch probe for PK-11/16 RT-11SJ.
+; Use the two-block memory image, without the four-byte BK file header.
+; Run with PUL.PRC loaded. Photograph the console at HALT, then press AR2.
+
+        . = 0
+        .word 0
+        . = 40
+        .word start,1000
+        . = 50
+        .word last
+        . = 360
+        .word 300               ; RT-11 load bitmap
+
+; Exactly the words from the UKNC monitor, including HALT at 001020.
+        . = 1000
+test:   mov -(pc),r0
+        inc r0
+        inc r1
+        inc r2
+        inc r3
+memop:  mov (r1),(r1)
+        inc r4
+        inc r5
+        halt
+
+; Allow for an extra word of PC advance on return from the console.
+        nop
+        nop
+        mtps #0
+        emt 350                 ; RT-11 .EXIT
+
+; RTI loads PC and PSW together, leaving SP=001000. No instrumentation
+; between the tested instructions. The memory operand reads and writes
+; the same word in the job's low memory.
+start:  mov #1000,sp
+        mov #200,-(sp)
+        mov #test,-(sp)
+        clr r0
+        clr r1
+        clr r2
+        clr r3
+        clr r4
+        clr r5
+        rti
+last:   .word 0
+        . = 1776
+        .word 0
+        .end start
