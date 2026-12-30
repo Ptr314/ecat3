@@ -162,6 +162,7 @@ private:
         Fetch stream[4];
         bool split_pc = false; // the first sequential word after a PC write
         unsigned count = 0, next = 0, pc = 0, clocked = 0;
+        unsigned fetch_ack = 0; // N1806 stream reply in ticks from m_start
         unsigned buffered = 0, evnt = 0;
         unsigned sel_ready = 0;
         bool abort_sel = false, hold_cpc = false;
@@ -197,7 +198,7 @@ private:
     void live_init_to(unsigned offset);
     void live_trace_sel(unsigned gap, unsigned width);
     void live_console_entry(bool fis);
-    void live_prefix(bool finish, bool one_word = false);
+    void live_prefix(bool finish, bool one_word = false, bool ahead = false);
     void live_repeat_fetch();
     void live_retire(unsigned address);
     void live_internal();

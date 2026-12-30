@@ -4,6 +4,7 @@
 // Description: Synchronous VM2 bus transfers and instruction timing.
 
 #include "k1801vm1.h"
+#include <algorithm>
 
 namespace {
 using Timing = Vm1BusTiming;
@@ -224,6 +225,10 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, unsigned value,
         }
     }
     live_advance(cycle.data);
+    // N1806 accepts a word on each CLC edge. Keep the actual answer
+    // separate from the KM1801 polling parity and release interval.
+    if (!write && core->vm1806 && role != Timing::R_DATA)
+        live.fetch_ack = (cycle.data + CLC - 1) / CLC * CLC;
     p.t = cycle.release;
     if (write) {
         sel.write(address, width, value);
@@ -623,7 +628,7 @@ static bool loses_pc_write(const pdp11core &cpu, uint16_t word)
 // Materialize the stream steps that precede the next requested operand.
 // A literal of the destination can precede the source DATI. Hold it until
 // decode_operand asks for it. Never replay a port read to recover its value.
-void k1801vm1::live_prefix(bool finish, bool one_word)
+void k1801vm1::live_prefix(bool finish, bool one_word, bool ahead)
 {
     auto &p = live.plan;
     while (p.i < p.n) {
@@ -643,7 +648,14 @@ void k1801vm1::live_prefix(bool finish, bool one_word)
         const unsigned a = role == Timing::R_PREFETCH && p.i + 1 == p.n && !sequential_eis
                          ? core->get_pc() : live.next;
         const unsigned previous_strobe = p.strobe;
-        p.issue_fetch(*m_timing, s);
+        if (ahead) {
+            // N1806: the preceding microprogram queued A+2. The request
+            // waits until both decode (ir_stb - 1) + 2 and ACK + 3.
+            // Present DIN to the responder one CLC later.
+            const uint64_t start = m_timing->m_start;
+            p.sync = unsigned(std::max(live.origin + 2*CLC, start + 3*CLC) - start);
+            p.strobe = p.sync + CLC;
+        } else p.issue_fetch(*m_timing, s);
         if (p.i && p.i+1 == p.n && role == Timing::R_PREFETCH) {
             const unsigned form = p.form;
             const bool start = m_halt_before && live.decoded && core->m_last_command >= 010 &&
@@ -791,7 +803,7 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
             p.strobe = b.m_now ? p.sync + CLC : 0;
             op = live_fetch(address, Timing::R_STREAM);
             if (op.timeout) return 0xffff;
-            b.restart_vm2(b.m_start + p.t);
+            b.restart_vm2(b.m_start + (core->vm1806 ? live.fetch_ack : p.t));
             p.t = 0;
         } else if (op.timeout) {
             // The prefetch already held the bus until DIN + timeout.
@@ -1018,6 +1030,18 @@ void k1801vm1::live_trace_sel(unsigned gap, unsigned width)
     p.retire(0, 0); // resume at the first stack SYNC, 9 CLC after SEL
 }
 
+// Only ordinary register forms with one sequential DIN. A condition
+// code instruction (including NOP) executes two steps, IA72 and IA30.
+static unsigned register_pace_1806(uint16_t op, unsigned f)
+{
+    if (op < 0000040) return 0; // console operations can borrow MOV R0,R0
+    if (f == Timing::F2_CC_CLEAR || f == Timing::F2_CC_SET) return 8;
+    if (f < Timing::F2_SINGLE) return (f & 0xff) == 0 ? 4 : 0;
+    if (f == Timing::F2_SINGLE + 26*16) return 0; // MTPS
+    if (f < Timing::F2_EIS) return (f & 15) == 0 ? 4 : 0;
+    return f == Timing::F2_XOR && (op & 0700) != 0700 ? 4 : 0;
+}
+
 bool k1801vm1::live_tail()
 {
     auto &p = live.plan;
@@ -1047,7 +1071,10 @@ bool k1801vm1::live_tail()
         p.t += extra * CLC;
         extra = 0;
     }
-    if (p.i < p.n) live_prefix(true);
+    const unsigned pace = core->vm1806 && !core->m_trace_cycles && !p.i &&
+                          p.n == 1 && p.role() == Timing::R_PREFETCH
+                        ? register_pace_1806(w, p.form) : 0;
+    if (p.i < p.n) live_prefix(true, false, pace != 0);
     // HALT RSEL borrows MOV (R0),R0. The core takes SEL directly from
     // the board, so no operand callback retires the final read. Use the
     // batch path's zero-wait reply, keeping A+2 (including a timeout).
@@ -1127,7 +1154,17 @@ bool k1801vm1::live_tail()
         const unsigned end = p.data_free ? p.strobe + (4 + Timing::tail2_of(p.form) + extra)*CLC : p.t;
         if (live.poll_at <= end) live_advance(live.poll_at);
     }
-    p.finish(b, extra);
+    // A direct target starts with the word just accepted. Keep the
+    // existing JMP address calculation up to that final DIN.
+    const bool target = core->vm1806 && p.form >= Timing::F2_JMP && p.form < Timing::F2_JSR &&
+                        m_opcode.valid && p.steps[p.n-1].role == Timing::R_PREFETCH;
+    if (pace || target) {
+        // The bus anchor can precede decode when the word waited in
+        // BREG. A refill, conversely, can put it ahead of live.origin.
+        const uint64_t ready = std::max(b.m_start, live.origin) + pace * CLC;
+        b.restart_vm2(b.m_start + live.fetch_ack);
+        b.m_s0 = b.m_now = std::max(b.m_start, ready);
+    } else p.finish(b, extra);
     if (live.sel_ready) {
         b.m_s0 = b.m_start + live.sel_ready*CLC;
         b.m_now = b.m_s0;

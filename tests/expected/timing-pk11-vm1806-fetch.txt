@@ -1,0 +1,25 @@
+[cpu.vm1806] 1
+[cpu.bus_clocks] 0 0 1 0
+[display.precise_active] 1
+[cpu.bus_clocks] 9 0 5 0
+[display.time] 18 0
+[cpu.bus_clocks] 13 0 12 0
+[cpu.bus_clocks] 19 0 19 0
+[cpu.bus_accesses] 4 0
+[cpu.registers] R0=177777 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=040000 PSW=000210
+[cpu.bus_clocks] 51 0 51 0
+[cpu.bus_clocks] 59 0 59 0
+[cpu.bus_clocks] 83 0 83 0
+[cpu.bus_clocks] 115 0 115 0
+[cpu.bus_clocks] 147 0 147 0
+[display.time] 294 0
+[cpu.bus_accesses] 20 0
+[cpu.registers] R0=177772 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=040040 PSW=000210
+[mmu.din] 0 16378 16 2 2 384 16 2 16378 160 16 2 16380 4096 16 2 16382 2752 16 2 16384 160 16 2 16386 160 16 2 16388 160 16 2 16390 160 16 2 16392 4096 16 2 16394 4096 16 2 16396 4096 16 2 16398 4096 16 2 16400 2752 16 2 16402 2752 16 2 16404 2752 16 2 16406 2752 16 2 16408 160 16 2 16410 4096 16 2 16412 2752 16 2 16414 160 16 2 16416 4096 16 2
+[cpu.bus_clocks] 179 0 179 0
+[cpu.bus_clocks] 187 0 187 0
+[display.time] 374 0
+[cpu.registers] R0=177772 R1=000000 R2=000000 R3=000000 R4=000000 R5=000000 SP=000000 PC=040012 PSW=000210
+[mmu.din] 16394 4096 16 2
+[cpu.timeouts] 0
+[cpu.traps] 0

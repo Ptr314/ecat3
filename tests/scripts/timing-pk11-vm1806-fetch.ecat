@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 instruction overlap across fast ROM and slotted RAM.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND display.precise(1)
+COMMAND rom.set16(0,037772,000600)
+COMMAND rom.set16(037772,000240,010000,005300)
+# HR2 = 0 maps 040000 to physical 0. Four each of NOP, MOV and DEC.
+COMMAND ram.set16(0,000240,000240,000240,000240,010000,010000,010000,010000)
+COMMAND ram.set16(20,005300,005300,005300,005300,000240,010000,005300,000240,010000)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND mmu.trace(_96)
+LOG cpu.vm1806
+LOG cpu.bus_clocks
+# The fast DIN finishes while the second step of NOP is still running.
+COMMAND cpu.tstep(1)
+LOG display.precise_active
+LOG cpu.bus_clocks
+LOG display.time
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+LOG cpu.registers
+# Each group costs 32 CLC. Split MOV across two debugger stops.
+COMMAND cpu.tstep(4)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(3)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(4)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(4)
+LOG cpu.bus_clocks
+LOG display.time
+LOG cpu.bus_accesses
+LOG cpu.registers
+LOG mmu.din
+# JMP @#040010 supplies the first MOV. Read only its successor.
+COMMAND rom.set16(001000,000137,040010)
+COMMAND cpu.setreg(PC,001000)
+COMMAND cpu.tstep(1)
+COMMAND mmu.trace(_16)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG display.time
+LOG cpu.registers
+LOG mmu.din
+LOG cpu.timeouts
+LOG cpu.traps
+EXIT
