@@ -722,13 +722,19 @@ void k1801vm1::live_repeat_fetch()
     live_retire(f.address);
 }
 
-// A late write collision discards A+2. IA76 polls again before
-// rereading the opcode. Let the normal interrupt arbiter handle it
-// before the decoder advances PC or appends to instruction history.
+// Resolve a late write collision before advancing PC or logging an opcode.
 void k1801vm1::live_refetch()
 {
     if (core->sampled_request()) return;
     auto &b = *m_timing;
+    if (core->vm1806) {
+        // N1806 rereads the overwritten word first. Use the ordinary
+        // stream refill so A+2 reaches a device only once, after decode.
+        m_opcode.valid = false;
+        b.drop_refetch();
+        return;
+    }
+    // KM1801VM2 discards A+2 and polls again at IA76 before the reread.
     auto &p = live.plan;
     p.begin(b, Timing::F2_DOUBLE);
     p.issue(b);

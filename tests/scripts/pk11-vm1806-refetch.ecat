@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 refetch order, byte lanes and a read-sensitive neighbour.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806-refetch.ext"
+LOGDEFS _16,_8
+COMMAND cpu.pause()
+COMMAND rom.set16(0,001000,000600)
+# TST @#161056 selects CPU reads from the disk buffer. HR7 maps page zero.
+COMMAND rom.set16(001000,005737,161056,012700,005202,012701,157777,000137,157774)
+COMMAND ram.set16(017774,010011,005302)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(4)
+LOG cpu.vm1806
+LOG storage.buffer_pos
+# MOV R0,(R1) replaces DEC R2 with INC R2. A00 is ignored for a word.
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(1)
+LOG mmu.din
+LOG mmu.dout
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG mmu.din
+LOG storage.buffer_pos
+# MOVB R0,(R1) changes just the high byte to make ASL R2.
+COMMAND ram.set16(0,110011,005302,000777)
+COMMAND cpu.setreg(PC,040000)
+COMMAND cpu.setreg(R0,014)
+COMMAND cpu.setreg(R1,040003)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+LOG mmu.dout
+# Low byte of DEC R2 -> INC R2.
+COMMAND ram.set16(2,005302)
+COMMAND cpu.setreg(PC,040000)
+COMMAND cpu.setreg(R0,202)
+COMMAND cpu.setreg(R1,040002)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+LOG mmu.dout
+# INC (R1) uses DATIO to turn INC R1 into INC R2.
+COMMAND ram.set16(0,005211,005201)
+COMMAND cpu.setreg(PC,040000)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(2)
+LOG cpu.registers
+LOG mmu.din
+LOG mmu.dout
+# A write one word further leaves DEC R2 intact. Fetch the new INC R2 once.
+COMMAND ram.set16(0,010011,005302,005303,000777)
+COMMAND cpu.setreg(PC,040000)
+COMMAND cpu.setreg(R0,005202)
+COMMAND cpu.setreg(R1,040004)
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(3)
+LOG cpu.registers
+LOG mmu.din
+LOG mmu.dout
+LOG cpu.timeouts
+EXIT
