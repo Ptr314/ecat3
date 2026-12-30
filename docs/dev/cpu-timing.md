@@ -922,6 +922,29 @@ USER при выборке NOP по 001000 на первом фронте `irs` 
 Линии `sel[1:0]` выбирают байты Wishbone. Привязка этих стробов к физической
 шине требует отдельного измерения.
 
+#### Стенд платы Н1806ВМ2 (`board1806.py` и `tbboard.cpp`)
+
+В копии vm1806-emulation от 30.12.2026 счётчик D55 начинает с p0.
+Для номера фронта `n` от нуля и подшага `h=0,1` фаза после `b.clk()`
+равна `(2*n+h+1) mod 16`. Стенд сдвигает начало DIN на `q`, DOUT на
+`qw` шагов по 62,5 нс от запроса Wishbone. Он берёт ответ в конце
+второго подшага и подаёт ACK на следующий фронт. Все 1242 времени
+совпали при 12 сочетаниях (`q=1…4`, `qw=0…2`). Это диапазон модели.
+На адресах от 160000 стенд просто отсчитывает задержку `rc`, а ниже
+всю память обслуживает D55. Отдельного пути РР1 и декодирования
+161xxx у D35 в этом опыте нет.
+
+**Проверяйте переключатель MFUS.** Для `vm1806` скрипт передаёт
+`-DNOTACTS`. Поэтому последний аргумент стенда игнорируется даже
+в серии с подписью «без задержки в ядре». Без макроса код обращается
+к отсутствующему полю `dly_alt_rd`. Задержка реализована через
+`x_alt`, `alt_got` и `alt_cnt`. Чтобы отделить её от задержки платы
+на локальной копии, сохраните выбор карты через `asel` и сравните
+штатный возврат с обычным путём чтения (`x_alt=0` при `x_start`).
+При `qw=rc=alt=0` и `q=1` время MFUS меняется с 24 на 16 CLC,
+при `q=3` остаётся 24 CLC. В обоих случаях `rdat` приходит на три
+такта раньше. При `q=3` следующая выборка всё равно ждёт тот же слот.
+
 ## УК-НЦ memory timing (`uknc-ram-timing`)
 
 Both УК-НЦ processors run `timing = vm2`; their RAM answers through a `uknc-ram-timing` device named by `wait` (`ppu-mem` on `plane0`, `cpu-mem` on `cpu-ram`). Machines were built with two versions of a gate array (timer, keyboard and the like; not the video controller), the early К1515ХМ1-031 and the revised К1515ХМ2-001, and the ПП runs its memory differently on them; there is no netlist of the memory side: the model is fitted to the times measured on two real литера 7 machines, one with each («001» and «031» (Alex_K's tests from UTEST.DSK, about 12 000 numbers a machine; before them TSSPD by Titus and Patron's tables on the 031; `tools/uknc-timing/README.md` has the data, the bench and the fit, `slow-uknc-alexk-*`, `slow-uknc-tsspd` and `slow-uknc-patron-*` the check - their references are the emulator's screens, which catch a silent change, not the machine's numbers). `tools/uknc-timing/run_utest.py` runs the whole disk through MCP and reads the screens; `alexk.py` compares.
