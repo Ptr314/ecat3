@@ -4,6 +4,12 @@
 
 ## Window (Qt)
 
+- **«Экран / Масштаб»**. Параметр `[Video] scale` хранит коэффициент типа `double`.
+  Значение 0 включает автоматический масштаб. Для 1,5× меню показывает десятичный
+  разделитель языка интерфейса. OpenGL умножает размер картинки на `devicePixelRatioF()`.
+  На БК при 4:3 и масштабе системы 200 % это даёт 512 × 384 логических и 1024 × 768
+  физических пикселей. Проверить результат можно снимком «Как на экране».
+
 - **Display > High precision** shows the requested setting and records
   `COMMAND display.precise(0|1)`. The [ПК-11](machines.md#видео-пк-1116)
   switches video DMA and both ВИ53 timers together between instructions

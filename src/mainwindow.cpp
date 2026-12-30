@@ -1096,25 +1096,14 @@ void MainWindow::CreateScreenMenu()
 
     clear_menu(ui->menuScale);
     QActionGroup * scale_group = new QActionGroup(ui->menuScale);
-
-    int i0 = 0;
-    QAction * a = ui->menuScale->addAction(
-        MainWindow::tr("Auto scale"),
-        [this, i0]{e->set_scale(i0);}
-        );
-    a->setActionGroup(scale_group);
-    a->setCheckable(true);
-    a->setChecked(e->get_scale() == i0);
-    for (unsigned int i=1; i <= 5; i++)
-    {
-        a = ui->menuScale->addAction(
-            QString::number(i) + "x",
-            [this, i]{e->set_scale(i);}
-            );
+    const QLocale scale_locale(ui_language());
+    for (double scale : {0.0, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0}) {
+        const QString label = scale == 0 ? tr("Auto scale") : scale_locale.toString(scale) + "x";
+        QAction * a = ui->menuScale->addAction(label, [this, scale]{ e->set_scale(scale); });
         a->setActionGroup(scale_group);
         a->setCheckable(true);
-        a->setChecked(e->get_scale() == (int)i);
-    };
+        a->setChecked(e->get_scale() == scale);
+    }
 
     clear_menu(ui->menuScreen_ratio);
     QActionGroup * ratio_group = new QActionGroup(ui->menuScreen_ratio);

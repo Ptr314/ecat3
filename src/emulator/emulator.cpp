@@ -2710,14 +2710,14 @@ SystemData * Emulator::get_system_data()
     return &sd;
 }
 
-void Emulator::set_scale(int scale)
+void Emulator::set_scale(double scale)
 {
     {
         SurfaceLock lock(video_display());
         screen_scale = scale;
         resize_pending = true;
     }
-    write_setup("Video", "scale", std::to_string(screen_scale));
+    write_setup("Video", "scale", std::to_string(scale));
 }
 
 void Emulator::set_ratio(int ratio)
@@ -2756,9 +2756,9 @@ void Emulator::set_persistence(int value)
     write_setup("Video", "persistence", std::to_string(value));
 }
 
-int Emulator::get_scale()
+double Emulator::get_scale() const
 {
-    return round(screen_scale);
+    return screen_scale;
 }
 
 int Emulator::get_ratio()

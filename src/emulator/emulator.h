@@ -389,7 +389,7 @@ public:
     //and X.ecats.zip are X like X.cfg. The window and the core must agree on it
     std::string settings_key();
 
-    void set_scale(int scale);
+    void set_scale(double scale);
     void set_ratio(int ratio);
     void set_filtering(int filtering);
     //The window shows the mean of each frame and the one before it
@@ -399,7 +399,7 @@ public:
     //(VideoRenderer::blend_frame()); screenshots and video keep the frames
     void set_persistence(int value);
 
-    int get_scale();
+    double get_scale() const;
     int get_ratio();
     int get_filtering();
     bool get_frame_blending() const { return screen_blending; }

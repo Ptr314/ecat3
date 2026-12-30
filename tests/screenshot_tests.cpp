@@ -129,6 +129,10 @@ static bool exercise(MainWindow &window, const QString &fixture, const QByteArra
     auto resized = [&] {
         return check(e, width, height, false) && check(e, width, height, true, reference);
     };
+    e.set_scale(1.5);
+    if (e.get_scale() != 1.5 || !resized()) return false;
+    // Loading a machine reads the saved scale back from the video settings.
+    if (!load(window, fixture) || e.get_scale() != 1.5 || !resized()) return false;
     e.set_scale(2);
     ok &= resized();
     e.set_ratio(SCREEN_RATIO_SQ);
