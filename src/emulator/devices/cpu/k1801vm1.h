@@ -155,10 +155,19 @@ private:
         uint8_t init_delay = 0; // CLC from delayed (PC) reread release to pending INIT
     } m_opcode;
     uint64_t m_reset_fall = 0; // absolute INIT release when RESET overlaps the preceding transfer
+    // N1806 operand microsteps. All times in ticks from the previous ACK.
+    struct Operand1806 {
+        unsigned go = 0, ready = 0;
+        unsigned src = 0, dst = 0, dst_step = 0;
+        bool begin(Vm1BusTiming::Vm2Plan &p, const Vm1BusTiming &bus);
+        void issue(Vm1BusTiming::Vm2Plan &p, bool continuation = false);
+    };
     // Transient between execute() and finish_live(). No callbacks or pointers
     // survive an instruction boundary.
     struct Live {
         Vm1BusTiming::Vm2Plan plan;
+        Operand1806 operand;
+        bool operands = false;
         Fetch stream[4];
         bool split_pc = false; // the first sequential word after a PC write
         unsigned count = 0, next = 0, pc = 0, clocked = 0;

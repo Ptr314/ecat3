@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 data cycles, addressing delays and write collisions on PK-11.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND display.precise(1)
+COMMAND rom.set16(0,001000,000600)
+COMMAND rom.set16(1000,000137,040000)
+# HR2 maps 040000 to physical 0. Four repeats of each form.
+COMMAND ram.set16(0,020011,020011,020011,020011,010011,010011,010011,010011)
+COMMAND ram.set16(20,005011,005011,005011,005011,060011,060011,060011,060011)
+# MOVB #377,1(R1) reads the literal twice and preserves the low byte.
+# MOV (R1),-(R2) uses an ALU address. MOV @2(R1),R3 follows a pointer.
+COMMAND ram.set16(40,112761,377,1,011142,017103,2,000240)
+COMMAND ram.set16(1000,0,041004,012345)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(1)
+COMMAND cpu.setreg(R0,1)
+COMMAND cpu.setreg(R1,041000)
+COMMAND cpu.setreg(R2,041010)
+LOG cpu.vm1806
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG display.precise_active
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(3)
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+COMMAND cpu.tstep(4)
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+COMMAND cpu.tstep(4)
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+COMMAND cpu.tstep(4)
+LOG cpu.bus_clocks
+LOG cpu.bus_accesses
+LOG ram.value16(1000)
+COMMAND mmu.trace(_64)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG ram.value16(1000,1007)
+LOG mmu.din
+LOG mmu.dout
+# Write the same opcode, first behind the prefetch, then into it.
+COMMAND ram.set16(100,011020,011020,011020,011020,011020,011020,011020,011020,011020)
+COMMAND cpu.setreg(R0,040100)
+COMMAND cpu.setreg(PC,040100)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(3)
+LOG cpu.bus_clocks
+COMMAND cpu.setreg(R0,040112)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND mmu.trace(_48)
+COMMAND cpu.tstep(3)
+LOG cpu.bus_clocks
+LOG display.time
+LOG cpu.registers
+LOG mmu.din
+LOG mmu.dout
+LOG cpu.timeouts
+LOG cpu.traps
+EXIT

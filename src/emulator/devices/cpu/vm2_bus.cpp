@@ -227,9 +227,10 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, unsigned value,
     live_advance(cycle.data);
     // N1806 accepts a word on each CLC edge. Keep the actual answer
     // separate from the KM1801 polling parity and release interval.
-    if (!write && core->vm1806 && role != Timing::R_DATA)
-        live.fetch_ack = (cycle.data + CLC - 1) / CLC * CLC;
     p.t = cycle.release;
+    if (live.operands) p.t = (cycle.data + CLC - 1) / CLC * CLC;
+    else if (!write && core->vm1806 && role != Timing::R_DATA)
+        live.fetch_ack = (cycle.data + CLC - 1) / CLC * CLC;
     if (write) {
         sel.write(address, width, value);
         if (d) ++m_bus_writes;
@@ -244,7 +245,7 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, unsigned value,
         m_opcode.early_poll = core->pins(event);
     }
     // With a static reply INIT rises in the one-CLC tail after release.
-    if (write && live.init_edge) live_init_to(cycle.release + Timing::tail2_of(p.form)*CLC);
+    if (write && live.init_edge) live_init_to(live.operands ? p.t : cycle.release + Timing::tail2_of(p.form)*CLC);
     mm->last_device = d;
     mm->no_device = sel.timeout;
     if (sel.timeout && role != Timing::R_PREFETCH) {
@@ -328,6 +329,7 @@ void k1801vm1::live_begin(unsigned form)
 
 void k1801vm1::live_begin(const LiveForm &form)
 {
+    live.operands = false;
     live.plan = form.plan;
     live.plan.start(*m_timing, true);
     live.count = 0;
@@ -625,6 +627,91 @@ static bool loses_pc_write(const pdp11core &cpu, uint16_t word)
     return f < Timing::F2_EIS && (f & 15) == 1 && op >= 0005000 && op <= 0006300;
 }
 
+// F2 supplies the bus order. The N1806 has a separate PC incrementer:
+// A+2 can be a displacement for either operand or the next opcode.
+static bool extension_1806(unsigned mode)
+{
+    return mode == 5 || mode == 7 || mode >= 12;
+}
+
+bool k1801vm1::Operand1806::begin(Timing::Vm2Plan &p, const Timing &bus)
+{
+    const unsigned f = p.form;
+    const bool two = f < Timing::F2_SINGLE;
+    if (p.n < 2 || (f >= Timing::F2_EIS && f < Timing::F2_XOR) || f >= Timing::F2_JMP ||
+        f / 16 == Timing::F2_SINGLE / 16 + 26) return false; // MTPS changes PSW
+    src = two ? (f >> 4) & 15 : 0;
+    dst = f & 15;
+    // These forms restart the stream, or write a new PC.
+    if (p.pc_src || p.pc_restart || p.pc_dread || dst == 1 || dst == 9 || dst == 11)
+        return false;
+    const bool indirect = src == 6 || src == 10 || src >= 14;
+    // A byte literal has its own second DIN. A word is already in Q.
+    const bool literal = src == 5 && (f < 6*256 || f >= 11*256);
+    dst_step = 1 + extension_1806(src) + (src >= 2 && !literal) + indirect;
+
+    // A queued A+2 can block the first go until the preceding DOUT
+    // completes. IA60/50 also need the address register one edge later.
+    p.s0 = (int64_t)bus.m_s0 - (int64_t)bus.m_start; // no KM1801 first_setup
+    go = unsigned(std::max<int64_t>(0, p.s0 + 2*CLC));
+    if (p.after_write && (!two || src >= 2) && !literal) go = std::max(go, CLC);
+    if (two && src < 2) go += 4*CLC; // IA24 before IA50
+    return true;
+}
+
+void k1801vm1::Operand1806::issue(Timing::Vm2Plan &p, bool continuation)
+{
+    const auto &s = p.steps[p.i];
+    const unsigned ack = p.t;
+    // IA74 latches the source before IA50 addresses the destination.
+    // For an extended source IA74 already requested the next word.
+    if (!continuation && p.i == dst_step && src >= 2) {
+        if (!extension_1806(src)) go = std::max(go + 4*CLC, ack);
+        go += 4*CLC;
+    }
+    unsigned request;
+    if (continuation) {
+        // DATIO keeps the original address through the write.
+        ready = std::max(go + 4*CLC, ack) + 2*CLC;
+        request = std::max(ack + 5*CLC, ready + CLC);
+    } else if (!p.i) {
+        // The previous microprogram issued the first stream address.
+        request = std::max(3*CLC, p.s0 > 0 ? unsigned(p.s0) + 2*CLC : 0u);
+    } else if (p.i+1 == dst_step && extension_1806(src)) {
+        // IA55/74 consumes Q and requests the word beyond the source.
+        go = std::max(go + 4*CLC, ack);
+        request = std::max(ack + 3*CLC, go + 4*CLC);
+        if (!dst) ready = go + 6*CLC;
+    } else if (s.role == Timing::R_PREFETCH) {
+        // Extended destination: IA14, IA36 and the idle exit IA76.
+        if (!ready) {
+            if (dst == 5 && p.i == dst_step) go = std::max(go, ack); // TST/CMP #X
+            ready = std::max(go + 4*CLC, ack) + 2*CLC;
+        }
+        request = std::max(ack + 3*CLC, ready + 6*CLC);
+    } else {
+        const bool source = p.i < dst_step;
+        const unsigned mode = source ? src : dst;
+        const bool pointer = p.i > (source ? 1u : dst_step);
+        const bool index = !pointer && (mode == 7 || mode >= 12);
+        const bool alu = index || (!pointer && (mode == 8 || mode == 10 || mode == 5));
+        const bool clean = s.kind == Timing::K_WRITE;
+        if (pointer) go = std::max(go + 4*CLC, ack); // IA15/35
+        else if (index) go = std::max(go, ack);
+        // adr_x issues at go+1, adr_alu at go+2. Include x_dly and
+        // the counter load edge. An indexed clean write also loads ACC.
+        const unsigned delay = clean ? (alu && !index && mode != 5 ? 11 : 9)
+                             : !alu ? 4 : dst == 5 ? 8 : 6;
+        request = std::max(go + delay*CLC, ack + (clean ? 9 : 3)*CLC);
+        p.sync = std::max(ack + CLC, go + (alu ? 2 : 1)*CLC);
+        if (clean) ready = std::max(go + 4*CLC, ack) + 2*CLC;
+        p.strobe = request + CLC;
+        return;
+    }
+    if (!continuation) p.sync = request;
+    p.strobe = request + CLC;
+}
+
 // Materialize the stream steps that precede the next requested operand.
 // A literal of the destination can precede the source DATI. Hold it until
 // decode_operand asks for it. Never replay a port read to recover its value.
@@ -648,7 +735,8 @@ void k1801vm1::live_prefix(bool finish, bool one_word, bool ahead)
         const unsigned a = role == Timing::R_PREFETCH && p.i + 1 == p.n && !sequential_eis
                          ? core->get_pc() : live.next;
         const unsigned previous_strobe = p.strobe;
-        if (ahead) {
+        if (live.operands) live.operand.issue(p);
+        else if (ahead) {
             // N1806: the preceding microprogram queued A+2. The request
             // waits until both decode (ir_stb - 1) + 2 and ACK + 3.
             // Present DIN to the responder one CLC later.
@@ -750,6 +838,18 @@ void k1801vm1::live_refetch()
     auto &b = *m_timing;
     if (core->vm1806) {
         if (m_opcode.valid && !m_opcode.timeout) core->refetch_halt();
+        // A cancelled lookahead holds the sequencer through its response
+        // and the recovery steps (IA76/36/76). Estimate that window on
+        // the opcode memory only. Never probe the neighbour or consume
+        // another wait cycle from a stateful responder.
+        // Only a DOUT overlapping decode uses the N1806 ACK epoch.
+        AddressableDevice *d = b.m_s0 < b.m_start ? mm->peek_read_device(m_opcode.address) : nullptr;
+        if (d && d->bus_reply && !wait_of(d)) {
+            const unsigned data = b.cycle_vm2(4*CLC, Timing::K_READ, d->bus_reply,
+                                               nullptr, m_opcode.address).data;
+            // serial_sync_vm2 supplies the last three clocks of ten.
+            b.m_s0 = b.m_start + ((data + CLC-1)/CLC + 7)*CLC;
+        }
         // N1806 rereads the overwritten word first. Use the ordinary
         // stream refill so A+2 reaches a device only once, after decode.
         m_opcode.valid = false;
@@ -830,6 +930,8 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
             entry.opcode = w;
         }
         live_begin(entry);
+        if (core->vm1806 && op.word >= 0000040 && !op.pc2.words)
+            live.operands = live.operand.begin(p, b);
         if (op.pc2.words) {
             core->m_stream_pc = op.pc2;
             live.next = op.pc2.next();
@@ -908,7 +1010,8 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
     }
 
     const auto &s = p.steps[p.i];
-    if (continuation && s.kind == Timing::K_RMW) p.strobe = p.t + s.r2w * CLC;
+    if (live.operands) live.operand.issue(p, continuation);
+    else if (continuation && s.kind == Timing::K_RMW) p.strobe = p.t + s.r2w * CLC;
     else {
         p.issue(b);
         if (core->m_last_iako_timeout && p.form == Timing::F2_INTERRUPT_VIRQ &&
@@ -1158,7 +1261,20 @@ bool k1801vm1::live_tail()
     // existing JMP address calculation up to that final DIN.
     const bool target = core->vm1806 && p.form >= Timing::F2_JMP && p.form < Timing::F2_JSR &&
                         m_opcode.valid && p.steps[p.n-1].role == Timing::R_PREFETCH;
-    if (pace || target) {
+    if (live.operands) {
+        const auto &last = p.steps[p.n-1];
+        unsigned ready = live.operand.ready;
+        if (last.role == Timing::R_DATA && last.kind == Timing::K_READ)
+            ready = std::max(live.operand.go + 4*CLC, p.t) + 2*CLC;
+        const uint64_t decode = b.m_start + ready;
+        b.restart_vm2(b.m_start + p.t);
+        if (last.role == Timing::R_DATA && last.kind != Timing::K_READ && !p.reread) {
+            b.m_kind2 = Timing::K_WRITE;
+            b.m_flags2 = p.refetch ? Timing::F2_REFETCH : 0;
+            b.m_s0 = decode;
+        } else b.m_s0 = std::max(decode, b.m_start);
+        b.m_now = std::max(b.m_s0, b.m_start);
+    } else if (pace || target) {
         // The bus anchor can precede decode when the word waited in
         // BREG. A refill, conversely, can put it ahead of live.origin.
         const uint64_t ready = std::max(b.m_start, live.origin) + pace * CLC;
