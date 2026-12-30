@@ -42,6 +42,7 @@ public:
     virtual void on_bus_init() override;
     void on_fis_entry() override;
     bool trace_jsr_link() const override;
+    bool flags_written() const { return m_flags_written; }
     bool accept_reset();
     bool poll_deferred() const { return m_no_poll; }
     bool stepped_virq() const {
@@ -150,6 +151,8 @@ private:
         unsigned address = 0, word = 0, buffered = 0; // bit 16 marks a second ready word
         pdp11core::StreamPC pc2; // pending N1806 stream addresses
         bool hold_cpc = false;
+        bool slow_branch = false; // N1806 sequential fetch without a final flag write
+        uint8_t go_delay = 0; // remaining IA73 pace beyond decode + 2 CLC
         uint8_t early_poll = 0; // next decode overlaps DOUT
         bool valid = false, halt = false, timeout = false, abort_sel = false;
         uint8_t init_delay = 0; // CLC from delayed (PC) reread release to pending INIT
@@ -159,7 +162,10 @@ private:
     struct Operand1806 {
         unsigned go = 0, ready = 0;
         unsigned src = 0, dst = 0, dst_step = 0;
-        bool begin(Vm1BusTiming::Vm2Plan &p, const Vm1BusTiming &bus);
+        unsigned branch_step = 0, go_delay = 0;
+        bool control = false;
+        bool begin(Vm1BusTiming::Vm2Plan &p, const Vm1BusTiming &bus, const Fetch &op);
+        void issue_control(Vm1BusTiming::Vm2Plan &p);
         void issue(Vm1BusTiming::Vm2Plan &p, bool continuation = false);
     };
     // Transient between execute() and finish_live(). No callbacks or pointers

@@ -359,6 +359,8 @@ void k1801vm1::save_state(StateWriter &w)
                 w.b("fetch_halt", m_opcode.halt);
                 w.b("fetch_timeout", m_opcode.timeout);
                 if (m_opcode.valid && m_opcode.abort_sel) w.b("fetch_abort", true);
+                if (m_opcode.valid && m_opcode.slow_branch) w.b("fetch_slow_branch", true);
+                if (m_opcode.valid && m_opcode.go_delay) w.u("fetch_go_delay", m_opcode.go_delay);
                 if (m_opcode.valid && m_opcode.hold_cpc) w.b("fetch_hold_cpc", true);
                 w.u("fetch_address", m_opcode.address);
                 w.u("fetch_word", m_opcode.word);
@@ -469,6 +471,13 @@ emulator::Result k1801vm1::load_state(const StateReader &r)
                 r.b("fetch_timeout", m_opcode.timeout);
                 r.b("fetch_abort", m_opcode.abort_sel);
                 r.b("fetch_hold_cpc", m_opcode.hold_cpc);
+                unsigned delay = 0;
+                r.b("fetch_slow_branch", m_opcode.slow_branch);
+                r.u("fetch_go_delay", delay);
+                if (delay > 4 || (delay && !m_opcode.slow_branch) ||
+                    (m_opcode.slow_branch && (!core->vm1806 || !m_opcode.valid || m_opcode.timeout)))
+                    return emulator::Result::error(emulator::ErrorCode::ConfigError, "Invalid N1806 branch state");
+                m_opcode.go_delay = (uint8_t)delay;
                 r.u("fetch_address", m_opcode.address);
                 r.u("fetch_word", m_opcode.word);
                 unsigned pc2 = 0, words = 0;

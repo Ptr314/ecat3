@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+# Part of the eCat3 project: https://github.com/Ptr314/ecat3
+# Description: N1806VM2 branch pace, discarded fetches, stack links and return timing.
+# @timeout 10
+MACHINE "../tests/files/pk11-vm1806.ext"
+LOGDEFS _16,_10
+COMMAND cpu.pause()
+COMMAND display.precise(1)
+COMMAND rom.set16(0,1000,600)
+COMMAND rom.set16(1000,000137,040000)
+# HR2=0. Two direct branches, then MOV, NOP and INC before BR.
+COMMAND ram.set16(0,000400,000400,010000,000400,000240,000400,005203,000400)
+# BEQ falls through, BNE takes the same address. SOB loops twice.
+COMMAND ram.set16(20,001400,001000,077401,000240)
+# Two calls to the following TST, then JSR R4 over a BR to RTS R4.
+COMMAND ram.set16(30,012500,004767,0,005726,012500,004767,0,005726)
+COMMAND ram.set16(50,004467,2,000401,000204,000167,2,005203,000240)
+COMMAND ram.set16(1000,123,456)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(1)
+COMMAND cpu.setreg(SP,043000)
+COMMAND cpu.setreg(R4,3)
+COMMAND cpu.setreg(R5,041000)
+COMMAND mmu.trace(_96)
+LOG cpu.vm1806
+LOG display.precise_active
+LOG cpu.bus_clocks
+# Pair intervals in CLC: 32, 24, 32, 24.
+COMMAND cpu.tstep(2)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(2)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(2)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(2)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+# Two taken iterations, exit and the next NOP.
+COMMAND cpu.tstep(2)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.registers
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG mmu.din
+COMMAND mmu.trace(_96)
+# First triple includes a 2 CLC tail. Second triple takes 72 CLC.
+COMMAND cpu.tstep(3)
+LOG cpu.bus_clocks
+COMMAND cpu.tstep(3)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG ram.value16(2776)
+COMMAND cpu.setreg(R4,12345)
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.registers
+COMMAND cpu.tstep(1)
+LOG cpu.bus_clocks
+LOG cpu.registers
+COMMAND cpu.tstep(2)
+LOG cpu.bus_clocks
+LOG cpu.registers
+LOG mmu.dout
+LOG mmu.din
+LOG cpu.traps
+LOG cpu.timeouts
+LOG display.time
+# USER RTT with T set. JSR saves 001004 but the trap stacks 001100.
+# The vector replaces the target fetch. No DIN at 001100.
+LOGDEFS _16,_8
+COMMAND rom.set16(0,001400,000600)
+COMMAND rom.set16(001400,012706,003000,012700,000500,032,005000,034,010)
+COMMAND ram.set16(500,012704,2,6)
+COMMAND ram.set16(1000,004767,74,240)
+COMMAND ram.set16(1100,240)
+COMMAND ram.set16(14,2000,340)
+COMMAND ram.set16(2000,240)
+COMMAND ram.set16(3000,1000,20,1100)
+COMMAND power.set(0,1)
+COMMAND power.set(0,0)
+COMMAND cpu.tstep(_8)
+LOG cpu.registers
+LOG cpu.halt_mode
+COMMAND mmu.trace(_32)
+COMMAND cpu.tstep(1)
+LOG cpu.registers
+LOG cpu.trap_vector
+LOG cpu.timeouts
+LOG mmu.din
+LOG mmu.dout
+EXIT

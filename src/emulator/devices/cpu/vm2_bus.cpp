@@ -221,6 +221,10 @@ unsigned k1801vm1::live_cycle(unsigned address, unsigned width, unsigned value,
             if (overlap <= cycle.data) {
                 live_advance(overlap);
                 m_opcode.early_poll = core->pins(event);
+            } else if (live.operands && next == Timing::F2_BR_NOT) {
+                // A fast N1806 DOUT has already ended. Let the branch
+                // poll instead of advancing the board past the ACK.
+                overlap = 0;
             }
         }
     }
@@ -634,17 +638,27 @@ static bool extension_1806(unsigned mode)
     return mode == 5 || mode == 7 || mode >= 12;
 }
 
-bool k1801vm1::Operand1806::begin(Timing::Vm2Plan &p, const Timing &bus)
+bool k1801vm1::Operand1806::begin(Timing::Vm2Plan &p, const Timing &bus, const Fetch &op)
 {
     const unsigned f = p.form;
+    go_delay = op.go_delay * CLC;
+    control = p.n && ((f >= Timing::F2_JMP && f <= Timing::F2_RTS) ||
+                      f == Timing::F2_BR_NOT || f == Timing::F2_SOB_NOT);
     const bool two = f < Timing::F2_SINGLE;
-    if (p.n < 2 || (f >= Timing::F2_EIS && f < Timing::F2_XOR) || f >= Timing::F2_JMP ||
-        f / 16 == Timing::F2_SINGLE / 16 + 26) return false; // MTPS changes PSW
     src = two ? (f >> 4) & 15 : 0;
     dst = f & 15;
-    // These forms restart the stream, or write a new PC.
-    if (p.pc_src || p.pc_restart || p.pc_dread || dst == 1 || dst == 9 || dst == 11)
+    // Leave EIS, MTPS, operand stream restarts and writes to PC on
+    // the old templates. Do not change their first_setup.
+    if (!control && (p.n < 2 || (f >= Timing::F2_EIS && f < Timing::F2_XOR) ||
+        f >= Timing::F2_JMP || f / 16 == Timing::F2_SINGLE / 16 + 26 ||
+        p.pc_src || p.pc_restart || p.pc_dread || dst == 1 || dst == 9 || dst == 11))
         return false;
+    p.s0 = (int64_t)bus.m_s0 - (int64_t)bus.m_start;
+    go = unsigned(std::max<int64_t>(0, p.s0 + 2*CLC + go_delay));
+    if (control) {
+        if (f == Timing::F2_BR_NOT) branch_step = (op.slow_branch ? 8 : 6)*CLC;
+        return true;
+    }
     const bool indirect = src == 6 || src == 10 || src >= 14;
     // A byte literal has its own second DIN. A word is already in Q.
     const bool literal = src == 5 && (f < 6*256 || f >= 11*256);
@@ -652,15 +666,56 @@ bool k1801vm1::Operand1806::begin(Timing::Vm2Plan &p, const Timing &bus)
 
     // A queued A+2 can block the first go until the preceding DOUT
     // completes. IA60/50 also need the address register one edge later.
-    p.s0 = (int64_t)bus.m_s0 - (int64_t)bus.m_start; // no KM1801 first_setup
-    go = unsigned(std::max<int64_t>(0, p.s0 + 2*CLC));
     if (p.after_write && (!two || src >= 2) && !literal) go = std::max(go, CLC);
     if (two && src < 2) go += 4*CLC; // IA24 before IA50
     return true;
 }
 
+// IA36 issues the replacement PC. The discarded A+2 still occupies
+// the bus, even for a branch whose target is that very same address.
+void k1801vm1::Operand1806::issue_control(Timing::Vm2Plan &p)
+{
+    const unsigned ack = p.t;
+    const unsigned f = p.form;
+    if (p.role() == Timing::R_DATA && p.steps[p.i].kind == Timing::K_READ) {
+        // IA50 reads an indirect pointer. RTS addresses SP at IA07/47.
+        if (f == Timing::F2_RTS) go += 4*CLC;
+        else if (dst >= 14) go = std::max(go, ack);
+        const bool alu = f != Timing::F2_RTS && dst >= 10;
+        p.sync = std::max(ack + CLC, go + (alu ? 2 : 1)*CLC);
+        p.strobe = std::max(ack + 3*CLC, go + (alu ? 6 : 4)*CLC) + CLC;
+        return;
+    }
+    if (branch_step) go += branch_step; // IA73
+    else if (f == Timing::F2_SOB_TAKEN) go += 13*CLC; // IA62 + IA30 (9 + 4)
+    else if (f == Timing::F2_RTS) go = std::max(go + 4*CLC, ack) + 4*CLC; // IA40
+    else if (p.steps[p.i-1].kind != Timing::K_WRITE) {
+        // IA14 waits for A+2 on register-based jumps. A displacement
+        // feeds IA50, an indirect pointer feeds IA35, both before IA14.
+        if (p.i > 1) go = std::max(go + 4*CLC, ack) + 4*CLC;
+        else if (extension_1806(dst)) go = std::max(go, ack) + 4*CLC;
+        else go = std::max(go + 4*CLC, ack);
+        go += 4*CLC; // IA07/47
+        if (f >= Timing::F2_JSR) {
+            // SP-2 comes from the ALU. IA61,62,26 overlap the clean
+            // link write. IA36 follows four steps after IA07/47.
+            p.sync = go + 2*CLC;
+            p.strobe = std::max(ack + 9*CLC, go + 11*CLC) + CLC;
+            go += 16*CLC;
+            return;
+        }
+        go += 4*CLC;
+    }
+    p.sync = std::max(ack + 3*CLC, go + 4*CLC);
+    p.strobe = p.sync + CLC;
+}
+
 void k1801vm1::Operand1806::issue(Timing::Vm2Plan &p, bool continuation)
 {
+    if (control && p.i) {
+        issue_control(p);
+        return;
+    }
     const auto &s = p.steps[p.i];
     const unsigned ack = p.t;
     // IA74 latches the source before IA50 addresses the destination.
@@ -675,6 +730,8 @@ void k1801vm1::Operand1806::issue(Timing::Vm2Plan &p, bool continuation)
         ready = std::max(go + 4*CLC, ack) + 2*CLC;
         request = std::max(ack + 5*CLC, ready + CLC);
     } else if (!p.i) {
+        if (p.form == Timing::F2_BR_NOT) ready = go + 2*CLC;
+        if (p.form == Timing::F2_SOB_NOT) ready = go + 11*CLC;
         // The previous microprogram issued the first stream address.
         request = std::max(3*CLC, p.s0 > 0 ? unsigned(p.s0) + 2*CLC : 0u);
     } else if (p.i+1 == dst_step && extension_1806(src)) {
@@ -788,7 +845,7 @@ void k1801vm1::live_prefix(bool finish, bool one_word, bool ahead)
         if (role == Timing::R_PREFETCH) {
             // cpu11 sync_clw can suppress the PC1 -> CPC copy on the
             // target DIN. A software HALT/FIS then sees the target itself.
-            const bool hold = p.form >= Timing::F2_JSR && p.form < Timing::F2_RTS &&
+            const bool hold = !core->vm1806 && p.form >= Timing::F2_JSR && p.form < Timing::F2_RTS &&
                 p.i && p.t - previous_strobe == 9*CLC;
             live_fetch_into<true>(m_opcode, a, Timing::R_PREFETCH);
             m_opcode.hold_cpc = hold;
@@ -931,7 +988,7 @@ unsigned k1801vm1::live_access(unsigned address, unsigned width, bool write, uns
         }
         live_begin(entry);
         if (core->vm1806 && op.word >= 0000040 && !op.pc2.words)
-            live.operands = live.operand.begin(p, b);
+            live.operands = live.operand.begin(p, b, op);
         if (op.pc2.words) {
             core->m_stream_pc = op.pc2;
             live.next = op.pc2.next();
@@ -1032,7 +1089,8 @@ bool K1801VM1Core::trace_jsr_link() const
     // cpu11: only the first delayed DOUT poll leaves the link in PC
     // for the trace frame. Immediate and later replies save the target.
     const auto &p = emulator_device->live.plan;
-    return emulator_device->m_bus_sync && p.t - p.strobe == 5*CLC;
+    // N1806 stacks the target across the tested link reply delays.
+    return !vm1806 && emulator_device->m_bus_sync && p.t - p.strobe == 5*CLC;
 }
 
 // A T trap can take the place of the final opcode fetch.
@@ -1257,8 +1315,7 @@ bool k1801vm1::live_tail()
         const unsigned end = p.data_free ? p.strobe + (4 + Timing::tail2_of(p.form) + extra)*CLC : p.t;
         if (live.poll_at <= end) live_advance(live.poll_at);
     }
-    // A direct target starts with the word just accepted. Keep the
-    // existing JMP address calculation up to that final DIN.
+    // Split PC streams still use the original jump address calculation.
     const bool target = core->vm1806 && p.form >= Timing::F2_JMP && p.form < Timing::F2_JSR &&
                         m_opcode.valid && p.steps[p.n-1].role == Timing::R_PREFETCH;
     if (live.operands) {
@@ -1274,13 +1331,28 @@ bool k1801vm1::live_tail()
             b.m_s0 = decode;
         } else b.m_s0 = std::max(decode, b.m_start);
         b.m_now = std::max(b.m_s0, b.m_start);
+        if (p.form == Timing::F2_BR_NOT && m_opcode.valid && !m_opcode.timeout) {
+            // An untaken branch can decode its successor before the
+            // IA73 pace counter lets that successor start its ALU.
+            const uint64_t next_go = decode + live.operand.branch_step - 2*CLC;
+            if (next_go > b.m_now + 2*CLC)
+                m_opcode.go_delay = uint8_t((next_go - b.m_now - 2*CLC) / CLC);
+        }
     } else if (pace || target) {
         // The bus anchor can precede decode when the word waited in
         // BREG. A refill, conversely, can put it ahead of live.origin.
-        const uint64_t ready = std::max(b.m_start, live.origin) + pace * CLC;
+        const uint64_t ready = std::max(b.m_start, live.origin) + pace * CLC + live.operand.go_delay;
         b.restart_vm2(b.m_start + live.fetch_ack);
         b.m_s0 = b.m_now = std::max(b.m_start, ready);
     } else p.finish(b, extra);
+    if (core->vm1806 && m_opcode.valid && !m_opcode.timeout) {
+        // br_slow = !(fl_last || direct1). A direct target starts
+        // fast. CC and EIS can change NZVC before their final step.
+        const bool cc = p.form == Timing::F2_CC_CLEAR || p.form == Timing::F2_CC_SET;
+        const bool eis = p.form >= Timing::F2_EIS && p.form < Timing::F2_XOR;
+        m_opcode.slow_branch = cc || eis || p.form == Timing::F2_BR_NOT ||
+            p.form == Timing::F2_SOB_NOT || (p.form < Timing::F2_JMP && !core->flags_written());
+    }
     if (live.sel_ready) {
         b.m_s0 = b.m_start + live.sel_ready*CLC;
         b.m_now = b.m_s0;
