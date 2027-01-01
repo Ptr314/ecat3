@@ -143,6 +143,11 @@ raster size and pass the CSS dimensions to `sizeCanvases()` for every filter.
 Startup skips the activation overlay and relies on the usual audio unlock
 handlers. Errors go to the browser console because the footer is hidden.
 
+The standalone `.build/web/embedding/bk-smk.html` demo boots ANDOS inside the iframe.
+Both web build scripts put it and the small `tests/files/bk-smk-hdd.hdi`
+fixture in `embedding/`. Submit MACHINE, floppy ejection and HDD attachment in a single batch
+so the SMK BIOS sees the intended boot device on its first clock.
+
 `wasm_key_event` returns 1 when a machine is loaded and receives the event.
 `setupKeyboard()` suppresses the browser action for those keys, including
 autorepeat. Input fields, the info dialog and Ctrl/Cmd zoom keep their

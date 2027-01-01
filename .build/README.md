@@ -138,6 +138,8 @@ CMake и Ninja во всех случаях берутся из поставки
 ```
 .build/release/ecat-<версия>-web/
     index.html  ecat_wasm.js        страница
+    embedding/bk-smk.html           пример загрузки с винчестера в iframe
+    embedding/bk-smk-hdd.hdi        загрузочный образ ANDOS
     ecat3.js  ecat3.wasm            сам эмулятор
     machines.json                   список машин для меню
     manifest.json                   версия, метка сборки и хэши всех файлов (stamp_release.py)

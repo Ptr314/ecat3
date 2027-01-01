@@ -73,6 +73,9 @@ cp "${BUILD_DIR}/ecat3.wasm" "${RELEASE_DIR}/"
 # The page.
 cp ../src/wasm/shell.html   "${RELEASE_DIR}/index.html"
 cp ../src/wasm/ecat_wasm.js "${RELEASE_DIR}/"
+# Standalone iframe example and its small bootable ANDOS image.
+mkdir -p "${RELEASE_DIR}/embedding"
+cp web/embedding/bk-smk.html ../tests/files/bk-smk-hdd.hdi "${RELEASE_DIR}/embedding/"
 # The icon of the page is the one of the desktop window.
 cp ../src/resources/icons/tv.png "${RELEASE_DIR}/favicon.png"
 

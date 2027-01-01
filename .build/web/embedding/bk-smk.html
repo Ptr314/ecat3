@@ -1,0 +1,123 @@
+<!doctype html>
+<!--
+    SPDX-License-Identifier: GPL-3.0-or-later
+    Copyright (C) 2026 Mikhail Revzin <p3.141592653589793238462643@gmail.com>
+    Part of the eCat3 project: https://github.com/Ptr314/ecat3
+    Description: Boot a BK-0011M with SMK-512 from an HDI image in an eCat3 iframe
+-->
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>БК0011М с СМК-512 · eCat3</title>
+    <link rel="icon" href="../favicon.png">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; padding: 20px 14px; min-height: 100vh;
+            background: #0a1128; color: #f4f6ff; font: 15px/1.4 system-ui, sans-serif;
+            display: grid; grid-template-columns: 100%; place-items: center; color-scheme: dark;
+        }
+        main { width: min(100%, 900px); max-width: max(400px, (100dvh - 205px) * 4 / 3); }
+        header, .controls, .disk { display: flex; align-items: center; gap: 12px; }
+        header, .controls { flex-wrap: wrap; justify-content: space-between; }
+        h1 { margin: 0; font-size: clamp(19px, 4vw, 24px); }
+        h1 span { color: #ffad37; }
+        #status { color: #afbedc; overflow-wrap: anywhere; }
+        #status.error { color: #ff9eab; }
+        iframe { display: block; width: 100%; aspect-ratio: 4/3; border: 0; margin: 14px 0; background: black; }
+        .disk { margin-right: auto; min-width: 0; }
+        #name { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+        .disk b { font-size: 12px; color: #ffba50; border: 1px solid; padding: 2px 6px; border-radius: 4px; }
+        button {
+            font: inherit; font-weight: 600; color: inherit; border: 0; background: #20335c;
+            padding: 9px 14px; border-radius: 6px; cursor: pointer;
+        }
+        #open { background: #ffab30; color: #111a32; }
+        button:enabled:hover { filter: brightness(1.12); }
+        button:disabled { opacity: .55; cursor: wait; }
+        p { margin: 12px 0 0; color: #a4b2d2; font-size: 13px; }
+        @media (max-width: 580px) {
+            .disk { flex-basis: 100%; }
+            button { flex: 1; padding-inline: 6px; font-size: 14px; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>БК0011М <span>+ СМК-512</span></h1>
+        <span id="status" role="status">Загрузка эмулятора…</span>
+    </header>
+    <iframe id="player" title="Экран БК0011М" allow="cross-origin-isolated"
+            src="../index.html?embed=1&amp;mcp=1&amp;aspect=4x3"></iframe>
+    <div class="controls">
+        <div class="disk"><b>HDI</b><span id="name">bk-smk-hdd.hdi</span></div>
+        <input type="file" id="file" accept=".hdi" hidden>
+        <button id="open" disabled>Выбрать HDI…</button>
+        <button id="restart" disabled>Перезапустить</button>
+    </div>
+    <p>Щёлкните по экрану для ввода с клавиатуры и включения звука.
+       Запись идёт в память. При перезапуске изменения на диске пропадут.</p>
+</main>
+<script>
+    "use strict";
+    const player = document.getElementById("player");
+    const statusLine = document.getElementById("status");
+    const file = document.getElementById("file");
+    const openButton = document.getElementById("open");
+    const restart = document.getElementById("restart");
+
+    // По умолчанию берём небольшой загрузочный образ ANDOS рядом со страницей.
+    async function demoDisk() {
+        const response = await fetch("bk-smk-hdd.hdi");
+        if (!response.ok) throw new Error("Не удалось скачать HDI (HTTP " + response.status + ")");
+        return response.blob();
+    }
+
+    async function boot() {
+        openButton.disabled = restart.disabled = true;
+        statusLine.className = "";
+        statusLine.textContent = "Подключение диска…";
+        const selected = file.files[0];
+        document.getElementById("name").textContent = selected ? selected.name : "bk-smk-hdd.hdi";
+        try {
+            // Страница примера и эмулятор находятся на одном origin.
+            const ecat = player.contentWindow.ecat;
+            if (!ecat) throw new Error("Недоступен API эмулятора");
+            await ecat.ready();
+            const image = selected || await demoDisk();
+            if (image.size < 1024) throw new Error("Слишком короткий образ HDI");
+
+            // В сценарий попадает только фиксированное имя в памяти эмулятора.
+            const path = await ecat.upload("disk.hdi", image);
+            // Одна пачка команд. BIOS получит диск до первой инструкции.
+            const log = await ecat.run([
+                'MACHINE "bk/BK-0011M-smk512.ext"',
+                'COMMAND fdd0.eject()',
+                'COMMAND hdd.load("' + path + '")',
+                'COMMAND hdd.volatile(1)',
+                'LOGDEFS _16,_8',
+                'LOG hdd.attached'
+            ].join("\n"));
+            if (!/\[hdd\.attached\]\s+&0*1\b/.test(log)) {
+                console.error(log);
+                throw new Error("Не удалось подключить образ HDI");
+            }
+            statusLine.textContent = "Диск подключён";
+            player.contentWindow.focus();
+        } catch (error) {
+            statusLine.className = "error";
+            statusLine.textContent = error.message;
+        } finally {
+            openButton.disabled = restart.disabled = false;
+        }
+    }
+
+    window.addEventListener("load", boot, { once: true });
+    openButton.onclick = () => file.click();
+    file.onchange = boot;
+    restart.onclick = boot;
+</script>
+</body>
+</html>

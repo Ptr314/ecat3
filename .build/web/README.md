@@ -70,6 +70,8 @@ python3 src/wasm/serve_wasm.py <каталог пакета> 8080
 
 ```
 index.html  ecat_wasm.js       страница
+embedding/bk-smk.html          пример встраивания БК0011М с СМК-512
+embedding/bk-smk-hdd.hdi       загрузочный образ ANDOS
 ecat3.js  ecat3.wasm           сам эмулятор
 machines.json                  список машин для меню
 device_options.json            переводы переключателей машин (из src/translations)
@@ -145,6 +147,21 @@ https://…/index.html?machine=Agat-7&kbd=1&scale=250&kbdscale=120
 Машина, выбранная в списке, запускается сразу.
 
 ### Только экран в iframe
+
+Откройте [embedding/bk-smk.html](embedding/bk-smk.html) на том же сервере, что и эмулятор.
+Страница запустит БК0011М с СМК-512 и загрузит ANDOS с винчестера.
+Чтобы попробовать свой загрузочный образ, нажмите «Выбрать HDI…».
+Пример копирует образ целиком в память вкладки. Перезапуск заново подключает
+исходный файл и сбрасывает изменения.
+
+Весь код примера находится в HTML. После `ecat.ready()` страница передаёт
+образ через `ecat.upload()`. Вызов `ecat.run()` объединяет выбор машины,
+извлечение штатной дискеты A: и подключение винчестера. Так к началу работы
+BIOS на дисководе нет дискеты, а винчестер уже подключён.
+
+В комплекте уменьшенный образ для демонстрации загрузки (100 КиБ).
+Он сделан из `test_hdd.img` проекта [bkemu-android](https://github.com/3cky/bkemu-android)
+(GPL-3.0) с добавлением заголовка HDI скриптом `tests/files/make_bk_smk_hdi.py`.
 
 ~~~html
 <iframe src="/emulator/?embed=1&amp;machine=Agat-7" width="800" height="600"

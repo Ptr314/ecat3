@@ -151,12 +151,31 @@ async function checkParent(page) {
     ]);
 }
 
+async function checkHardDisk(page) {
+    await page.goto(new URL("embedding/bk-smk.html", root).href);
+    const checkBoot = async () => {
+        await page.waitForFunction(() => !document.querySelector("#restart").disabled);
+        assert.equal(await page.locator("#status").innerText(), "Диск подключён");
+        const log = await page.evaluate(() => document.querySelector("#player").contentWindow.ecat.run(
+            "SPEED MAX\nWAIT _8000\nSPEED 1\nLOG hdd.volatile\nLOG hdd.geometry\nLOG hdd.reads"));
+        assert.match(log, /\[hdd\.volatile\] &0*1\b/);
+        for (const line of read("expected/boot-bk0011m-smk-hdi.txt").split(/\r?\n/)) {
+            if (line.startsWith("[hdd.")) assert.ok(log.includes(line), log);
+        }
+    };
+    await checkBoot();
+    await page.locator("#file").setInputFiles(path.join(__dirname, "files/bk-smk-hdd-tail.hdi"));
+    await checkBoot();
+    assert.equal(await page.locator("#name").innerText(), "bk-smk-hdd-tail.hdi");
+}
+
 async function main() {
     const browser = await chromium.launch({channel: process.env.CHROME_CHANNEL || "chrome"});
     const timer = setTimeout(() => browser.close(), 65000);
     try {
         const page = await browser.newPage();
         await check(page);
+        await checkHardDisk(page);
         await checkParent(page);
         console.log("WASM MCP OK");
     } finally {

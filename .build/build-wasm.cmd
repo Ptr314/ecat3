@@ -64,6 +64,10 @@ if exist "%_BUILD_DIR%\ecat3.worker.js" copy /y "%_BUILD_DIR%\ecat3.worker.js" "
 REM The page.
 copy /y "..\src\wasm\shell.html"   "%_RELEASE_DIR%\index.html" >nul || exit /b 1
 copy /y "..\src\wasm\ecat_wasm.js" "%_RELEASE_DIR%" >nul || exit /b 1
+REM Standalone iframe example and its small bootable ANDOS image.
+mkdir "%_RELEASE_DIR%\embedding" || exit /b 1
+copy /y "web\embedding\bk-smk.html" "%_RELEASE_DIR%\embedding" >nul || exit /b 1
+copy /y "..\tests\files\bk-smk-hdd.hdi" "%_RELEASE_DIR%\embedding" >nul || exit /b 1
 REM The icon of the page is the one of the desktop window.
 copy /y "..\src\resources\icons\tv.png" "%_RELEASE_DIR%\favicon.png" >nul || exit /b 1
 
