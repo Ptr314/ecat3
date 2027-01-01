@@ -178,17 +178,17 @@ void McpServer::run()
     {
         if (!line.empty() && line[line.length()-1] == '\r') line.erase(line.length()-1);
         if (line.empty()) continue;
-        handle_line(line);
+        trace("-->", line);
+        const std::string reply = process(line);
+        if (!reply.empty()) send(reply);
     }
 
     //End of file: the client is gone
     m_finished = true;
 }
 
-void McpServer::handle_line(const std::string &line)
+std::string McpServer::process(const std::string &line)
 {
-    trace("-->", line);
-
     picojson::value request;
     const std::string err = picojson::parse(request, line);
 
@@ -202,8 +202,7 @@ void McpServer::handle_line(const std::string &line)
         e["message"] = str("Parse error: " + (err.empty() ? std::string("not an object") : err));
         response["id"]    = picojson::value();
         response["error"] = obj(e);
-        send(obj(response).serialize());
-        return;
+        return obj(response).serialize();
     }
 
     const std::string method = member_string(request, "method");
@@ -396,7 +395,7 @@ void McpServer::handle_line(const std::string &line)
         error_message = "Method not found: " + method;
     }
 
-    if (notification) return;
+    if (notification) return std::string();
 
     response["id"] = id;
     if (error_code != 0)
@@ -412,7 +411,7 @@ void McpServer::handle_line(const std::string &line)
     else
         response["result"] = obj(picojson::object());
 
-    send(obj(response).serialize());
+    return obj(response).serialize();
 }
 
 } // namespace mcp

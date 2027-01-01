@@ -136,6 +136,13 @@
 
 ## Web page
 
+**Screen-only embedding** (`?embed=1`) works with URL launches and with `mcp=1`.
+The shell hides the controls before first paint. The screen fits the viewport
+at the selected aspect, including fractional downscaling. Keep the native
+raster size and pass the CSS dimensions to `sizeCanvases()` for every filter.
+Startup skips the activation overlay and relies on the usual audio unlock
+handlers. Errors go to the browser console because the footer is hidden.
+
 `wasm_key_event` returns 1 when a machine is loaded and receives the event.
 `setupKeyboard()` suppresses the browser action for those keys, including
 autorepeat. Input fields, the info dialog and Ctrl/Cmd zoom keep their
@@ -171,6 +178,8 @@ is required to start the firmware.
 - **The page is localised by its own tables, not by the Qt translations**: `I18N` in `src/wasm/ecat_wasm.js` holds `en`, `ru` and `bg`; `t(key, ...)` falls back to `en` and then to the key, so a string missing from `ru`/`bg` shows in English, not as a hole. Elements carry `data-i18n` / `data-i18n-title`, and `applyLanguage()` rewrites them all, so a change of language needs no reload; the status line is kept as a key (`statusState`) for the same reason. `detectLanguage()`: `lang=` of the address (this visit only), then the saved choice (`settings` key `lang`), then the first of `navigator.languages` (`ru*`, `bg*`, else `en`). The link button puts `lang=` into the address it copies only when the page was opened with one: a link passed on must not force the sender's language over the reader's choice. A new language is a new table in `I18N`, an option of the language list in `shell.html` and a branch in `detectLanguage()`. A machine description is `<stem>.md` (Russian) with optional translations `<stem>.<lang>.md` beside it (`ru`, `en`, `bg`): `package_machines.py` (`add_description()`) bundles them all, and `showMachineInfo()` tries the page's language first and falls back to `<stem>.md` (`wasm_md2html` returns nothing for a missing file). The desktop chooser does the same through `localized_description()` (`qt_utils.cpp`), with the language `MainWindow::switch_language()` sets by `set_ui_language()`; it is read when a machine is selected, so a language switch shows on the next selection, and also covers `default.md`
 
 ## MCP server
+
+- **Browser transport** (`?mcp=1`). The page owns one JS queue for uploads and requests. A fourth pthread runs `McpServer::process()`, shared with stdio. Only that worker waits for the script or the machine loader. `WasmMcpHost::load_machine()` asks the main thread to start the async bundle load and waits for `wasm_mcp_loaded` without holding a lock across the proxy call. Keep machine selection exclusive to MCP. The session has already queued the commands after MACHINE, so skip remembered disks, user activation, URL startup and embedded scripts. The embedding API and parent origin policy are in `.build/web/README.md`.
 
 - **Switching machines.** Hand the old script to the emulation thread with `invoke()` before queuing a new batch. This also waits for the old `run()` to pass its one check of `SCRIPT_ARMED`. Otherwise the first `ecat_run` can start the queue on the previous CPU and use its clock for every wait. A batch after `MACHINE` starts in the new `run()` after restore, before the first slice. For a bare load, `arm_locked()` opens an empty interactive queue on the emulation thread.
 - **The MCP server runs behind `.build/mcp_reload.py`**, and that is not decoration: an `eCat3.exe --mcp`

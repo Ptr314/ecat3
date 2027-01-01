@@ -27,15 +27,15 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Без них страница загрузится и **молча встанет** на инициализации модуля.
+Без них страница сообщит об ошибке изоляции и остановит загрузку.
 Проверить, что изоляция включилась, можно в консоли браузера:
 
 ```js
 crossOriginIsolated   // должно быть true
 ```
 
-Плата за изоляцию: страницу нельзя вставить в чужой сайт через `<iframe>`.
-И ещё: `SharedArrayBuffer` требует защищённого происхождения — `localhost`
+При встраивании через `<iframe>` изоляция нужна всей цепочке страниц, включая
+родительскую. Для `SharedArrayBuffer` требуется защищённое происхождение — `localhost`
 считается таковым, а `http://` на настоящем домене нет. В сеть это
 выкладывается только по HTTPS.
 
@@ -119,6 +119,8 @@ https://…/index.html?machine=Agat-7&kbd=1&scale=250&kbdscale=120
 | Параметр | Что задаёт |
 |---|---|
 | `machine` | Машину: `id` из `machines.json` или имя файла конфигурации (`Agat-7.cfg`), регистр не важен |
+| `embed` | `1` — только экран эмулятора, вписанный в размер фрейма |
+| `mcp` | `1` — запуск машины и управление из JavaScript через MCP |
 | `load` | Ссылку на файл машины, которой в сборке нет, — расширение конфигурации (`.ext`, `.ext.zip`) или сохранённое состояние (`.ecats`, `.ecats.zip`): страница скачивает файл и запускает его, см. ниже |
 | `kbd` | `1` — открыть экранную клавиатуру, если у машины есть её рисунок |
 | `scale` | Масштаб экрана в процентах, 100–400 с шагом 25 |
@@ -141,6 +143,23 @@ https://…/index.html?machine=Agat-7&kbd=1&scale=250&kbdscale=120
 название и подсказку. Без действия пользователя браузер держит звук
 выключенным, и начало работы машины, стартовый сигнал в том числе, пропало бы.
 Машина, выбранная в списке, запускается сразу.
+
+### Только экран в iframe
+
+~~~html
+<iframe src="/emulator/?embed=1&amp;machine=Agat-7" width="800" height="600"
+        style="border:0" allow="cross-origin-isolated"></iframe>
+~~~
+
+В режиме `embed=1` картинка занимает максимум места с сохранением пропорций
+`aspect`. Свободное место остаётся чёрным. При изменении размера фрейма
+масштаб пересчитывается автоматически, параметры `scale` и `kbd` игнорируются.
+Машина запускается без заставки. Для звука и ввода с клавиатуры щёлкните
+по экрану. Ошибки загрузки видны в консоли браузера.
+
+Укажите `machine`, `load` или `platform` вместе с `load`, как для обычной
+страницы. Для управления из JS используйте `?embed=1&mcp=1`. Экран останется
+чёрным до команды запуска. Сам по себе `embed=1` доступ к MCP не включает.
 
 ### Своя конфигурация по ссылке (`load`)
 
@@ -216,6 +235,107 @@ https://…/index.html?platform=БК0010&load=https://catalog.emuverse.ru/files/
 Машина в сохранённый выбор не попадает: следующий визит без адреса откроет
 машину, выбранную посетителем. Кнопка со звеньями цепи копирует ссылку с теми
 же `platform` и `load`.
+
+## Управление из JavaScript
+
+Откройте `index.html?mcp=1`. В этом режиме машина запускается по команде
+из JS. Страница пропускает автозапуск из адреса и сохранённых настроек,
+выбор машины и открытие файлов через меню отключены. Сценарий управляет
+машиной с первого такта, в том числе у расширения с собственным `@script`.
+Для звука браузер может потребовать щелчок внутри эмулятора.
+
+### На одном сайте
+
+Положите весь пакет в каталог `/emulator/`. Родительская страница и эмулятор
+должны иметь одинаковые схему, имя хоста и порт. Настройте заголовки изоляции
+для обеих страниц. Этот пример запускает файл с сайта в уже открытом эмуляторе.
+
+~~~html
+<iframe id="player" width="800" height="600" style="border:0" allow="cross-origin-isolated"></iframe>
+<script type="module">
+const frame = document.getElementById("player");
+frame.addEventListener("load", async () => {
+    const ecat = frame.contentWindow.ecat;
+    await ecat.ready();
+    const response = await fetch("/files/game.bin");
+    if (!response.ok) throw new Error(response.statusText);
+    const path = await ecat.upload("game.bin", await response.arrayBuffer());
+    console.log(await ecat.run('PLATFORM "bk10", "' + path + '"'));
+    console.log(await ecat.run("LOG cpu.registers"));
+}, { once: true });
+frame.src = "/emulator/index.html?embed=1&mcp=1";
+</script>
+~~~
+
+Для следующей программы повторите `upload` и `run`. На самой странице
+эмулятора тот же объект доступен как `window.ecat`. Все методы асинхронные.
+
+| Метод | Результат |
+|---|---|
+| `ready()` | Ожидает загрузки WASM и таблицы платформ |
+| `upload(name, data)` | Принимает имя файла без пути и `File`, `Blob`, `ArrayBuffer` или типизированный массив. Возвращает путь `/tmp/load/<имя>` в памяти вкладки. Повторная запись заменяет файл |
+| `run(commands, timeout_ms)` | Текстовый вывод `ecat_run`. Команды .ecat разделяются переводом строки, таймаут по умолчанию 15000 мс |
+| `call(name, args)` | Результат MCP `tools/call` с массивом `content`. При ошибке инструмента `call` и `run` отклоняют Promise |
+| `request(message)` | Полный ответ JSON-RPC на объект запроса, включая возможную ошибку. Для уведомления без `id` возвращает `null` |
+
+~~~js
+await ecat.run('MACHINE "bk/BK-0010-01.cfg"\nWAIT _1000');
+const png = (await ecat.call("ecat_screenshot")).content[0];
+image.src = "data:" + png.mimeType + ";base64," + png.data;
+const tools = await ecat.request({jsonrpc: "2.0", id: 1, method: "tools/list"});
+~~~
+
+Для своей конфигурации `.ext`, `.ext.zip` или снимка `.ecats`, `.ecats.zip`
+передайте путь из `upload` в `ecat.call("ecat_machine", {config: path})`.
+Для штатной машины указывайте путь из `machines.json` с префиксом
+`/computers/` или без него. Запросы и записи файлов выполняются по очереди.
+После таймаута можно сбросить оставшиеся команды через `ecat.call("ecat_cancel")`.
+
+### Через postMessage
+
+Эмулятор принимает сообщения только от своего непосредственного родителя.
+По умолчанию разрешён только собственный origin. Для доверенного каталога
+на другом домене укажите его точный origin в `<head>` страницы **эмулятора**
+и разрешите `cross-origin-isolated` в атрибуте `allow` фрейма. У родителя
+будет доступ ко всем командам и файлам эмулятора в этой вкладке.
+
+~~~html
+<meta name="ecat-parent-origin" content="https://catalog.example.org">
+~~~
+
+Для такого встраивания отдавайте HTML эмулятора с дополнительными
+HTTP-заголовками. Первый разрешает загрузку фрейма при `COEP: require-corp`
+у родителя, второй ограничивает список сайтов, которые могут встроить страницу.
+Сохраните оба заголовка изоляции COOP и COEP.
+
+~~~http
+Cross-Origin-Resource-Policy: cross-origin
+Content-Security-Policy: frame-ancestors https://catalog.example.org
+~~~
+
+Установите обработчик у родителя до назначения `frame.src`. Проверяйте
+`event.source === frame.contentWindow` и `event.origin === emulatorOrigin`.
+Дождитесь сообщения `{type: "ecat.ready"}` или ошибки `{type: "ecat.error", error}`.
+Передавайте в `postMessage` точный origin эмулятора.
+
+~~~js
+frame.contentWindow.postMessage({
+    type: "ecat.upload", id: 1, name: "game.bin", data: buffer
+}, emulatorOrigin, [buffer]);
+
+// После ответа на загрузку path берётся из event.data.result.
+frame.contentWindow.postMessage({
+    type: "ecat.request", id: 2,
+    request: {jsonrpc: "2.0", id: 7, method: "tools/call", params: {
+        name: "ecat_run", arguments: {commands: 'PLATFORM "bk10", "' + path + '"'}
+    }}
+}, emulatorOrigin);
+~~~
+
+Ответ имеет вид `{type: "ecat.reply", id, result}` или `{type: "ecat.reply", id, error}`.
+Внешний `id` связывает сообщения. Для `ecat.request` поле `result` содержит
+полный ответ JSON-RPC с его собственным `id`. Проверяйте также `error`
+и `result.isError` внутри этого ответа.
 
 ## Чем эта сборка отличается от настольной
 

@@ -26,6 +26,8 @@ public:
     McpServer(McpSession * session, const std::string &version, bool trace);
 
     void run();
+    // One request, independent of the transport. Notifications have no reply.
+    std::string process(const std::string &line);
     //True once stdin has closed, so the frontend can quit
     bool is_finished() const { return m_finished; }
 
@@ -36,7 +38,6 @@ private:
     bool         m_finished;
     compat_mutex m_out_mutex;
 
-    void handle_line(const std::string &line);
     void send(const std::string &json);
     void trace(const char * direction, const std::string &json);
 };

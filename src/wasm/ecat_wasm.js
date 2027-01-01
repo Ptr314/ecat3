@@ -216,6 +216,10 @@ function clamp(value, lo, hi) {
 // on the screen.
 
 const urlParams = readUrlParams();
+const mcpMode = urlParams.mcp;
+const embedMode = urlParams.embed;
+// Also apply the layout when a site's CSP blocks the early inline script.
+if (embedMode) document.documentElement.classList.add("embed");
 
 function readUrlParams() {
     const q = new URLSearchParams(location.search);
@@ -237,6 +241,8 @@ function readUrlParams() {
         return null;
     };
     return {
+        mcp:      q.get("mcp") === "1",
+        embed:    q.get("embed") === "1",
         machine:  q.get("machine") || null,
         // A configuration extension to download and start, by its own address;
         // with platform= the program to run
@@ -905,6 +911,7 @@ let statusState = { key: "stInit", cls: "", args: [] };
 function setStatus(key, cls, ...args) {
     statusState = { key: key, cls: cls || "", args: args };
     renderStatus();
+    if (embedMode && cls === "error") console.error("eCat3:", t(key, ...args));
 }
 
 function renderStatus() {
@@ -1477,7 +1484,7 @@ async function loadMachine(module, machinePath, bundleUrl, dataBundleUrl, before
         // the desktop names them in its ini
         // The desktop drops the last extension only: "x.ext.zip" keeps ".ext"
         const configKey = machinePath.replace(/^.*\//, "").replace(/\.[^.]*$/, "");
-        setupDrives(module, configKey);
+        if (!embedMode) setupDrives(module, configKey);
         setupDeviceOptions(module, configKey);
         setupMouseSpeed(module);
         setupTapes(module, configKey);
@@ -1509,7 +1516,7 @@ async function loadMachine(module, machinePath, bundleUrl, dataBundleUrl, before
         document.getElementById("btn-power").disabled = false;
 
         // The drawing belongs to the machine, so it is rebuilt on every load
-        setupOnScreenKeyboard(module);
+        if (!embedMode) setupOnScreenKeyboard(module);
         return true;
 
     } catch (err) {
@@ -2016,6 +2023,7 @@ function acceptFor(filter) {
 }
 
 function setupOpenFile(module) {
+    if (mcpMode) return; // Only McpSession may replace a machine in this mode.
     const button = document.getElementById("btn-open");
     const input = document.getElementById("open-file");
 
@@ -2337,7 +2345,7 @@ async function rememberDisk(module, drive) {
 async function prepareRememberedDisks(module, machinePath) {
     // A saved state carries its media itself, and a program run by its
     // platform expects the configuration's own, as a script on the desktop does
-    const on = rememberDisksOn() && !platformLaunching && !/\.ecats(\.zip)?$/i.test(machinePath);
+    const on = !mcpMode && rememberDisksOn() && !platformLaunching && !/\.ecats(\.zip)?$/i.test(machinePath);
     module.ccall("wasm_disks_prepare", null, ["number"], [on ? 1 : 0]);
     if (!on) return;
     // The key of the core: the machine file relative to the root of MEMFS
@@ -3355,8 +3363,10 @@ function copySharpFrame() {
     ctx.drawImage(src, 0, 0, dst.width, dst.height);
 }
 
-function applyFilter(width, height) {
+function sizeCanvases(width, height) {
     const src = document.getElementById("canvas");
+    src.style.width = width + "px";
+    src.style.height = height + "px";
     const dst = document.getElementById("canvas-sharp");
     const crt = document.getElementById("canvas-crt");
     let mode = filterMode();
@@ -3553,6 +3563,16 @@ function updateCanvasSize() {
         return;
     }
 
+    if (embedMode) {
+        // Fit even a frame smaller than the raster. Keep the backing canvas
+        // at native resolution and size all filter outputs in CSS pixels.
+        const aspect = aspectMode();
+        const ratio = aspect === "1x1" ? canvasW / canvasH : aspect === "square" ? 1 : 4 / 3;
+        const width = Math.min(window.innerWidth, window.innerHeight * ratio);
+        sizeCanvases(width, width / ratio);
+        return;
+    }
+
     // A chosen scale with no room between the side columns stacks the columns
     // while it does not fit there: a narrower window keeps the size of the
     // screen and changes the layout instead. A larger window, or a smaller
@@ -3565,11 +3585,7 @@ function updateCanvasSize() {
     screenShown = shown;
     updateScreenScaleUi(shown);
     const size = screenSize(canvasW, canvasH, shown / 100);
-    const width = size.width, height = size.height;
-
-    canvas.style.width = width + "px";
-    canvas.style.height = height + "px";
-    applyFilter(width, height);
+    sizeCanvases(size.width, size.height);
 
     // A keyboard that follows the screen follows it here
     layoutKeyboard();
@@ -3633,7 +3649,7 @@ function setupCanvasScaling() {
     // The room of the screen changes with the window and with the side
     // columns, which another machine fills differently (its drives)
     window.addEventListener("resize", updateCanvasSize);
-    if (typeof ResizeObserver !== "undefined") {
+    if (!embedMode && typeof ResizeObserver !== "undefined") {
         const sides = new ResizeObserver(() => updateCanvasSize());
         sides.observe(document.getElementById("col-left"));
         sides.observe(document.getElementById("col-right"));
@@ -3668,6 +3684,7 @@ function unlockAudio() {
 // page that has had one already - a machine picked from the list - goes on at
 // once, and so does a browser that cannot say, as the page did before.
 function waitForActivation(title) {
+    if (embedMode) return Promise.resolve(); // sound unlocks on the first gesture
     const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : audioActivated;
     if (active) return Promise.resolve();
 
@@ -3966,6 +3983,7 @@ async function initEcat() {
     const startup = watchStartup();
     try {
         module = await Promise.race([startup.failed, EmuModule({
+            ecatThreads: mcpMode ? 4 : 3, // reserve the extra MCP worker only on demand
             print: (text) => console.log("eCat3:", text),
             printErr: (text) => { console.error("eCat3:", text); startup.note(text); },
             // The module is instantiated by the page, see instantiateWasmBytes().
@@ -4000,7 +4018,7 @@ async function initEcat() {
     setupMouse(module);
     setupInfoDialog(module);
 
-    selectEl.disabled = false;
+    selectEl.disabled = mcpMode;
     setStatus("stReady", "");
 
     // auto: the machine starts by itself, not by the user's choice, and waits
@@ -4016,7 +4034,7 @@ async function initEcat() {
         document.getElementById("btn-info").disabled = false;
         const ok = await loadMachine(module, machine.cfg_path, machine.bundle_url, machine.data_bundle_url || null,
                                      auto ? () => waitForActivation(machine.name) : null);
-        selectEl.disabled = false;
+        selectEl.disabled = mcpMode;
 
         // Remembered only once it runs, so that the next visit starts it again;
         // a machine that fails to start is not brought back. One named in the
@@ -4157,8 +4175,10 @@ async function initEcat() {
         // the core into its cache
         const path = "/tmp/load/" + name;
         try {
-            mkdirRecursive(module, "/tmp/load");
-            module.FS.writeFile(path, bytes);
+            if (bytes !== null) {
+                mkdirRecursive(module, "/tmp/load");
+                module.FS.writeFile(path, bytes);
+            }
         } catch (err) {
             setStatus("stError", "error", (err && err.message) || String(err));
             return false;
@@ -4232,10 +4252,10 @@ async function initEcat() {
                 option.textContent = title;
                 loaded.name = title;
             }
-            return waitForActivation(title || name);
+            if (!mcpMode) return waitForActivation(title || name);
         };
         const ok = await loadMachine(module, path, machine ? machine.bundle_url : null, dataBundle, named);
-        selectEl.disabled = false;
+        selectEl.disabled = mcpMode;
         return ok;
     };
 
@@ -4261,6 +4281,36 @@ async function initEcat() {
     setupFrameBlending(module);
     setupPersistence(module);
 
+    if (mcpMode) {
+        await fetchAndMount(module, LAUNCH_BUNDLE, "/launch");
+        mkdirRecursive(module, "/tmp/load");
+        // McpSession has already expanded PLATFORM and queued the commands
+        // following MACHINE. Keep all browser work on the main thread.
+        module.ecatLoad = async (config) => {
+            let error = "";
+            try {
+                let ok;
+                if (config.startsWith("/tmp/load/") && OUTSIDE_MACHINE_SUFFIX.test(config)) {
+                    const name = config.slice("/tmp/load/".length);
+                    if (!validUploadName(name) || !module.FS.analyzePath(config).exists)
+                        throw new Error("Unknown uploaded machine: " + config);
+                    ok = await startMachineFile(name, null);
+                } else {
+                    const path = config.replace(/\\/g, "/").replace(/^\/computers\//i, "").toLowerCase();
+                    const match = (p) => machines.find(m => m.cfg_path.toLowerCase() === "/computers/" + p);
+                    const machine = match(path) || match(path.replace(/\.cfg$/, ".ext"));
+                    if (!machine) throw new Error("Unknown machine: " + config);
+                    ok = await startMachine(machine, false);
+                }
+                if (!ok) error = t(statusState.key, ...statusState.args);
+            } catch (err) {
+                error = err.message || String(err);
+            }
+            sendMcpString(module, "wasm_mcp_loaded", error);
+        };
+        return module;
+    }
+
     // The machine named in the address, otherwise the one of the previous
     // visit, starts by itself - after the first click or key press, so that
     // the browser lets it be heard from the very beginning. A machine
@@ -4285,7 +4335,7 @@ async function initEcat() {
         }
         if (first) started = await startMachine(first, remember, true);
     }
-    if (started && urlParams.keyboard) {
+    if (started && urlParams.keyboard && !embedMode) {
         // Every load closes the panel, so it is opened after this one. A
         // machine without a drawing has no button, and nothing opens
         const button = document.getElementById("btn-keyboard");
@@ -4293,9 +4343,104 @@ async function initEcat() {
     }
 }
 
-// Start when DOM is ready
-if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initEcat);
-} else {
-    initEcat();
+// ccall's "string" argument uses the small WASM stack. A batch of script
+// commands can exceed it. Both entry points copy their argument on receipt.
+function sendMcpString(module, entry, text) {
+    const ptr = module.stringToNewUTF8(text);
+    try { module.ccall(entry, null, ["number"], [ptr]); }
+    finally { module._free(ptr); }
 }
+
+// A program is referred to by this name in quoted script arguments.
+function validUploadName(name) {
+    return typeof name === "string" && name !== "." && name !== ".." &&
+        /^[^\\/:*?"<>|\x00-\x1f]+$/.test(name);
+}
+
+function setupMcp(startup) {
+    const ready = startup.then(module => {
+        if (!module) throw new Error(t(statusState.key, ...statusState.args));
+        return module;
+    });
+    // One outstanding call per emulator, like the stdio transport. Keep the
+    // queue usable after a rejected call and order file writes with scripts.
+    let tail = Promise.resolve();
+    function enqueue(fn) {
+        const job = tail.then(() => ready).then(fn);
+        tail = job.catch(() => {});
+        return job;
+    }
+    function upload(name, data) {
+        return enqueue(async module => {
+            if (!validUploadName(name)) throw new Error("Invalid upload name");
+            // Accept objects from the embedding window's realm too.
+            const buffer = data && typeof data.arrayBuffer === "function" ? await data.arrayBuffer() : data;
+            let bytes;
+            if (ArrayBuffer.isView(buffer))
+                bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+            else if (Object.prototype.toString.call(buffer) === "[object ArrayBuffer]")
+                bytes = new Uint8Array(buffer);
+            else throw new TypeError("Expected a Blob, ArrayBuffer or typed array");
+            const path = "/tmp/load/" + name;
+            module.FS.writeFile(path, bytes);
+            return path;
+        });
+    }
+    function request(message) {
+        return enqueue(module => new Promise((resolve, reject) => {
+            const json = JSON.stringify(message);
+            if (!json) throw new TypeError("Expected a JSON-RPC request");
+            module.ecatReply = (reply, error) => {
+                module.ecatReply = null;
+                try {
+                    if (error) throw new Error(error);
+                    resolve(reply ? JSON.parse(reply) : null);
+                } catch (err) { reject(err); }
+            };
+            sendMcpString(module, "wasm_mcp_request", json);
+        }));
+    }
+    let id = 0;
+    async function call(name, args = {}) {
+        const reply = await request({ jsonrpc: "2.0", id: ++id, method: "tools/call",
+                                      params: { name, arguments: args } });
+        if (reply.error) throw new Error(reply.error.message);
+        const result = reply.result;
+        if (result.isError) throw new Error(result.content[0].text);
+        return result;
+    }
+    window.ecat = Object.freeze({
+        ready: () => ready.then(() => undefined),
+        upload, request, call,
+        run: async (commands, timeout_ms) => (await call("ecat_run", { commands, timeout_ms })).content[0].text
+    });
+
+    // Only the actual parent can drive this frame. A deployment may pin a
+    // different trusted origin in its own HTML, never via a URL parameter.
+    const parentOrigin = document.querySelector('meta[name="ecat-parent-origin"]')?.content || location.origin;
+    const embedded = window.parent !== window && /^https?:\/\/[^/]+$/.test(parentOrigin);
+    if (embedded) {
+        window.addEventListener("message", async event => {
+            if (event.source !== window.parent || event.origin !== parentOrigin) return;
+            const msg = event.data;
+            if (!msg || (msg.type !== "ecat.request" && msg.type !== "ecat.upload")) return;
+            const reply = { type: "ecat.reply", id: msg.id };
+            try {
+                reply.result = msg.type === "ecat.upload" ? await upload(msg.name, msg.data)
+                                                         : await request(msg.request);
+            } catch (err) { reply.error = err.message || String(err); }
+            window.parent.postMessage(reply, parentOrigin);
+        });
+    }
+    ready.then(() => {
+        if (embedded) window.parent.postMessage({ type: "ecat.ready" }, parentOrigin);
+    }).catch(err => {
+        setStatus("stError", "error", err.message);
+        if (embedded) window.parent.postMessage({ type: "ecat.error", error: err.message }, parentOrigin);
+    });
+}
+
+const startup = document.readyState === "loading"
+    ? new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true })).then(initEcat)
+    : initEcat();
+if (mcpMode) setupMcp(startup);

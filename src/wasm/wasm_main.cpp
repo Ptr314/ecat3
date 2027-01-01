@@ -14,7 +14,12 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <condition_variable>
+#include <thread>
 
+#include "globals.h"
+#include "mcp/mcp_server.h"
+#include "mcp/mcp_session.h"
 #include "emulator/emulator.h"
 #include "emulator/config_ext.h"
 #include "emulator/files.h"
@@ -276,7 +281,96 @@ int main()
     return 0;
 }
 
+// Only the MCP worker enters the session. It can wait for script commands
+// and for a machine bundle without blocking the browser's event loop. The
+// page serialises requests (including uploads) and owns the machine loader.
+class WasmMcpHost : public mcp::McpHost
+{
+    mcp::McpSession session;
+    mcp::McpServer server;
+    compat_mutex mutex;
+    std::condition_variable changed;
+    bool pending = false;
+    bool loading = false;
+    std::string request, machine, load_error;
+
+    void serve()
+    {
+        for (;;) {
+            std::unique_lock<compat_mutex> lock(mutex);
+            changed.wait(lock, [this] { return pending; });
+            std::string line;
+            line.swap(request);
+            pending = false;
+            lock.unlock();
+
+            try {
+                const std::string reply = server.process(line);
+                MAIN_THREAD_EM_ASM({ Module.ecatReply(UTF8ToString($0)); }, reply.c_str());
+            } catch (const std::exception &err) {
+                MAIN_THREAD_EM_ASM({ Module.ecatReply(null, UTF8ToString($0)); }, err.what());
+            }
+        }
+    }
+
+public:
+    WasmMcpHost() : session(g_emulator, this), server(&session, PROJECT_VERSION, false)
+    {
+        std::thread(&WasmMcpHost::serve, this).detach();
+    }
+
+    void submit(const char *line)
+    {
+        compat_lock_guard lock(mutex);
+        request = line;
+        pending = true;
+        changed.notify_one();
+    }
+
+    std::string load_machine(const std::string &config) override
+    {
+        // Never hold the lock across a proxy call to the browser. A rejected
+        // path can complete synchronously, before we even enter wait().
+        {
+            compat_lock_guard lock(mutex);
+            loading = true;
+        }
+        MAIN_THREAD_EM_ASM({ Module.ecatLoad(UTF8ToString($0)); }, config.c_str());
+        std::unique_lock<compat_mutex> lock(mutex);
+        changed.wait(lock, [this] { return !loading; });
+        if (load_error.empty()) machine = config;
+        return load_error;
+    }
+
+    void loaded(const char *error)
+    {
+        compat_lock_guard lock(mutex);
+        load_error = error;
+        loading = false;
+        changed.notify_one();
+    }
+
+    std::string current_machine() override { return machine; }
+    void quit(int) override {}
+};
+
+// Lifetime of the module, allocated only on the first remote request.
+static WasmMcpHost *mcp_host = nullptr;
+
 extern "C" {
+
+EMSCRIPTEN_KEEPALIVE
+void wasm_mcp_request(const char *line)
+{
+    if (!mcp_host) mcp_host = new WasmMcpHost();
+    mcp_host->submit(line);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void wasm_mcp_loaded(const char *error)
+{
+    mcp_host->loaded(error);
+}
 
 EMSCRIPTEN_KEEPALIVE
 int wasm_load_machine(const char* cfg_path)
@@ -296,7 +390,8 @@ int wasm_load_machine(const char* cfg_path)
         // Stop current emulation if running, and the demo script of the
         // previous machine with it - unless the script is the launch made
         // for this very machine
-        if (!launch) g_emulator->stop_script();
+        // McpSession may already have armed the commands following MACHINE.
+        if (!launch && !mcp_host) g_emulator->stop_script();
         g_emulator->stop_emulation();
 
         // The launch script starts with the machine, at its first clock, as a
@@ -339,7 +434,7 @@ int wasm_load_machine(const char* cfg_path)
         if (launch) {
             g_emulator->start_script();
             g_launch_watch = true;
-        } else if (g_emulator->has_embedded_script()) {
+        } else if (!mcp_host && g_emulator->has_embedded_script()) {
             emulator::Result sres = g_emulator->load_embedded_script();
             if (sres) g_emulator->start_script();
             else printf("eCat3 WASM: embedded script failed: %s\n", sres.message.c_str());

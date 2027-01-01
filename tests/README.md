@@ -541,7 +541,7 @@ JavaScript-проверки не требуют npm или браузера: п�
 и извлекает диск. Важно передавать браузеру путь к файлу на диске. Образ
 в памяти может скрыть ошибку передачи файла рабочему потоку.
 
-## Магнитофон в WASM
+## Магнитофон и MCP в WASM
 
 Для [браузерной проверки](wasm_tape_tests.js) нужны [сборка WASM](../docs/BUILD.md#webassembly-браузер),
 Node.js, `playwright-core` и установленный Chrome. Запустите из корня проекта
@@ -552,9 +552,16 @@ Node.js, `playwright-core` и установленный Chrome. Запусти�
 npm install --prefix build-principles/probes/p03 --ignore-scripts playwright-core
 $env:NODE_PATH = (Resolve-Path build-principles/probes/p03/node_modules).Path
 node tests/wasm_tape_tests.js http://localhost:8080/
+node tests/wasm_mcp_tests.js http://localhost:8080/
 ~~~
 
-Для Edge задайте `$env:CHROME_CHANNEL = "msedge"`. Тест подставляет в браузере
+Для Edge задайте `$env:CHROME_CHANNEL = "msedge"`. [Проверка MCP](wasm_mcp_tests.js)
+передаёт программу из родительской страницы в iframe, сверяет память с эталоном
+`platform-bk0010-bin`, запрашивает PNG и загружает расширение в том же фрейме.
+Она также проверяет `postMessage` с разрешённого origin на другом порту,
+режим `embed=1` со сменой размеров фрейма и запуск по ссылке без MCP.
+
+Тест магнитофона подставляет в браузере
 временный `launch.bundle` с командами из `work-unior-tape-save`, `work-argo-tape-write`
 и `work-argo-zx`. Сценарий стартует через `PLATFORM` и ждёт нажатия кнопки записи.
 Тест сверяет скачанные BT и TAP с эталонами, загружает их обратно, запускает
